@@ -14,16 +14,32 @@ export function mapGrabErrorToHttp(error: GrabError): Response {
       return NextResponse.json({ error: error.message }, { status: 404 });
     case 'already-grabbed':
     case 'duplicate-grab':
-      // Both mean "this torrent is already tracked by a download" — a conflict.
-      return NextResponse.json({ error: error.message }, { status: 409 });
+      // `downloadId` is the download row that blocks the grab, so a client can
+      // offer "View download" instead of a dead end.
+      return NextResponse.json(
+        { error: error.message, code: error.code, downloadId: error.downloadId },
+        { status: 409 },
+      );
+    case 'suwayomi-not-linked':
+      // A conflict: the release (or its torrent) is already tracked by a
+      // download, or a Suwayomi release is not from the series' current
+      // confirmed link. `code` lets clients branch without parsing the message.
+      return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
     case 'not-configured':
       return NextResponse.json(
-        { error: error.message, hint: 'configure /settings/qbittorrent' },
+        {
+          error: error.message,
+          hint:
+            error.client === 'suwayomi'
+              ? 'configure /settings/suwayomi'
+              : 'configure /settings/download-clients',
+        },
         { status: 503 },
       );
     case 'malformed-link':
       return NextResponse.json({ error: error.message }, { status: 400 });
     case 'qbt-add-failed':
+    case 'suwayomi-add-failed':
     case 'qbt-not-visible':
     case 'download-link-failed':
       return NextResponse.json({ error: error.message }, { status: 502 });

@@ -28,6 +28,8 @@ The other workers run on their own schedules:
 
 Only the SQLite DB. **Your media files are not backed up by bookkeeprr** - back them up separately if you care.
 
+**Also keep a copy of `${BOOKKEEPRR_CONFIG_DIR}/totp-secret.key`** (unless you set `BOOKKEEPRR_TOTP_ENC_KEY`). Two-factor secrets in the database are encrypted with it; a restored database without the matching key leaves users with two-factor on unable to finish sign-in (an admin can then reset their two-factor from **Settings > Users**). The file never changes once created, so one copy is enough.
+
 The backup is a hot copy using `better-sqlite3`'s `db.backup()` method (WAL-safe; doesn't lock writers). The result is a fully consistent `.db` file you can restore by file-copy.
 
 ### Where backups land
@@ -216,7 +218,7 @@ Visit `Settings → Notifications` and use the Test button. Each transport repor
 - `apprise: "not-configured"` - fill in the Apprise server URL.
 - Per-event toggles are checked **before** dispatch - if "On grab success" is off, no transport sees the event.
 
-Notifications are fire-and-forget; failures never block the grab/import pipeline. Errors are logged at `level=40` (warn) - search logs for `component=notify`.
+Each send is retried 3 times (1, 2 and 4 seconds apart; not after a 4xx such as a deleted webhook). The Discord and Apprise cards show the latest delivery outcome ("Last delivery failed ..." with the error), a final failure is in the audit log as `notification.failed`, and errors are logged at `level=40` (warn) - search logs for `component=notify`. Failures never block the grab/import pipeline.
 
 ### "Library sync isn't refreshing Audiobookshelf / Calibre"
 
@@ -257,24 +259,37 @@ If `docker stop` times out (default 10s - set `--time=30` to allow more), the co
 
 If the only admin loses their password, recover via the bundled CLI script.
 
-**Inside the container:**
+**Inside the container** (the image's working directory is `/app/apps/web`):
 
 ```bash
-docker exec -it bookkeeprr node /app/dist/reset-user-password.cjs <username> <newPassword>
+docker exec -it bookkeeprr node dist/reset-user-password.cjs <username> <newPassword>
 ```
 
-This:
+`<username>` is the account's sign-in name (its email for local accounts). This:
 
 - Validates the password (minimum 8 characters).
 - Hashes the new password with argon2id.
 - Sets `must_change_password=true` so the user is forced to pick a new password on next login.
-- Revokes the user's existing sessions.
+- Signs the user out everywhere, like an admin reset in the app: web sessions, mobile app tokens, pending sign-in and pairing codes, AI agent grants, and the calendar feed link (rotated).
 
-**If you've forgotten the admin username**, find it via sqlite:
+**If the admin also lost their two-factor authenticator and recovery codes**, turn two-factor off for the account with the same script (the password is not changed):
 
 ```bash
-docker exec bookkeeprr sqlite3 /config/bookkeeprr.db \
-  "SELECT username FROM users WHERE role='admin' AND disabled=0;"
+docker exec bookkeeprr node dist/reset-user-password.cjs --reset-2fa <username>
+```
+
+Pending two-factor steps and remembered devices stop working. The user signs in with their password and can enroll again from Account > Sign-in & security. With another admin available, use Settings > Users > Reset two-factor instead.
+
+**If you've forgotten the admin username**, list the enabled admin accounts with the same script:
+
+```bash
+docker exec bookkeeprr node dist/reset-user-password.cjs --list-admins
+```
+
+The image has no `sqlite3` binary. For other ad-hoc queries inside the container, use Node with the bundled `better-sqlite3`, for example:
+
+```bash
+docker exec -w /app/apps/web bookkeeprr node -e "const db = require('better-sqlite3')('/config/bookkeeprr.db', { readonly: true }); console.table(db.prepare(\"SELECT username FROM users WHERE role = 'admin' AND disabled = 0\").all());"
 ```
 
 The script exits non-zero on:
@@ -331,7 +346,8 @@ The next OIDC start will generate a fresh secret.
 
 Click "Validate connection" in **Settings → Authentication → Forward-auth**. The diagnostic panel will tell you which check is failing:
 
-- **Peer IP not in CIDR list.** Add the IP shown in the diagnostic to the trusted-proxy CIDR list. Common gotchas: docker bridge IPs (`172.17.0.0/16`), kubernetes pod CIDRs, IPv6 link-local.
+- **Peer address not in the trusted list.** The peer address is the address of the TCP connection bookkeeprr received, which should be your reverse proxy. If you opened the page through the proxy, add that address (or the proxy's narrowest range, for example its container subnet) to the trusted-proxy list. Common gotchas: docker bridge IPs (`172.17.0.0/16`), kubernetes pod CIDRs, IPv6 link-local. If the address shown is your own device, you are not going through the proxy: do not add it, since every address in the list can sign in as anyone.
+- **Shared secret missing or wrong.** A secret header is configured but the request did not carry the right value. Check that the proxy adds the header on every forwarded request.
 - **User header not present.** Your reverse proxy isn't forwarding the configured header name. Check the proxy's auth_request / forward_auth configuration. Authelia uses `Remote-User` by default; oauth2-proxy uses `X-Forwarded-User`; Caddy and Traefik are configurable.
 
 **Symptom: forward-auth user gets HTTP 401 after working previously.**
@@ -353,16 +369,19 @@ docker exec bookkeeprr sqlite3 /config/bookkeeprr.db \
 
 ## Configuration reference (env vars)
 
-bookkeeprr's configuration is split: infrastructure-level settings live in environment variables (set in your docker-compose or systemd unit); behavioral / multi-tenant settings live in the SQLite settings table (editable via the UI). Forward-auth introduces **no new env vars** - all forward-auth configuration is in the DAL (`forwardAuthConfigSetting`).
+bookkeeprr's configuration is split: infrastructure-level settings live in environment variables (set in your docker-compose or systemd unit); behavioral / multi-tenant settings live in the SQLite settings table (editable via the UI). Forward-auth configuration lives in the DAL (`forwardAuthConfigSetting`); the only related env vars are `BOOKKEEPRR_TRUSTED_PROXIES` (extra proxy ranges for working out client IPs, see [deploy.md](./deploy.md#sign-in-rate-limits)) and the development-only `BOOKKEEPRR_DEV_PEER_FROM_XFF`.
 
-| Env var                 | Default     | Purpose                                                                                                                                                                 |
-| ----------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `BOOKKEEPRR_CONFIG_DIR` | `/config`   | Where bookkeeprr writes its SQLite DB + backups + naming preview cache.                                                                                                 |
-| `BOOKKEEPRR_MEDIA_ROOT` | `/media`    | Root of the library tree. Per-content-type subfolders (`/media/comics`, `/media/books`, etc.) live below this.                                                          |
-| `BOOKKEEPRR_DB_PATH`    | _(derived)_ | Override the DB file path. Defaults to `<CONFIG_DIR>/bookkeeprr.db`.                                                                                                    |
-| `BOOKKEEPRR_PORT`       | `3000`      | HTTP listen port.                                                                                                                                                       |
-| `BOOKKEEPRR_LOG_LEVEL`  | `info`      | One of `fatal`, `error`, `warn`, `info`, `debug`, `trace`. |
-| `BOOKKEEPRR_7Z_BIN`     | `7zz`       | Path to the 7zip binary used by the importer. The Debian-bookworm-slim Dockerfile installs `p7zip-full` (which provides `7z`), so the official image sets this to `7z`. |
+The production server is started through `apps/web/server-wrapper.mjs`, which runs Next's `server.js` after stamping every request with the real TCP peer address (the internal `x-bookkeeprr-peer` header; any client-sent copy is dropped). Forward-auth trust and client IPs depend on it, so always start the server through the wrapper: a server started any other way (`next start`, plain `node server.js`) ignores the peer header, so forward-auth refuses every request and client IPs are unknown. `next dev` does not use the wrapper: forward-auth refuses every request there unless you set `BOOKKEEPRR_DEV_PEER_FROM_XFF=1`, which trusts the rightmost `X-Forwarded-For` entry and is ignored when `NODE_ENV=production`.
+
+| Env var                      | Default     | Purpose                                                                                                                                                                                |
+| ---------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BOOKKEEPRR_CONFIG_DIR`      | `/config`   | Where bookkeeprr writes its SQLite DB + backups + naming preview cache.                                                                                                                |
+| `BOOKKEEPRR_MEDIA_ROOT`      | `/media`    | Root of the library tree. Per-content-type subfolders (`/media/comics`, `/media/books`, etc.) live below this.                                                                         |
+| `BOOKKEEPRR_DB_PATH`         | _(derived)_ | Override the DB file path. Defaults to `<CONFIG_DIR>/bookkeeprr.db`.                                                                                                                   |
+| `BOOKKEEPRR_PORT`            | `3000`      | HTTP listen port.                                                                                                                                                                      |
+| `BOOKKEEPRR_LOG_LEVEL`       | `info`      | One of `fatal`, `error`, `warn`, `info`, `debug`, `trace`.                                                                                                                             |
+| `BOOKKEEPRR_7Z_BIN`          | `7zz`       | Path to the 7zip binary used by the importer. The Debian-bookworm-slim Dockerfile installs `p7zip-full` (which provides `7z`), so the official image sets this to `7z`.                |
+| `BOOKKEEPRR_TRUSTED_PROXIES` | _(unset)_   | Comma-separated CIDRs of reverse proxies whose `X-Forwarded-For` is believed when working out client IPs (added to the forward-auth trusted-proxy list). Does not enable forward-auth. |
 
 All other configuration - qBittorrent connection, indexer settings, ComicVine API key, OIDC issuer/clientId, forward-auth trusted-proxies + headers, etc. - lives in the `settings` table and is edited via the bundled UI.
 
@@ -428,8 +447,8 @@ Go to **Actions → E2E → Run workflow** in the GitHub UI. Optional `spec_filt
 Three services in `docker-compose.e2e.yml`:
 
 - **bookkeeprr** (from `Dockerfile`, tagged `bookkeeprr:e2e`) on host port 13000. Config + media are `tmpfs` so teardown is instant.
-- **mock-oauth2-server** (`ghcr.io/navikt/mock-oauth2-server:2.1.10`) on host port 18080. Pre-configured to issue tokens for issuer `bookkeeprr` with `alice` as the default user.
-- **caddy** (`caddy:2-alpine`) on host port 18081. Reverse-proxies bookkeeprr and injects `Remote-User: alice` + group claims for the forward-auth specs.
+- **mock-oauth2-server** (`ghcr.io/navikt/mock-oauth2-server:2.1.10`) on host port 18080 (override with `BOOKKEEPRR_E2E_OAUTH_PORT` if that port is taken). Pre-configured to issue tokens for issuer `bookkeeprr` with `alice` as the default user.
+- **caddy** (`caddy:2-alpine`) on host port 18081 (override with `BOOKKEEPRR_E2E_CADDY_PORT` if that port is taken). Reverse-proxies bookkeeprr and injects `Remote-User: alice` + group claims for the forward-auth specs.
 
 Caddyfile at `tests/e2e/fixtures/Caddyfile`. mock-oauth2 config inlined in the compose's `JSON_CONFIG` env var.
 
@@ -500,15 +519,15 @@ Two admin-tunable surfaces at `/settings/matcher`.
 
 Integer weights drive release scoring during indexer-poll, missing-search, and interactive search; `minSeeders` is a hard pre-grab filter rather than a weight. Defaults match the original hardcoded constants:
 
-| Field              | Default | Range    | Effect                                                                      |
-| ------------------ | ------- | -------- | --------------------------------------------------------------------------- |
-| `groupTopWeight`   | 100     | 0-1000   | Bonus for a release group at the top of the preferred-groups list.          |
-| `groupStepDown`    | 10      | 0-100    | Step-down per rank as a group's position in the list grows.                 |
-| `batchBonus`       | 30      | 0-1000   | Bonus when the release is a complete batch and the profile prefers batches. |
-| `seederMultiplier` | 5       | 0-100    | Multiplier on `log10(seeders + 1)` - bigger means seeders matter more.      |
-| `trustedBonus`     | 10      | 0-1000   | Bonus when the indexer marks a release as trusted (nyaa-only signal).       |
-| `remakePenalty`    | -15     | -1000-0  | Penalty when the indexer marks a release as a remake (nyaa-only signal).    |
-| `minSeeders`       | 1       | 0-10000  | Hard floor: releases with fewer seeders are rejected (`insufficient-seeders`) before grabbing - a dead torrent never completes and only stalls. `0` disables the filter. Enforced in `matchRelease`, not in scoring. |
+| Field              | Default | Range   | Effect                                                                                                                                                                                                               |
+| ------------------ | ------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `groupTopWeight`   | 100     | 0-1000  | Bonus for a release group at the top of the preferred-groups list.                                                                                                                                                   |
+| `groupStepDown`    | 10      | 0-100   | Step-down per rank as a group's position in the list grows.                                                                                                                                                          |
+| `batchBonus`       | 30      | 0-1000  | Bonus when the release is a complete batch and the profile prefers batches.                                                                                                                                          |
+| `seederMultiplier` | 5       | 0-100   | Multiplier on `log10(seeders + 1)` - bigger means seeders matter more.                                                                                                                                               |
+| `trustedBonus`     | 10      | 0-1000  | Bonus when the indexer marks a release as trusted (nyaa-only signal).                                                                                                                                                |
+| `remakePenalty`    | -15     | -1000-0 | Penalty when the indexer marks a release as a remake (nyaa-only signal).                                                                                                                                             |
+| `minSeeders`       | 1       | 0-10000 | Hard floor: releases with fewer seeders are rejected (`insufficient-seeders`) before grabbing - a dead torrent never completes and only stalls. `0` disables the filter. Enforced in `matchRelease`, not in scoring. |
 
 ### Adult content filter
 
@@ -634,11 +653,11 @@ Three nullable columns: `releases.trusted`, `releases.remake`, `replay_runs.seri
 
 ## Updates system
 
-bookkeeprr checks GitHub Releases for `paulcsiki/bookkeeprr` once a day and surfaces results in three places: a version pill in the sidebar footer, a "What's new" dialog that auto-opens once per upgrade, and a `/settings/updates` admin panel. **bookkeeprr never self-installs in any deployment mode** - the panel shows the right command for your deployment so you can run it yourself.
+bookkeeprr checks GitHub Releases for `paulcsiki/bookkeeprr` on the configured frequency (hourly, daily by default, or weekly) and surfaces results in three places: a version pill in the sidebar footer, a "What's new" dialog that auto-opens once per upgrade, and a `/settings/updates` admin panel. **bookkeeprr never self-installs in any deployment mode** - the panel shows the right command for your deployment so you can run it yourself.
 
 ### How it works
 
-1. Daily cron `updates_check` at 03:17 UTC anonymously polls `https://api.github.com/repos/paulcsiki/bookkeeprr/releases`.
+1. The `updates_check` job ticks hourly (minute 17) and, when the configured frequency is due, anonymously polls `https://api.github.com/repos/paulcsiki/bookkeeprr/releases`.
 2. The top non-prerelease release is semver-compared against the running version (from `package.json`).
 3. State persisted in the `updates.state` KV setting (latestVersion + URL + body + fetchedAt + fetchError).
 4. `<VersionPill>` in the sidebar polls `/api/updates` every 60s; renders `vX.Y.Z ↑` badge when newer release is detected.
@@ -684,7 +703,7 @@ Only the **stable** channel is selectable today. Beta and Nightly cards render d
 
 ### Notifications
 
-When `updates.config.notifyOnIntegrations` is on, a detected new release fires the notification pipeline with a new `update-available` event kind. Discord/Apprise routing is governed by the existing `eventUpdateAvailable` field in `notifications.config`.
+When `updates.config.notifyOnIntegrations` is on, a detected new release fires the notification pipeline with a new `update-available` event kind. That toggle alone decides whether Discord/Apprise get the announcement; the `eventUpdateAvailable` field in `notifications.config` is kept for compatibility but not consulted.
 
 ### Future polish
 

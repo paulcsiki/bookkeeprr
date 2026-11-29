@@ -1,0 +1,33 @@
+{
+  "data": {
+    "fetchMangaAndChapters": {
+      "manga": {
+        "id": 1,
+        "title": "Test Manga",
+        "url": "Test Manga",
+        "realUrl": null,
+        "thumbnailUrl": null,
+        "author": null,
+        "artist": null,
+        "description": null,
+        "genre": [],
+        "status": "UNKNOWN",
+        "source": {
+          "id": "0",
+          "displayName": "Local source"
+        }
+      },
+      "chapters": [
+        {
+          "id": 1
+        },
+        {
+          "id": 2
+        },
+        {
+          "id": 3
+        }
+      ]
+    }
+  }
+}

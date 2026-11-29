@@ -32,10 +32,7 @@ export async function setChapterRead(
  * Return the set of chapter ids the user has marked read within a series.
  * Joins chapter_read → chapters to scope by series.
  */
-export async function listReadChapterIds(
-  userId: number,
-  seriesId: number,
-): Promise<Set<number>> {
+export async function listReadChapterIds(userId: number, seriesId: number): Promise<Set<number>> {
   const rows = await getDb()
     .select({ chapterId: chapterRead.chapterId })
     .from(chapterRead)

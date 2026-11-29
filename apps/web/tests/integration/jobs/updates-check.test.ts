@@ -3,6 +3,12 @@ import { seedDb, type SeedHandle } from '../helpers/seed';
 import { updatesCheckDescriptor } from '@/server/jobs/kinds/updates-check';
 import { updatesConfigSetting, updatesStateSetting } from '@/server/db/settings/updates';
 import * as ghClient from '@/server/integrations/github/client';
+import { updatesCheckEntry } from '@/server/jobs/scheduler';
+import { notificationsSetting } from '@/server/db/settings/notifications';
+import {
+  __setDiscordFetcherForTests,
+  __resetDiscordForTests,
+} from '@/server/notifications/discord';
 
 let h: SeedHandle;
 beforeEach(async () => {
@@ -181,5 +187,65 @@ describe('updates_check job kind', () => {
     await updatesCheckDescriptor.handler({}, 1);
     const state = await updatesStateSetting.get();
     expect(state.latestVersion).toBe('v50.0.0');
+  });
+});
+
+describe('updates_check schedule and announcements', () => {
+  const release = {
+    tagName: 'v99.0.0',
+    name: null,
+    body: null,
+    htmlUrl: 'https://github.com/x/y/releases/tag/v99.0.0',
+    publishedAt: null,
+    prerelease: false,
+    draft: false,
+  };
+
+  it('is scheduled hourly so the Hourly frequency can be honoured', () => {
+    expect(updatesCheckEntry.cronExpression.split(' ')[1]).toBe('*');
+  });
+
+  it('daily does not skip a day when the previous tick landed just under 24h ago', async () => {
+    await updatesStateSetting.set({
+      latestVersion: null,
+      latestReleaseUrl: null,
+      latestReleaseBody: null,
+      latestPublishedAt: null,
+      fetchedAt: new Date(Date.now() - (24 * 60 - 1) * 60 * 1000).toISOString(),
+      fetchError: null,
+    });
+    await updatesConfigSetting.set({
+      frequency: 'daily',
+      behavior: 'notify',
+      notifyOnIntegrations: false,
+      showChangelogOnFirstLaunch: true,
+    });
+    const spy = vi.spyOn(ghClient, 'fetchReleases').mockResolvedValueOnce([release]);
+    await updatesCheckDescriptor.handler({}, 1);
+    expect(spy).toHaveBeenCalled();
+  });
+
+  it('announces on Discord with default notification settings when the Updates toggle is on', async () => {
+    const defaults = await notificationsSetting.get();
+    await notificationsSetting.set({ ...defaults, discordWebhookUrl: 'https://d/x' });
+    let discordCalls = 0;
+    __setDiscordFetcherForTests(async () => {
+      discordCalls++;
+      return { ok: true, status: 204, text: async () => '' };
+    });
+    await updatesConfigSetting.set({
+      frequency: 'daily',
+      behavior: 'notify',
+      notifyOnIntegrations: true,
+      showChangelogOnFirstLaunch: true,
+    });
+    vi.spyOn(ghClient, 'fetchReleases').mockResolvedValueOnce([release]);
+    try {
+      const r = await updatesCheckDescriptor.handler({}, 1);
+      expect(r.changed).toBe(true);
+      expect(discordCalls).toBe(1);
+    } finally {
+      __resetDiscordForTests();
+    }
   });
 });

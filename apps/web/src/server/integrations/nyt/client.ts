@@ -90,7 +90,8 @@ async function fetchList(list: string, apiKey: string): Promise<NytAudioHit[]> {
   try {
     resp = await activeFetcher(url);
   } catch (err) {
-    throw new NytError(`fetch failed for ${url}`, undefined, err);
+    // Never echo `url`: it carries the api-key query param.
+    throw new NytError(`fetch failed for ${list}`, undefined, err);
   }
   if (!resp.ok) throw new NytError(`HTTP ${resp.status} for ${list}`, resp.status);
 
@@ -115,9 +116,7 @@ async function fetchList(list: string, apiKey: string): Promise<NytAudioHit[]> {
 export async function getAudioBestsellers(): Promise<NytAudioHit[]> {
   const apiKey = await requireApiKey();
 
-  const settled = await Promise.allSettled(
-    AUDIO_LISTS.map((list) => fetchList(list, apiKey)),
-  );
+  const settled = await Promise.allSettled(AUDIO_LISTS.map((list) => fetchList(list, apiKey)));
 
   const hits: NytAudioHit[] = [];
   const errors: unknown[] = [];

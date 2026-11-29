@@ -1,0 +1,176 @@
+appId: com.bookkeeprr.app
+# Harness-only (Android): an explicit sign-out drops the progress queued while
+# offline, so signing back in never replays it.
+#
+#   1. Download the seeded comic (series 2 / volume 2, 3 pages).
+#   2. Airplane mode on; open it from Downloads and turn to page 2 (queued).
+#   3. Sign out from Settings while still offline.
+#   4. Airplane mode off, sign in again as the same user, wait for a flush.
+#   Run on its own (the harness seeds a fresh DB per run), the server then has
+#   no reading_progress row for the comic; the harness operator checks that.
+#
+# setAirplaneMode is Android-only; it flips the app's online state (NetInfo),
+# not the adb reverse tunnel. Seed: apps/web/scripts/e2e-seed-readables.ts.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+# Airplane mode outlives a failed attempt (and the next flow): always clear it.
+onFlowStart:
+  - runFlow:
+      when:
+        platform: Android
+      commands:
+        - setAirplaneMode: disabled
+onFlowComplete:
+  - runFlow:
+      when:
+        platform: Android
+      commands:
+        - setAirplaneMode: disabled
+---
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - runFlow: { file: ../onboarding/connected-real-server.yaml }
+      - tapOn:
+          id: 'btn-update-dismiss'
+          optional: true
+
+      # ── 1. Download the comic. ──
+      - scrollUntilVisible:
+          element: { id: 'grid-card-2' }
+          centerElement: true
+          timeout: 20000
+      - tapOn: { id: 'grid-card-2' }
+      - extendedWaitUntil:
+          visible: { id: 'btn-volumes' }
+          timeout: 15000
+      - tapOn: { id: 'btn-volumes' }
+      - scrollUntilVisible:
+          element: { id: 'vol-2' }
+          centerElement: true
+      - tapOn: { id: 'vol-2' }
+      - extendedWaitUntil:
+          visible: { id: 'volume-action-download' }
+          timeout: 10000
+      - tapOn: { id: 'volume-action-download' }
+      - extendedWaitUntil:
+          notVisible: { id: 'volume-action-download' }
+          timeout: 10000
+      - tapOn: { id: 'tab-settings' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-settings' }
+          timeout: 15000
+      - scrollUntilVisible:
+          element: { id: 'row-downloads' }
+          centerElement: true
+      - tapOn: { id: 'row-downloads' }
+      - extendedWaitUntil:
+          visible: { id: 'download-group-s-2' }
+          timeout: 20000
+      - tapOn: { id: 'download-group-toggle-s-2' }
+      - extendedWaitUntil:
+          visible: { id: 'download-unit-open-.*' }
+          timeout: 90000
+
+      # ── 2. Offline: read to page 2 (queued, not sent). ──
+      - setAirplaneMode: enabled
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 3000
+          optional: true
+      - tapOn: { id: 'download-unit-open-.*' }
+      - extendedWaitUntil:
+          visible: { id: 'reader-comics' }
+          timeout: 20000
+      # Earlier flows in the same run may have left progress: start at page 1.
+      - extendedWaitUntil:
+          visible: 'Page . of 3'
+          timeout: 20000
+      - runFlow:
+          when:
+            notVisible: 'Page 1 of 3'
+          commands:
+            - tapOn: { id: 'reader-tap-overlay', point: '10%,50%' }
+            - tapOn: { id: 'reader-tap-overlay', point: '10%,50%' }
+      - extendedWaitUntil:
+          visible: 'Page 1 of 3'
+          timeout: 10000
+      - tapOn: { id: 'reader-tap-overlay', point: '90%,50%' }
+      - extendedWaitUntil:
+          visible: 'Page 2 of 3'
+          timeout: 10000
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 4000
+          optional: true
+      - tapOn: { id: 'reader-back' }
+
+      # ── 3. Explicit sign-out while offline. ──
+      # Leave Downloads (system back lands on Home), then open Settings; if
+      # the tab restores the nested Downloads screen, go back once more.
+      - back
+      - tapOn: { id: 'tab-settings' }
+      - waitForAnimationToEnd: { timeout: 3000 }
+      - runFlow:
+          when:
+            visible: { id: 'download-group-s-2' }
+          commands:
+            - back
+      - extendedWaitUntil:
+          visible: { id: 'screen-settings' }
+          timeout: 15000
+      - scrollUntilVisible:
+          element: { id: 'btn-signout' }
+          centerElement: true
+      - tapOn: { id: 'btn-signout' }
+      # Sign out asks first (a sheet); confirm it.
+      - tapOn: { id: 'btn-signout-confirm' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-.*(welcome|sign-in|server-url).*' }
+          timeout: 20000
+      - takeScreenshot: offline-signout-01-signed-out
+
+      # ── 4. Back online, same user signs in again. ──
+      - setAirplaneMode: disabled
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 5000
+          optional: true
+      - runFlow:
+          when:
+            visible: { id: 'screen-welcome' }
+          commands:
+            - tapOn: { id: 'btn-get-started' }
+      - runFlow:
+          when:
+            visible: { id: 'screen-server-url' }
+          commands:
+            - tapOn: { id: 'input-server-url' }
+            - eraseText: 60
+            - inputText: '${BOOKKEEPRR_E2E_SERVER_URL}'
+            - pressKey: Enter
+      - extendedWaitUntil:
+          visible: { id: 'screen-sign-in' }
+          timeout: 20000
+      - tapOn: { id: 'input-email' }
+      - eraseText: 40
+      - inputText: 'e2e'
+      - pressKey: Enter
+      - inputText: 'e2e-password-1234'
+      - pressKey: Enter
+      - extendedWaitUntil:
+          visible: { id: 'screen-connected' }
+          timeout: 20000
+      - tapOn: { id: 'btn-go-library' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-library-grid' }
+          timeout: 15000
+      # Time for the flusher to run (it would send any queued write now).
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 10000
+          optional: true
+      - takeScreenshot: offline-signout-02-signed-in-again

@@ -29,11 +29,14 @@ export class ErrorBoundary extends Component<Props, State> {
   private handleReport = (): void => {
     // Future: pipe to a real telemetry sink (Sentry, etc.).
     // For now, log structured payload for offline triage.
-    console.warn('[crash-report]', JSON.stringify({
-      platform: Platform.OS,
-      message: this.state.error?.message,
-      stack: this.state.error?.stack,
-    }));
+    console.warn(
+      '[crash-report]',
+      JSON.stringify({
+        platform: Platform.OS,
+        message: this.state.error?.message,
+        stack: this.state.error?.stack,
+      }),
+    );
   };
 
   override render(): ReactNode {

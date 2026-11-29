@@ -1,9 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GET } from '@/app/api/series/search/route';
-import {
-  __setITunesFetcherForTests,
-  __resetITunesForTests,
-} from '@/server/integrations/itunes';
+import { __setITunesFetcherForTests, __resetITunesForTests } from '@/server/integrations/itunes';
 import { expectShape } from '../../helpers/assert-spec';
 import { SeriesSearchResponse } from '@/server/openapi/schemas/series';
 import { ErrorResponse } from '@/server/openapi/schemas/common';

@@ -1,0 +1,40 @@
+# Sign in another device: Settings -> Devices -> Sign in another device. The
+# mocked server mints a fake pairing code, so the screen renders its QR,
+# countdown and Regenerate. The QR itself is SVG, so assert testIDs only.
+# The mock's status route keeps the first code waiting and reports the second
+# (after Regenerate) as signed in on an "iPad": the done card replaces the QR.
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- launchApp: { clearState: true }
+- runFlow: { file: ../onboarding/connected.yaml }
+- tapOn: { id: 'btn-go-library' }
+- tapOn: { id: 'tab-settings' }
+- scrollUntilVisible:
+    element: { id: 'row-devices' }
+    centerElement: true
+- tapOn: { id: 'row-devices' }
+- assertVisible: { id: 'screen-mob-sessions' }
+- tapOn: { id: 'row-mob-pair-device' }
+- assertVisible: { id: 'screen-mob-pair-device' }
+- extendedWaitUntil:
+    visible: { id: 'pair-qr' }
+    timeout: 15000
+- assertVisible: { id: 'btn-pair-regenerate' }
+- scrollUntilVisible:
+    element: { id: 'pair-security-notice' }
+    centerElement: true
+- assertVisible: { id: 'pair-security-notice' }
+- tapOn: { id: 'btn-pair-regenerate' }
+- extendedWaitUntil:
+    visible: { id: 'pair-status-done' }
+    timeout: 15000
+- assertVisible: '.*Signed in on iPad.*'
+- assertNotVisible: { id: 'pair-qr' }
+- takeScreenshot: pair-device-done
+- tapOn: { id: 'btn-pair-another' }
+- extendedWaitUntil:
+    visible: { id: 'pair-qr' }
+    timeout: 15000

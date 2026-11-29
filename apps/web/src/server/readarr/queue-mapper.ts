@@ -1,16 +1,17 @@
+const DOWNLOAD_CLIENT_NAME: Record<QueueJoinRow['client'], ReadarrQueueRecord['downloadClient']> = {
+  qbittorrent: 'qBittorrent',
+  rtorrent: 'rTorrent',
+  suwayomi: 'Suwayomi',
+};
+
 export type QueueJoinRow = {
   downloadId: number;
   downloadStatus:
-    | 'queued'
-    | 'downloading'
-    | 'completed'
-    | 'importing'
-    | 'imported'
-    | 'failed'
-    | 'superseded';
+    'queued' | 'downloading' | 'completed' | 'importing' | 'imported' | 'failed' | 'superseded';
   downloadAddedAt: Date;
   downloadError: string | null;
-  qbtHash: string;
+  clientRef: string;
+  client: 'qbittorrent' | 'suwayomi' | 'rtorrent';
   releaseTitle: string;
   releaseSizeBytes: number;
   seriesId: number;
@@ -32,8 +33,8 @@ export type ReadarrQueueRecord = {
   trackedDownloadState: 'downloading' | 'importing' | 'imported' | 'downloadFailed';
   statusMessages: { title: string; messages: string[] }[];
   downloadId: string;
-  protocol: 'torrent';
-  downloadClient: 'qBittorrent';
+  protocol: 'torrent' | 'unknown';
+  downloadClient: 'qBittorrent' | 'rTorrent' | 'Suwayomi';
   indexer: string;
   outputPath: string;
   errorMessage: string | null;
@@ -103,9 +104,9 @@ export function downloadRowToQueueRecord(row: QueueJoinRow): ReadarrQueueRecord 
     trackedDownloadStatus: m.trackedDownloadStatus,
     trackedDownloadState: m.trackedDownloadState,
     statusMessages: [],
-    downloadId: row.qbtHash,
-    protocol: 'torrent',
-    downloadClient: 'qBittorrent',
+    downloadId: row.clientRef,
+    protocol: row.client === 'suwayomi' ? 'unknown' : 'torrent',
+    downloadClient: DOWNLOAD_CLIENT_NAME[row.client],
     indexer: row.indexerName,
     outputPath: '',
     errorMessage: row.downloadError,

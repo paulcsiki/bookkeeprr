@@ -19,7 +19,12 @@ describe('LibraryGroup schema', () => {
   });
 
   it('parses a nested group', () => {
-    const g = LibraryGroup.parse({ ...validGroup, id: 2, parentId: 1, path: 'Engineering / Architecture' });
+    const g = LibraryGroup.parse({
+      ...validGroup,
+      id: 2,
+      parentId: 1,
+      path: 'Engineering / Architecture',
+    });
     expect(g.parentId).toBe(1);
     expect(g.path).toBe('Engineering / Architecture');
   });
@@ -33,8 +38,22 @@ describe('LibraryGroupsResponse schema', () => {
   it('parses a response with multiple groups', () => {
     const r = LibraryGroupsResponse.parse({
       groups: [
-        { id: 1, name: 'Engineering', parentId: null, path: 'Engineering', seriesCount: 3, subgroupCount: 1 },
-        { id: 2, name: 'Architecture', parentId: 1, path: 'Engineering / Architecture', seriesCount: 1, subgroupCount: 0 },
+        {
+          id: 1,
+          name: 'Engineering',
+          parentId: null,
+          path: 'Engineering',
+          seriesCount: 3,
+          subgroupCount: 1,
+        },
+        {
+          id: 2,
+          name: 'Architecture',
+          parentId: 1,
+          path: 'Engineering / Architecture',
+          seriesCount: 1,
+          subgroupCount: 0,
+        },
       ],
     });
     expect(r.groups).toHaveLength(2);

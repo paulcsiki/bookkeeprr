@@ -3,6 +3,10 @@ import { seedDb, type SeedHandle } from '../helpers/seed';
 import { GET } from '@/app/api/calendar/route';
 import { insertSeries } from '@/server/db/series';
 import { insertVolume } from '@/server/db/volumes';
+import { insertChapter } from '@/server/db/chapters';
+import { getDb } from '@/server/db/client';
+import { series, volumes } from '@/server/db/schema';
+import { eq } from 'drizzle-orm';
 import { expectShape } from '../../helpers/assert-spec';
 import { CalendarResponse } from '@/server/openapi/schemas/calendar';
 import { ErrorResponse } from '@/server/openapi/schemas/common';
@@ -126,5 +130,88 @@ describe('GET /api/calendar', () => {
     expect(body.entries[2]!.seriesTitle).toBe('Test Series');
     expect(body.entries[2]!.volumeNumber).toBe(3);
     expect(body.entries[3]!.date).toBe('2026-06-25');
+  });
+
+  describe('futureFloor and preFloor', () => {
+    async function configure(patch: {
+      monitoring: 'none' | 'all' | 'future' | 'missing';
+      futureFloor: number | null;
+      granularity?: 'volume' | 'chapter';
+    }): Promise<void> {
+      await getDb().update(series).set(patch).where(eq(series.id, h.seriesId));
+    }
+    const when = new Date('2026-06-15T00:00:00.000Z');
+    async function entries(units = '') {
+      const res = await GET(req(`?from=2026-06-01&to=2026-07-01${units}`));
+      const body = await expectShape(CalendarResponse, res, 'GET /api/calendar (floor)');
+      return body.entries;
+    }
+
+    it('flags volumes at or below the floor and not those above it', async () => {
+      await configure({ monitoring: 'future', futureFloor: 5 });
+      await insertVolume({ seriesId: h.seriesId, number: 5, title: 'a', releaseDate: when });
+      await insertVolume({ seriesId: h.seriesId, number: 6, title: 'b', releaseDate: when });
+      const e = await entries();
+      expect(e.map((x) => [x.volumeNumber, x.futureFloor, x.preFloor])).toEqual([
+        [5, 5, true],
+        [6, 5, false],
+      ]);
+    });
+
+    it('treats a null floor as pre-floor', async () => {
+      await configure({ monitoring: 'future', futureFloor: null });
+      await insertVolume({ seriesId: h.seriesId, number: 20, title: 'a', releaseDate: when });
+      const [e] = await entries();
+      expect(e).toMatchObject({ futureFloor: null, preFloor: true });
+    });
+
+    it('is false with a null floor for non-future series', async () => {
+      await configure({ monitoring: 'all', futureFloor: 5 });
+      await insertVolume({ seriesId: h.seriesId, number: 20, title: 'a', releaseDate: when });
+      const [e] = await entries();
+      expect(e).toMatchObject({ futureFloor: null, preFloor: false });
+    });
+
+    it('compares chapter entries on chapter-tracked series', async () => {
+      await configure({ monitoring: 'future', futureFloor: 10, granularity: 'chapter' });
+      await insertChapter({
+        seriesId: h.seriesId,
+        numberText: '10',
+        numberSort: 10,
+        releaseDate: when,
+      });
+      await insertChapter({
+        seriesId: h.seriesId,
+        numberText: '11',
+        numberSort: 11,
+        releaseDate: when,
+      });
+      const e = await entries('&units=all');
+      expect(e.map((x) => [x.chapterNumber, x.preFloor])).toEqual([
+        ['10', true],
+        ['11', false],
+      ]);
+    });
+
+    it('is null when the entry kind mismatches the series granularity', async () => {
+      // A volume entry on a chapter-tracked series.
+      await configure({ monitoring: 'future', futureFloor: 5, granularity: 'chapter' });
+      await insertVolume({ seriesId: h.seriesId, number: 9, title: 'a', releaseDate: when });
+      let e = await entries();
+      expect(e).toHaveLength(1);
+      expect(e[0]).toMatchObject({ kind: 'volume', futureFloor: 5, preFloor: null });
+      // A chapter entry on a volume-tracked series (it has no dated volumes).
+      await getDb().delete(volumes).where(eq(volumes.seriesId, h.seriesId));
+      await configure({ monitoring: 'future', futureFloor: 5, granularity: 'volume' });
+      await insertChapter({
+        seriesId: h.seriesId,
+        numberText: '50',
+        numberSort: 50,
+        releaseDate: when,
+      });
+      e = await entries('&units=all');
+      expect(e).toHaveLength(1);
+      expect(e[0]).toMatchObject({ kind: 'chapter', futureFloor: 5, preFloor: null });
+    });
   });
 });

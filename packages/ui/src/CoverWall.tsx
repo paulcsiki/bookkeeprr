@@ -90,8 +90,7 @@ export function coverWallGrid(
 }
 
 /**
- * Drifting wall of book covers used as the sign-in backdrop — see §18 in
- * `docs/design/bookkeeprr-design-system.html`. The wall renders cols × perCol
+ * Drifting wall of book covers used as the sign-in backdrop (design system §18). The wall renders cols × perCol
  * tiles in a -17° rotated container; columns alternate scroll direction and
  * use one of three speed lanes for a varied, non-repeating loop. Each column
  * is duplicated for seamless infinite scroll.
@@ -179,9 +178,7 @@ export function CoverWall({
 
   // Only pin the canvas size when responsive — otherwise leave it to the CSS so
   // the prop-driven path (and its tests) behave exactly as before.
-  const tiltStyle = responsive
-    ? { width: grid.tiltWidth, height: grid.tiltHeight }
-    : undefined;
+  const tiltStyle = responsive ? { width: grid.tiltWidth, height: grid.tiltHeight } : undefined;
 
   return (
     <div className={cn('login-wall', className)} aria-hidden>

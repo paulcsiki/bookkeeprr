@@ -71,7 +71,12 @@ describe('detectBookSeries — OpenLibrary fallback when GB returns empty', () =
       { workKey: '/works/OL2628761W', title: 'Sabriel', coverUrl: 'c1', firstPublishYear: 1995 },
       { workKey: '/works/OL2628758W', title: 'Lirael', coverUrl: 'c2', firstPublishYear: 2001 },
       { workKey: '/works/OL2628772W', title: 'Abhorsen', coverUrl: 'c3', firstPublishYear: 2003 },
-      { workKey: '/works/OL20039818W', title: 'Goldenhand', coverUrl: 'c4', firstPublishYear: 2016 },
+      {
+        workKey: '/works/OL20039818W',
+        title: 'Goldenhand',
+        coverUrl: 'c4',
+        firstPublishYear: 2016,
+      },
     ]);
 
     const series = (await import('@/server/db/series')).getSeries;
@@ -93,6 +98,9 @@ describe('detectBookSeries — OpenLibrary fallback when GB returns empty', () =
       'Goldenhand',
     ]);
     expect(result!.entries[0]).toMatchObject({ position: 1, externalRef: '/works/OL2628761W' });
+    // Series-level cover falls back to the first entry's cover; OL has no series description.
+    expect(result!.coverUrl).toBe('c1');
+    expect(result!.description).toBeNull();
   });
 
   it('still returns a detection result (empty entries) when the OL catalogue lookup is empty', async () => {

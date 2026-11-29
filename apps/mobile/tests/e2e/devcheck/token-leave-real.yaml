@@ -1,0 +1,44 @@
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn: { id: 'btn-update-dismiss', optional: true }
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil: { visible: { id: 'screen-settings' }, timeout: 10000 }
+
+# --- Notifications: type a Discord webhook, save, leave: next screen must be visible
+- scrollUntilVisible: { element: { id: 'row-integrations' }, centerElement: true }
+- tapOn: { id: 'row-integrations' }
+- extendedWaitUntil: { visible: { id: 'screen-notifications' }, timeout: 10000 }
+- tapOn: { id: 'notif-discord-url-replace', optional: true }
+- scrollUntilVisible: { element: { id: 'notif-discord-url-input' }, centerElement: true }
+- tapOn: { id: 'notif-discord-url-input' }
+- inputText: 'https://discord.invalid/api/webhooks/1/abc'
+- pressKey: Enter
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: tok-1-notifications-typed
+- tapOn: { id: 'save-bar-save' }
+- extendedWaitUntil: { notVisible: { id: 'save-bar' }, timeout: 15000 }
+- tapOn: { id: 'back-button' }
+- extendedWaitUntil: { visible: { id: 'screen-settings' }, timeout: 8000 }
+- takeScreenshot: tok-2-after-notifications
+# --- Prowlarr: Indexers screen card
+- scrollUntilVisible: { element: { id: 'row-indexers' }, direction: UP, centerElement: true }
+- tapOn: { id: 'row-indexers' }
+- extendedWaitUntil: { visible: { id: 'screen-indexers' }, timeout: 10000 }
+- tapOn: { id: 'prowlarr-apikey-replace', optional: true }
+- scrollUntilVisible: { element: { id: 'prowlarr-apikey-input' }, centerElement: true }
+- tapOn: { id: 'prowlarr-apikey-input' }
+- inputText: 'prowlarr-key-123'
+- pressKey: Enter
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: tok-3-prowlarr-typed
+- scrollUntilVisible: { element: { id: 'prowlarr-save' }, centerElement: true }
+- tapOn: { id: 'prowlarr-save' }
+- waitForAnimationToEnd: { timeout: 4000 }
+- tapOn: { id: 'back-button' }
+- extendedWaitUntil: { visible: { id: 'screen-settings' }, timeout: 8000 }
+- takeScreenshot: tok-4-after-prowlarr

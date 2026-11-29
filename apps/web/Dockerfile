@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-ARG NODE_VERSION=22
+ARG NODE_VERSION=26
 ARG BOOKKEEPRR_COMMIT=dev
 ARG BOOKKEEPRR_BUILT_AT=local
 
@@ -12,8 +12,8 @@ ARG BOOKKEEPRR_BUILT_AT=local
 # types → zod).
 FROM node:${NODE_VERSION}-bookworm-slim AS deps
 WORKDIR /app
-RUN corepack enable
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json .npmrc ./
+RUN npm install -g pnpm@12.18.0
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY apps/web/package.json apps/web/
 COPY packages/tokens/ packages/tokens/
 COPY packages/types/ packages/types/
@@ -37,8 +37,8 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
 # standalone tree, not in node_modules.
 FROM node:${NODE_VERSION}-bookworm-slim AS prod-deps
 WORKDIR /app
-RUN corepack enable
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json .npmrc ./
+RUN npm install -g pnpm@12.18.0
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY apps/web/package.json apps/web/
 COPY packages/tokens/ packages/tokens/
 COPY packages/types/ packages/types/
@@ -58,7 +58,7 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
 # @bookkeeprr/ui.
 FROM node:${NODE_VERSION}-bookworm-slim AS build
 WORKDIR /app
-RUN corepack enable
+RUN npm install -g pnpm@12.18.0
 COPY . .
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/apps/web/node_modules ./apps/web/node_modules
@@ -103,6 +103,9 @@ COPY --from=build /app/apps/web/public ./apps/web/public
 #    /app/apps/web rather than /app.
 COPY --from=build /app/apps/web/dist ./apps/web/dist
 COPY --from=build /app/apps/web/drizzle ./apps/web/drizzle
+# Entry point that stamps the real TCP peer address on every request before
+# Next handles it (forward-auth trust and client IPs depend on it).
+COPY apps/web/server-wrapper.mjs ./apps/web/server-wrapper.mjs
 
 # Externalized worker deps that Next standalone tracing misses.
 # (pino-roll, pino-pretty, pino/file are string-keyed in src/server/logger.ts)

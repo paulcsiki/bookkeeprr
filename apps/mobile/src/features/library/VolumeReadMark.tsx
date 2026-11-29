@@ -29,19 +29,15 @@ export function VolumeReadMark({
   const t = useTokens();
   if (read === 'finished') {
     // Check = "done" for every type; the label distinguishes Read vs Listened.
+    // `aria-label`, not `accessibilityLabel`: lucide-react-native marks any
+    // icon without an aria-*/role/title prop as aria-hidden, which would hide
+    // this state from screen readers. RN reads aria-label as the a11y label.
     return (
-      <Check
-        size={size}
-        color={t.ok}
-        strokeWidth={2.75}
-        accessibilityLabel={finishedLabel(contentType)}
-      />
+      <Check size={size} color={t.ok} strokeWidth={2.75} aria-label={finishedLabel(contentType)} />
     );
   }
   if (read === 'reading') {
-    return (
-      <BookOpen size={size} color={t.primary} strokeWidth={2} accessibilityLabel="In progress" />
-    );
+    return <BookOpen size={size} color={t.primary} strokeWidth={2} aria-label="In progress" />;
   }
   return null;
 }

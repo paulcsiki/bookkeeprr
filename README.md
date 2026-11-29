@@ -38,6 +38,7 @@ It's a single container, self-hosted, runs on **your** database, **your** librar
 - **Library groups, eight themes, light/dark** - an opinionated, polished UI that's actually pleasant to live in.
 - **Optional auth** - forms, OIDC federation, or reverse-proxy, configured at runtime under Settings. No secrets in your compose file.
 - **Notifications** - stay on top of new releases and grabs.
+- **AI agents (MCP)** - connect Claude Code, claude.ai, Codex and other MCP clients with just your server URL; approvals are time-limited and can be read-only. See [`docs/mcp.md`](./docs/mcp.md).
 
 See it running on the **[live demo at bookkeeprr.com](https://www.bookkeeprr.com)**.
 
@@ -48,18 +49,18 @@ bookkeeprr ships as a single image. Drop this `docker-compose.yml` into your sta
 ```yaml
 services:
   bookkeeprr:
-    image: ghcr.io/paulcsiki/bookkeeprr:1.1.1   # or :latest for the newest build
+    image: ghcr.io/paulcsiki/bookkeeprr:1.2.0 # or :latest for the newest build
     container_name: bookkeeprr
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - '3000:3000'
     environment:
       TZ: Europe/Stockholm
     volumes:
-      - ./config:/config        # database + logs
-      - /srv/media:/media        # your library root
+      - ./config:/config # database + logs
+      - /srv/media:/media # your library root
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+      test: ['CMD', 'wget', '-qO-', 'http://localhost:3000/api/health']
       interval: 30s
       timeout: 5s
       retries: 3
@@ -75,26 +76,28 @@ Then open `http://localhost:3000`, point it at your qBittorrent and indexers und
 
 Everything operational is configured in the **Settings** UI at runtime. A few low-level knobs are environment variables (all optional - sensible defaults ship in the container):
 
-| Variable | Purpose | Default (container) |
-| --- | --- | --- |
-| `BOOKKEEPRR_DB_PATH` | SQLite database file | `/config/bookkeeprr.db` |
-| `BOOKKEEPRR_CONFIG_DIR` | Mutable config (DB, backups, logs) | `/config` |
-| `BOOKKEEPRR_MEDIA_ROOT` | Parent of your library folders | `/media` |
-| `BOOKKEEPRR_PORT` | HTTP port | `3000` |
-| `BOOKKEEPRR_LOG_LEVEL` | `fatal`\|`error`\|`warn`\|`info`\|`debug`\|`trace` | `info` |
-| `TZ` | Timezone | - |
+| Variable                    | Purpose                                                                                                  | Default (container)     |
+| --------------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------- |
+| `BOOKKEEPRR_DB_PATH`        | SQLite database file                                                                                     | `/config/bookkeeprr.db` |
+| `BOOKKEEPRR_CONFIG_DIR`     | Mutable config (DB, backups, logs)                                                                       | `/config`               |
+| `BOOKKEEPRR_MEDIA_ROOT`     | Parent of your library folders                                                                           | `/media`                |
+| `BOOKKEEPRR_DOWNLOADS_ROOT` | Staging area for Suwayomi chapter downloads and volume bundling (`suwayomi-staging/`, `bundle-staging/`) | `/media/downloads`      |
+| `BOOKKEEPRR_PORT`           | HTTP port                                                                                                | `3000`                  |
+| `BOOKKEEPRR_LOG_LEVEL`      | `fatal`\|`error`\|`warn`\|`info`\|`debug`\|`trace`                                                       | `info`                  |
+| `TZ`                        | Timezone                                                                                                 | -                       |
 
 See [`docs/deploy.md`](./docs/deploy.md) for the full deployment guide and [`apps/web/.env.example`](./apps/web/.env.example) for the complete list.
 
 ## Documentation
 
-| Doc | What's in it |
-| --- | --- |
-| [`docs/use.md`](./docs/use.md) | Using bookkeeprr day to day |
-| [`docs/deploy.md`](./docs/deploy.md) | Self-hosting & deployment |
-| [`docs/api.md`](./docs/api.md) | HTTP API reference (OpenAPI) |
-| [`docs/build.md`](./docs/build.md) | Building from source |
-| [`docs/maintain.md`](./docs/maintain.md) | Operations & maintenance |
+| Doc                                      | What's in it                 |
+| ---------------------------------------- | ---------------------------- |
+| [`docs/use.md`](./docs/use.md)           | Using bookkeeprr day to day  |
+| [`docs/deploy.md`](./docs/deploy.md)     | Self-hosting & deployment    |
+| [`docs/api.md`](./docs/api.md)           | HTTP API reference (OpenAPI) |
+| [`docs/mcp.md`](./docs/mcp.md)           | Connecting AI agents (MCP)   |
+| [`docs/build.md`](./docs/build.md)       | Building from source         |
+| [`docs/maintain.md`](./docs/maintain.md) | Operations & maintenance     |
 
 ## Building from source
 
@@ -114,15 +117,15 @@ Requires Node 20+ and [pnpm](https://pnpm.io) (`packageManager` is pinned in `pa
 
 ### Monorepo layout
 
-| Path | Description |
-| --- | --- |
-| `apps/web/` | Next.js 16 + worker app - the main bookkeeprr service |
-| `apps/mobile/` | React Native app (iOS/Android) |
-| `apps/website/` | Marketing site (static export) |
-| `packages/tokens/` | Design tokens (CSS + JS), consumed by all apps |
-| `packages/types/` | Shared Zod schemas + TS types for domain models |
-| `packages/logic/` | Pure helpers (ISBN, formatters) - React Native safe |
-| `packages/ui/` | Web React UI primitives - web-only |
+| Path               | Description                                           |
+| ------------------ | ----------------------------------------------------- |
+| `apps/web/`        | Next.js 16 + worker app - the main bookkeeprr service |
+| `apps/mobile/`     | React Native app (iOS/Android)                        |
+| `apps/website/`    | Marketing site (static export)                        |
+| `packages/tokens/` | Design tokens (CSS + JS), consumed by all apps        |
+| `packages/types/`  | Shared Zod schemas + TS types for domain models       |
+| `packages/logic/`  | Pure helpers (ISBN, formatters) - React Native safe   |
+| `packages/ui/`     | Web React UI primitives - web-only                    |
 
 ## Contributing
 

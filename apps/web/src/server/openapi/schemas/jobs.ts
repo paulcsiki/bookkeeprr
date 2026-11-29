@@ -12,12 +12,7 @@ import { z } from 'zod';
  * `satisfies Record<RunnableJobKind, …>` clause enforces the sync at
  * compile time.
  */
-export const RunnableJobKindEnum = z.enum([
-  'qbt_watch',
-  'import',
-  'library_scan',
-  'housekeeping',
-]);
+export const RunnableJobKindEnum = z.enum(['qbt_watch', 'import', 'library_scan', 'housekeeping']);
 
 /** POST /api/jobs/run request body. */
 export const JobRunBody = z.object({
@@ -44,9 +39,7 @@ export const JobStatusEnum = z.enum([
  *  Transcribed from the `jobs` table in src/server/db/schema.ts. */
 export const JobRow = z.object({
   id: z.number().int(),
-  kind: z
-    .string()
-    .describe("Job kind slug, e.g. 'library_scan', 'import', 'metadata_hydrate'."),
+  kind: z.string().describe("Job kind slug, e.g. 'library_scan', 'import', 'metadata_hydrate'."),
   status: JobStatusEnum,
   scheduledFor: z.string(),
   startedAt: z.string().nullable(),
@@ -75,4 +68,12 @@ export const JobRunResponse = z.object({
   ok: z.literal(true),
   kind: RunnableJobKindEnum,
   ran: z.number().int(),
+});
+
+/** A job as listed by GET /api/jobs (the row without its payload/result JSON). */
+export const JobListItem = JobRow.omit({ payloadJson: true, resultJson: true });
+
+/** GET /api/jobs 200 - recent user-facing jobs, newest first. */
+export const JobsListResponse = z.object({
+  jobs: z.array(JobListItem),
 });

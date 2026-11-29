@@ -11,10 +11,14 @@ export const dynamic = 'force-dynamic';
 
 function extToMime(ext: string): string {
   switch (ext) {
-    case 'png': return 'image/png';
-    case 'jpg': return 'image/jpeg';
-    case 'webp': return 'image/webp';
-    default: return 'application/octet-stream';
+    case 'png':
+      return 'image/png';
+    case 'jpg':
+      return 'image/jpeg';
+    case 'webp':
+      return 'image/webp';
+    default:
+      return 'application/octet-stream';
   }
 }
 

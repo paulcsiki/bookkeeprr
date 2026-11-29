@@ -22,14 +22,15 @@ import { FeedWidget, type FeedActor } from '@/components/dashboard/widgets/FeedW
 import { ReleasesWidget } from '@/components/dashboard/widgets/ReleasesWidget';
 import { ServerWidget } from '@/components/dashboard/widgets/ServerWidget';
 import { RecentWidget } from '@/components/dashboard/widgets/RecentWidget';
+import { isSuwayomiConfigured, suwayomiSetting } from '@/server/db/settings/suwayomi';
+import { PendingLinksBanner } from '@/components/suwayomi/PendingLinksBanner';
 import { RangeControl } from './RangeControl';
-import {
-  CustomizeProvider,
-  CustomizeButton,
-  EmptyCustomizeButton,
-} from './CustomizeProvider';
+import { CustomizeProvider, CustomizeButton, EmptyCustomizeButton } from './CustomizeProvider';
 import { GoalsProvider } from './GoalsProvider';
 import { loadDashboardData } from './data';
+import { DashboardSummary } from './DashboardSummary';
+import { publicMemberName } from '@/lib/member-name';
+import { avatarUrlFor } from '@/lib/avatar-url';
 
 export const dynamic = 'force-dynamic';
 
@@ -71,10 +72,14 @@ export default async function DashboardPage({
     const m = memberById.get(userId);
     if (!m) return null;
     return {
-      name: m.displayName ?? m.username,
-      avatarUrl: m.avatarPath != null ? `/api/auth/me/avatar/${m.id}` : null,
+      name: publicMemberName(m),
+      avatarUrl: avatarUrlFor(m),
     };
   };
+
+  // Admin-only attention banner for Suwayomi links awaiting review.
+  const showLinksBanner =
+    user.role === 'admin' && isSuwayomiConfigured(await suwayomiSetting.get());
 
   const multiMember = data.memberCount > 1;
 
@@ -84,7 +89,21 @@ export default async function DashboardPage({
 
   const render: Record<WidgetId, React.ReactNode> = {
     continue: <ContinueWidget items={data.continueItems} />,
-    personal: <PersonalWidget personal={data.personal} period={period} />,
+    personal: (
+      <PersonalWidget
+        personal={data.personal}
+        period={period}
+        resume={
+          data.continueItems[0]
+            ? {
+                title: data.continueItems[0].title,
+                href:
+                  data.continueItems[0].readerHref ?? `/library/${data.continueItems[0].seriesId}`,
+              }
+            : null
+        }
+      />
+    ),
     goals: <GoalsWidget goals={data.goals} />,
     leaderboard: (
       <LeaderboardWidget
@@ -111,69 +130,67 @@ export default async function DashboardPage({
           streakDays: data.goals.streakDays,
         }}
       >
-      <div className="mx-auto flex max-w-[1380px] flex-col gap-[30px] pb-8">
-        {/* header */}
-        <div className="flex flex-wrap items-end gap-5">
-          <div>
-            <div className="mb-2 font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
-              {todayLabel()}
+        <div className="mx-auto flex max-w-[1680px] flex-col gap-7 pb-8">
+          {/* header */}
+          <div className="flex flex-wrap items-end gap-x-6 gap-y-4">
+            <div className="min-w-0">
+              <div className="mb-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
+                {todayLabel()}
+              </div>
+              <h1 className="font-display text-[34px] font-semibold leading-none tracking-[-0.03em] md:text-[40px]">
+                {greetingFromHour(new Date().getHours())},{' '}
+                <span className="text-primary">{firstNameOf(displayName)}</span>
+              </h1>
+              <DashboardSummary data={data} period={period} />
             </div>
-            <h1 className="font-display text-[34px] font-semibold leading-none tracking-[-0.03em]">
-              {greetingFromHour(new Date().getHours())},{' '}
-              <span className="text-primary">{firstNameOf(displayName)}</span>
-            </h1>
-          </div>
-          <div className="ml-auto flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2.5">
-              <span className="font-mono text-[10.5px] uppercase tracking-[0.06em] text-muted-foreground">
-                Stats range
-              </span>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
               <RangeControl value={period} />
+              <CustomizeButton />
             </div>
-            <CustomizeButton />
           </div>
-        </div>
 
-        {rows.length === 0 ? (
-          /* all widgets disabled → full-page empty */
-          <div className="grid min-h-[40vh] place-items-center text-center text-muted-foreground">
-            <div className="max-w-[320px]">
-              <div className="mx-auto mb-3.5 grid size-[52px] place-items-center rounded-[13px] border border-border bg-elevated">
-                <Sliders className="size-[22px] text-muted-foreground" aria-hidden />
+          {showLinksBanner && <PendingLinksBanner />}
+
+          {rows.length === 0 ? (
+            /* all widgets disabled → full-page empty */
+            <div className="grid min-h-[48vh] place-items-center rounded-2xl border border-dashed border-border text-center text-muted-foreground">
+              <div className="max-w-[320px] p-6">
+                <div className="mx-auto mb-3.5 grid size-[52px] place-items-center rounded-[13px] border border-border bg-elevated">
+                  <Sliders className="size-[22px] text-muted-foreground" aria-hidden />
+                </div>
+                <div className="font-display text-[21px] font-semibold text-foreground">
+                  Your dashboard is empty
+                </div>
+                <div className="mt-1.5 text-[14px] leading-relaxed">
+                  Every widget is turned off. Turn a few back on to fill it up.
+                </div>
+                <EmptyCustomizeButton />
               </div>
-              <div className="font-display text-[19px] font-semibold text-foreground">
-                Your dashboard is empty
-              </div>
-              <div className="mt-1.5 text-[13px] leading-relaxed">
-                Turn widgets back on to fill it up.
-              </div>
-              <EmptyCustomizeButton />
             </div>
-          </div>
-        ) : (
-          /* widget grid (per-user order, enabled only) */
-          rows.map((row, ri) => {
-            if (row.length === 1) {
-              return <div key={ri}>{render[row[0]!]}</div>;
-            }
-            const [a, b] = row as [WidgetId, WidgetId];
-            return (
-              // Stack the pair into one column below `lg`; apply the prototype's
-              // weighted split (1.6fr/1fr etc.) only on desktop. The ratio is
-              // dynamic so it rides on a CSS var — the breakpoint gating lives in
-              // the static utility, which Tailwind can compile.
-              <div
-                key={ri}
-                className="grid grid-cols-1 items-stretch gap-[30px] lg:[grid-template-columns:var(--dash-row-cols)]"
-                style={{ '--dash-row-cols': rowColumns(a, b) } as CSSProperties}
-              >
-                <div className="min-w-0">{render[a]}</div>
-                <div className="min-w-0">{render[b]}</div>
-              </div>
-            );
-          })
-        )}
-      </div>
+          ) : (
+            /* widget grid (per-user order, enabled only) */
+            rows.map((row, ri) => {
+              if (row.length === 1) {
+                return <div key={ri}>{render[row[0]!]}</div>;
+              }
+              const [a, b] = row as [WidgetId, WidgetId];
+              return (
+                // Stack the pair into one column below `lg`; apply the prototype's
+                // weighted split (1.6fr/1fr etc.) only on desktop. The ratio is
+                // dynamic so it rides on a CSS var — the breakpoint gating lives in
+                // the static utility, which Tailwind can compile.
+                <div
+                  key={ri}
+                  className="grid grid-cols-1 items-stretch gap-6 lg:[grid-template-columns:var(--dash-row-cols)]"
+                  style={{ '--dash-row-cols': rowColumns(a, b) } as CSSProperties}
+                >
+                  <div className="min-w-0">{render[a]}</div>
+                  <div className="min-w-0">{render[b]}</div>
+                </div>
+              );
+            })
+          )}
+        </div>
       </GoalsProvider>
     </CustomizeProvider>
   );

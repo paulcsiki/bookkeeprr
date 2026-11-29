@@ -1,0 +1,24 @@
+appId: com.bookkeeprr.app
+# Device check, run by hand: a saved plain-http home server stays signed in
+# across a relaunch. BK_SERVER_URL is e.g. http://nas:13132 (a single-label
+# name mapped in the host's /etc/hosts, which the iOS simulator uses).
+---
+- runFlow: { file: subflows/sign-in.yaml }
+- extendedWaitUntil:
+    visible: { id: 'grid-card-.*' }
+    timeout: 20000
+- stopApp
+- launchApp: { clearState: false }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- extendedWaitUntil:
+    visible: { id: 'tab-library' }
+    timeout: 20000
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil:
+    visible: { id: 'grid-card-.*' }
+    timeout: 20000
+- assertNotVisible: { id: 'screen-welcome' }
+- assertNotVisible: { id: 'library-offline-banner' }
+- takeScreenshot: saved-server-relaunch-01

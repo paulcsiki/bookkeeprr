@@ -32,7 +32,9 @@ describe('recoverQueryFromTitles', () => {
   });
 
   it('matches case-insensitively (casing follows the first hit)', () => {
-    expect(recoverQueryFromTitles(['BLEACH', 'Bleach Short Story Edition'], 'bleac')).toBe('BLEACH');
+    expect(recoverQueryFromTitles(['BLEACH', 'Bleach Short Story Edition'], 'bleac')).toBe(
+      'BLEACH',
+    );
   });
 
   it('returns null when nothing matches', () => {

@@ -10,11 +10,17 @@ jest.mock('@react-navigation/native', () => {
 });
 
 // Admin so all groups render; useMe is a paused query offline but we feed it.
-jest.mock('@/api/hooks', () => ({ useMe: () => ({ data: { role: 'admin', username: 'paul' } }) }));
+jest.mock('@/api/hooks', () => ({
+  useMe: () => ({ data: { role: 'admin', username: 'paul' } }),
+  useServerVersion: () => undefined,
+  useUpdatesSettings: () => ({ data: undefined }),
+}));
+jest.mock('@/features/reader/lib/useOfflineDownloads', () => ({
+  useOfflineDownloads: () => ({ items: [] }),
+}));
 
-const mockIsLandscape = { value: false };
 jest.mock('@/responsive/useLayout', () => ({
-  useLayout: () => ({ isLandscape: mockIsLandscape.value }),
+  useLayout: () => ({ twoPane: false, isTablet: false }),
 }));
 
 jest.mock('@/auth/AuthContext', () => {
@@ -48,67 +54,39 @@ const serverCount = visibleGroups(true)
 
 beforeEach(() => {
   mockNavigate.mockClear();
-  mockIsLandscape.value = false;
 });
 
-it('offline: a server row shows "Needs connection" and is dimmed; a local row is not', async () => {
+it('offline: a server row is disabled with "Needs connection"; a local row is not', async () => {
   setOffline();
-  renderHome();
+  await renderHome();
   await waitFor(() => expect(screen.getByTestId('row-updates')).toBeTruthy());
-  // Server row: sub copy present, once per visible server item — local rows carry none.
+  // Once per visible server item; local rows carry none.
   expect(screen.getAllByText('Needs connection').length).toBe(serverCount);
+  expect(screen.getByTestId('row-updates').props.accessibilityState?.disabled).toBe(true);
+  expect(screen.getByTestId('row-appearance').props.accessibilityState?.disabled).toBe(false);
+  // The page explains why.
+  expect(screen.getByTestId('offline-banner')).toBeTruthy();
 });
 
-it('offline: tapping a gated server row still navigates (so the offline state shows)', async () => {
+it('offline: tapping a disabled server row does not navigate', async () => {
   setOffline();
-  renderHome();
+  await renderHome();
   await waitFor(() => expect(screen.getByTestId('row-updates')).toBeTruthy());
-  fireEvent.press(screen.getByTestId('row-updates'));
-  expect(mockNavigate).toHaveBeenCalledWith('Updates');
+  await fireEvent.press(screen.getByTestId('row-updates'));
+  expect(mockNavigate).not.toHaveBeenCalled();
 });
 
 it('offline: a local row (Appearance) navigates with no gating', async () => {
   setOffline();
-  renderHome();
+  await renderHome();
   await waitFor(() => expect(screen.getByTestId('row-appearance')).toBeTruthy());
-  fireEvent.press(screen.getByTestId('row-appearance'));
+  await fireEvent.press(screen.getByTestId('row-appearance'));
   expect(mockNavigate).toHaveBeenCalledWith('Appearance');
 });
 
 it('online: no "Needs connection" copy anywhere (no regression)', async () => {
-  renderHome(); // default online
+  await renderHome(); // default online
   await waitFor(() => expect(screen.getByTestId('row-updates')).toBeTruthy());
   expect(screen.queryByText('Needs connection')).toBeNull();
-});
-
-describe('tablet (landscape) rail', () => {
-  it('offline: a gated server entry shows a CloudOff marker; a local entry does not', async () => {
-    mockIsLandscape.value = true;
-    setOffline();
-    renderHome();
-    await waitFor(() => expect(screen.getByTestId('set-nav-updates')).toBeTruthy());
-    expect(screen.getByTestId('set-nav-offline-updates')).toBeTruthy();
-    expect(screen.queryByTestId('set-nav-offline-appearance')).toBeNull();
-  });
-
-  it('offline: a gated rail entry stays selectable (not disabled)', async () => {
-    mockIsLandscape.value = true;
-    setOffline();
-    renderHome();
-    await waitFor(() => expect(screen.getByTestId('set-nav-updates')).toBeTruthy());
-    // Dimmed (gated) but still an interactive Pressable with an onPress handler —
-    // selecting it sets `detail`, and the detail pane shows its own offline state.
-    const rail = screen.getByTestId('set-nav-updates');
-    expect(rail.props.accessibilityState?.disabled).toBeFalsy();
-    expect(typeof rail.props.onClick === 'function' || typeof rail.props.onPress === 'function').toBe(
-      true,
-    );
-  });
-
-  it('online: no rail offline markers (no regression)', async () => {
-    mockIsLandscape.value = true;
-    renderHome(); // default online
-    await waitFor(() => expect(screen.getByTestId('set-nav-updates')).toBeTruthy());
-    expect(screen.queryByTestId('set-nav-offline-updates')).toBeNull();
-  });
+  expect(screen.queryByTestId('offline-banner')).toBeNull();
 });

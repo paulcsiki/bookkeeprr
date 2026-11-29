@@ -23,6 +23,11 @@ export type AuditEvent = z.infer<typeof AuditEvent>;
 export const AuditEventsResponse = z.object({
   rows: z.array(AuditEvent),
   total: z.number().int().nonnegative(),
-  nextCursor: z.string().optional(),
+  // Opaque: `k:<timestampMs>:<id>` on current servers, an offset on older ones.
+  // Sent back as is; never parsed. A number (never sent today) is kept as text.
+  nextCursor: z
+    .union([z.string(), z.number()])
+    .transform((c) => String(c))
+    .optional(),
 });
 export type AuditEventsResponse = z.infer<typeof AuditEventsResponse>;

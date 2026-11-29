@@ -64,6 +64,82 @@ describe('GET /api/discover/resolve-audiobook', () => {
     expect(body.result).toBeNull();
   });
 
+  it('returns null when the top Audible hit is a different book', async () => {
+    __setAudnexFetcherForTests(async () => ({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify([audnexBook({ asin: 'B0WRONG', title: 'A Completely Other Book' })]),
+    }));
+    const res = await GET(req({ title: 'The Silent Hour', author: 'Jane Doe' }));
+    const body = (await res.json()) as { result: ResolveAudiobookResult };
+    expect(body.result).toBeNull();
+  });
+
+  it('skips a wrong top hit and accepts a later matching one (edition tag ignored)', async () => {
+    __setAudnexFetcherForTests(async () => ({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify([
+          audnexBook({ asin: 'B0WRONG', title: 'Another Story' }),
+          audnexBook({ asin: 'B0RIGHT', title: 'The Silent Hour (Unabridged)' }),
+        ]),
+    }));
+    const res = await GET(req({ title: 'THE SILENT HOUR', author: 'Jane Doe' }));
+    const body = (await res.json()) as { result: ResolveAudiobookResult };
+    expect(body.result?.asin).toBe('B0RIGHT');
+  });
+
+  it('rejects a same-title hit by a different author', async () => {
+    __setAudnexFetcherForTests(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify([audnexBook({ authors: [{ name: 'Someone Else' }] })]),
+    }));
+    const res = await GET(req({ title: 'The Silent Hour', author: 'Jane Doe' }));
+    const body = (await res.json()) as { result: ResolveAudiobookResult };
+    expect(body.result).toBeNull();
+  });
+
+  it('does not accept another book of the same series that shares the head', async () => {
+    __setAudnexFetcherForTests(async () => ({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify([
+          audnexBook({ asin: 'B0DUNE0001', title: 'Dune', authors: [{ name: 'Frank Herbert' }] }),
+          audnexBook({
+            asin: 'B0DUNE0003',
+            title: 'Dune: Children of Dune',
+            authors: [{ name: 'Frank Herbert' }],
+          }),
+          audnexBook({
+            asin: 'B0DUNE0002',
+            title: 'Dune: Messiah',
+            authors: [{ name: 'Frank Herbert' }],
+          }),
+        ]),
+    }));
+    const res = await GET(req({ title: 'Dune: Messiah', author: 'Frank Herbert' }));
+    const body = (await res.json()) as { result: ResolveAudiobookResult };
+    expect(body.result?.asin).toBe('B0DUNE0002');
+  });
+
+  it('still accepts a generic descriptor subtitle on the hit', async () => {
+    __setAudnexFetcherForTests(async () => ({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify([
+          audnexBook({ title: 'The Silent Hour: A Novel', authors: [{ name: 'Jane Doe' }] }),
+        ]),
+    }));
+    const res = await GET(req({ title: 'The Silent Hour', author: 'Jane Doe' }));
+    const body = (await res.json()) as { result: ResolveAudiobookResult };
+    expect(body.result?.asin).toBe('B00ASIN123');
+  });
+
   it('rejects a missing title with 400', async () => {
     const res = await GET(req({ author: 'Jane Doe' }));
     expect(res.status).toBe(400);

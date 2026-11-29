@@ -1,11 +1,20 @@
 import { NextResponse } from 'next/server';
+import { redactSecrets } from '@/server/util/redact-secrets';
 import { requireAdmin } from '@/server/auth/require-admin';
-import { qbtConnectionSetting, isQbtConfigured } from '@/server/db/settings/qbt';
-import { resumeTorrent, QbittorrentError } from '@/server/integrations/qbittorrent/client';
+import { getTorrentClient, TorrentClientError } from '@/server/torrent-clients';
+import { getDownloadByClientRef } from '@/server/db/downloads';
 import { recordAuditEvent } from '@/server/audit/record';
 import { auditContext } from '@/server/audit/request';
 
 export const dynamic = 'force-dynamic';
+
+function safeDecode(v: string): string {
+  try {
+    return decodeURIComponent(v);
+  } catch {
+    return v;
+  }
+}
 
 export async function POST(
   req: Request,
@@ -16,14 +25,22 @@ export async function POST(
     return NextResponse.json({ message: ctx.message }, { status: ctx.status });
   }
 
-  const { hash } = await params;
-  const conn = await qbtConnectionSetting.get();
-  if (!isQbtConfigured(conn)) {
-    return NextResponse.json({ message: 'qBittorrent not configured' }, { status: 502 });
+  const { hash: rawRef } = await params;
+  // Suwayomi refs (`mangaId:chapterId`) arrive percent-encoded.
+  const hash = safeDecode(rawRef);
+  if (await getDownloadByClientRef('suwayomi', hash)) {
+    return NextResponse.json(
+      { error: 'Suwayomi downloads cannot be paused or resumed', code: 'not-supported' },
+      { status: 409 },
+    );
+  }
+  const client = await getTorrentClient();
+  if (!client) {
+    return NextResponse.json({ message: 'no torrent client configured' }, { status: 502 });
   }
 
   try {
-    await resumeTorrent(conn, hash);
+    await client.resume(hash);
     await recordAuditEvent({
       actor: { kind: 'user', userId: ctx.user.id, username: ctx.user.username },
       action: 'download.resume',
@@ -32,7 +49,8 @@ export async function POST(
     });
     return NextResponse.json({ ok: true });
   } catch (err) {
-    const message = err instanceof QbittorrentError ? err.message : 'qBittorrent error';
+    const message =
+      err instanceof TorrentClientError ? redactSecrets(err.message) : `${client.label} error`;
     return NextResponse.json({ message }, { status: 502 });
   }
 }

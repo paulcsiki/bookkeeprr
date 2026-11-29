@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
+import { cloudFeatureOff } from '@/server/cloud/feature-gate';
 import { z } from 'zod';
 import { requireAdmin } from '@/server/auth/require-admin';
 import { cloudSettings } from '@/server/db/settings/cloud';
 import { CloudClient } from '@/server/cloud/client';
 import { recordAuditEvent } from '@/server/audit/record';
-import { extractProxyIp, extractClientIp } from '@/server/auth/forward-auth/peer';
+import { extractPeerIp, extractClientIp } from '@/server/auth/forward-auth/peer';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,6 +25,8 @@ function configDir(): string {
 }
 
 export async function POST(req: Request): Promise<NextResponse> {
+  const off = cloudFeatureOff();
+  if (off !== null) return off;
   const ctx = await requireAdmin(req);
   if ('status' in ctx) {
     return NextResponse.json({ message: ctx.message }, { status: ctx.status });
@@ -87,7 +90,7 @@ export async function POST(req: Request): Promise<NextResponse> {
       acceptedPrivacyVersion: parsed.data.acceptedPrivacyVersion,
     },
     context: {
-      peerIp: extractProxyIp(req),
+      peerIp: extractPeerIp(req),
       clientIp: extractClientIp(req),
       userAgent: req.headers.get('user-agent'),
     },

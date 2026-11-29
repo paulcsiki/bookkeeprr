@@ -23,3 +23,14 @@ apps/mobile/android/link-assets-manifest.json
 apps/mobile/ios/**/*.xcassets
 # Mobile — docs carried over from standalone repo (not reformatted at import time).
 apps/mobile/docs
+# Vendored third-party bundles (mobile reader engines). Not our code.
+apps/mobile/vendor
+# Design-tool handoff artifacts, kept verbatim as delivered.
+docs/design
+# Generated: the release script prepends CHANGELOG sections and regenerates the
+# OpenAPI snapshot (openapi:snapshot). Formatting them by hand would be undone.
+CHANGELOG.md
+apps/website/public/openapi.json
+
+# Jest transform cache
+apps/mobile/.jest-cache

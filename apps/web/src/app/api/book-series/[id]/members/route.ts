@@ -3,19 +3,21 @@ import { z } from 'zod';
 import { requireAdmin } from '@/server/auth/require-admin';
 import { recordAuditEvent } from '@/server/audit/record';
 import { auditContext } from '@/server/audit/request';
-import { addMember, getBookSeries } from '@/server/db/book-series';
+import { assignMemberMoving, getBookSeries } from '@/server/db/book-series';
 import { mergeBooks } from '@/server/db/book-series-view';
 import { AddMemberBody } from '@/server/openapi/schemas/book-series';
 
 export const dynamic = 'force-dynamic';
 
 /**
- * POST /api/book-series/{id}/members — admin-only assign a library series to
+ * POST /api/book-series/{id}/members - admin-only assign a library series to
  * this book series.
  *
- * Idempotent upsert: re-assigning a series that is already a member updates
- * its position and preserves the `manual` linkSource. Never returns 409.
- * Returns the refreshed detail on success.
+ * Assign means move: a title lives in one collection, so any membership in
+ * another collection is removed in the same transaction. Re-assigning a
+ * series that is already a member updates its position (idempotent, never
+ * 409). Returns the refreshed detail plus `moved` (collections the title left;
+ * additive, older clients ignore it).
  *
  * 422 when the series does not exist, or its content type doesn't match the
  * book series. 401/403 use the `{ message }` envelope.
@@ -25,7 +27,12 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ): Promise<NextResponse> {
   const ctx = await requireAdmin(req);
-  if ('status' in ctx) return NextResponse.json({ message: ctx.message }, { status: ctx.status });
+  if ('status' in ctx) {
+    return NextResponse.json(
+      { message: ctx.message, ...(ctx.status === 403 ? { code: 'forbidden' } : {}) },
+      { status: ctx.status },
+    );
+  }
 
   const { id: idStr } = await params;
   const id = parseInt(idStr, 10);
@@ -43,8 +50,9 @@ export async function POST(
     );
   }
 
+  let movedFrom: number[];
   try {
-    await addMember(id, body.seriesId, { position: body.position ?? null, linkSource: 'manual' });
+    ({ movedFrom } = await assignMemberMoving(id, body.seriesId, body.position ?? null));
   } catch (e) {
     if (e instanceof Error) {
       if (/content type mismatch|does not exist/.test(e.message)) {
@@ -58,7 +66,7 @@ export async function POST(
     actor: { kind: 'user', userId: ctx.user.id, username: ctx.user.username },
     action: 'book_series.member_add',
     target: { kind: 'book_series', id: String(id) },
-    metadata: { seriesId: body.seriesId, position: body.position ?? null },
+    metadata: { seriesId: body.seriesId, position: body.position ?? null, movedFrom },
     context: auditContext(req),
   });
 
@@ -79,5 +87,6 @@ export async function POST(
     source: bookSeries.source,
     description: bookSeries.description,
     books,
+    moved: movedFrom.map((fromBookSeriesId) => ({ fromBookSeriesId })),
   });
 }

@@ -65,6 +65,6 @@ test.describe('Library scan', () => {
     await signIn(page, ADMIN.username, ADMIN.password);
     await page.goto('/settings/library/scan');
     await expect(page).toHaveURL(/\/settings\/library\/scan/);
-    await expect(page.getByRole('heading', { name: /Library scan/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Import from disk/i })).toBeVisible();
   });
 });

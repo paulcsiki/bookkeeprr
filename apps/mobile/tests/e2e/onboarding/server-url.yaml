@@ -1,12 +1,35 @@
 appId: com.bookkeeprr.app
+# Server address probe errors. Hosts are mock variants
+# (tests/mocks/onboarding-fixtures.ts): srv-notbk answers but isn't
+# bookkeeprr, srv-tls fails with a self-signed certificate.
 env:
   EXPO_PUBLIC_MOBILE_E2E: '1'
 ---
 - launchApp: { clearState: true }
+- assertVisible: { id: 'screen-welcome' }
 - tapOn: { id: 'btn-get-started' }
-- tapOn: { id: 'btn-continue' }
 - assertVisible: { id: 'screen-server-url' }
 - tapOn: { id: 'input-server-url' }
-- inputText: 'https://srv'
-- hideKeyboard
-- assertVisible: { id: 'btn-connect' }
+# A bare host gets https:// and the hint says so.
+- inputText: 'srv-notbk'
+- assertVisible: "We'll use.*"
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "That isn't a bookkeeprr server.*"
+    timeout: 15000
+- takeScreenshot: onb-03-server-not-bookkeeprr
+- tapOn: { id: 'btn-clear-url' }
+- tapOn: { id: 'input-server-url' }
+- inputText: 'https://srv-tls'
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: { id: 'ssl-warning' }
+    timeout: 15000
+- takeScreenshot: onb-04-server-self-signed
+- tapOn: { id: 'btn-trust-cert' }
+- assertVisible: { id: 'screen-trust-cert' }
+- assertVisible: { id: 'cert-explainer' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: onb-05-trust-cert
+- tapOn: { id: 'btn-cancel' }
+- assertVisible: { id: 'screen-server-url' }

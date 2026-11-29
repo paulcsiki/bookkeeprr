@@ -1,10 +1,14 @@
 import { test, expect } from '@playwright/test';
 import { composeDownUp } from './fixtures/compose';
 import { createFirstAdmin, signIn } from './helpers/auth';
+import { OAUTH_PORT } from './helpers/ports';
 
 test.describe.configure({ timeout: 180_000 });
 
 test.beforeAll(async ({ browser }) => {
+  // A hook gets the 60s project timeout, not the describe's: restarting the
+  // whole compose stack plus the health wait can take longer than that.
+  test.setTimeout(180_000);
   composeDownUp();
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
@@ -12,7 +16,7 @@ test.beforeAll(async ({ browser }) => {
   await ctx.close();
 });
 
-const OIDC_ISSUER = 'http://host.docker.internal:18080/bookkeeprr';
+const OIDC_ISSUER = `http://host.docker.internal:${OAUTH_PORT}/bookkeeprr`;
 
 test.describe('OIDC end-to-end', () => {
   test('PATCH /api/auth/oidc/config saves the IdP config', async ({ page }) => {
@@ -116,5 +120,45 @@ test.describe('OIDC end-to-end', () => {
     expect(alice?.role).toBe('admin');
     expect(alice?.authSource).toBe('oidc');
     await aliceCtx.close();
+  });
+
+  test('SSO only hides the password form and refuses password sign-in', async ({
+    browser,
+    page,
+  }) => {
+    await signIn(page, 'admin', 'hunter22');
+    // The previous test left OIDC configured and enabled.
+    const on = await page.request.patch('/api/auth/oidc/config', {
+      data: { localLoginDisabled: true },
+    });
+    expect(on.ok(), await on.text()).toBe(true);
+
+    const ctx = await browser.newContext();
+    const visitor = await ctx.newPage();
+    await visitor.goto('/login');
+    await expect(
+      visitor.getByText('Email and password sign-in is turned off on this server.'),
+    ).toBeVisible();
+    await expect(visitor.locator('#password')).toHaveCount(0);
+    await expect(visitor.getByRole('button', { name: /Sign in with mock-oauth2/ })).toBeVisible();
+
+    const pw = await ctx.request.post('/api/auth/login', {
+      data: { username: 'admin@example.com', password: 'hunter22' },
+    });
+    expect(pw.status()).toBe(403);
+
+    // Single sign-on still works.
+    await visitor.getByRole('button', { name: /Sign in with mock-oauth2/ }).click();
+    await visitor.waitForURL(
+      (url) => url.pathname !== '/login' && !url.host.includes('mock-oauth2'),
+      { timeout: 30_000 },
+    );
+    await ctx.close();
+
+    // Back on, so the rest of the suite can use passwords.
+    const off = await page.request.patch('/api/auth/oidc/config', {
+      data: { localLoginDisabled: false },
+    });
+    expect(off.ok(), await off.text()).toBe(true);
   });
 });

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { apiKeySetting, isApiKeyEnabled } from '@/server/db/settings/api-key';
+import { apiKeyMatches } from '@/server/readarr/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -7,9 +8,11 @@ export async function POST(req: Request): Promise<NextResponse> {
   const provided = req.headers.get('x-api-key');
   const cfg = await apiKeySetting.get();
   if (!isApiKeyEnabled(cfg)) {
-    return NextResponse.json({ ok: true, note: 'auth disabled — any request would succeed' });
+    // With no instance key the gate refuses every X-Api-Key request, so a
+    // test cannot succeed either.
+    return NextResponse.json({ ok: false, error: 'no API key is enabled' }, { status: 401 });
   }
-  if (provided === cfg.key) {
+  if (apiKeyMatches(provided, cfg.key ?? '')) {
     return NextResponse.json({ ok: true });
   }
   return NextResponse.json({ ok: false, error: 'key mismatch' }, { status: 401 });

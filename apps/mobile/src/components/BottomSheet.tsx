@@ -1,5 +1,6 @@
 import { View, Pressable, type ViewStyle } from 'react-native';
 import { useTokens } from '@/theme/ThemeProvider';
+import { useModalSidePadding } from '@/components/SideInsets';
 import type { ReactNode } from 'react';
 
 interface Props {
@@ -9,8 +10,11 @@ interface Props {
   contentStyle?: ViewStyle;
 }
 
+// Static sheet body for callers that own their own <Modal>. New code should use
+// the animated `Sheet` from '@/components/kit' (drag-to-dismiss, scrim fade).
 export function BottomSheet({ testID, onDismiss, children, contentStyle }: Props) {
   const t = useTokens();
+  const sides = useModalSidePadding();
   return (
     <View testID={testID} style={{ flex: 1, justifyContent: 'flex-end' }}>
       <Pressable
@@ -30,23 +34,24 @@ export function BottomSheet({ testID, onDismiss, children, contentStyle }: Props
         style={[
           {
             backgroundColor: t.surface,
-            borderTopLeftRadius: 22,
-            borderTopRightRadius: 22,
+            borderTopLeftRadius: 28,
+            borderTopRightRadius: 28,
             borderTopWidth: 1,
             borderColor: t.border,
             paddingTop: 8,
             paddingBottom: 28,
           },
+          sides,
           contentStyle,
         ]}
       >
         <View
           style={{
             alignSelf: 'center',
-            width: 36,
-            height: 4,
+            width: 40,
+            height: 6,
             borderRadius: 999,
-            backgroundColor: t.border,
+            backgroundColor: t.elevated2,
             marginTop: 6,
             marginBottom: 10,
           }}

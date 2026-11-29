@@ -19,21 +19,28 @@ describe('buildQueries (interactive multi-title search)', () => {
   it('builds one query per distinct title (English / romaji / native)', () => {
     expect(
       buildQueries(
-        series({ titleEnglish: 'Bunny Drop', titleRomaji: 'Usagi Drop', titleNative: 'うさぎドロップ' }),
+        series({
+          titleEnglish: 'Bunny Drop',
+          titleRomaji: 'Usagi Drop',
+          titleNative: 'うさぎドロップ',
+        }),
         cfg,
       ),
     ).toEqual(['Bunny Drop', 'Usagi Drop', 'うさぎドロップ']);
   });
 
   it('dedupes identical titles and skips empty ones', () => {
-    expect(buildQueries(series({ titleEnglish: 'Same', titleRomaji: 'Same', titleNative: '  ' }), cfg)).toEqual([
-      'Same',
-    ]);
+    expect(
+      buildQueries(series({ titleEnglish: 'Same', titleRomaji: 'Same', titleNative: '  ' }), cfg),
+    ).toEqual(['Same']);
   });
 
   it('applies extra search terms to each query', () => {
     expect(
-      buildQueries(series({ titleEnglish: 'X', extraSearchTermsJson: JSON.stringify(['digital']) }), cfg),
+      buildQueries(
+        series({ titleEnglish: 'X', extraSearchTermsJson: JSON.stringify(['digital']) }),
+        cfg,
+      ),
     ).toEqual(['X digital']);
   });
 

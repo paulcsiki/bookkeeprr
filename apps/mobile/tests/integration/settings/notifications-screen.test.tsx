@@ -1,218 +1,187 @@
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react-native';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import Notifications from '@/screens/settings/Notifications';
-import { ThemeProvider } from '@/theme/ThemeProvider';
-import { AuthProvider } from '@/auth/AuthContext';
-import { server } from '../../mocks/server';
+import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { http, HttpResponse } from 'msw';
+import { server } from '../../mocks/server';
+import Notifications, { channelResult } from '@/screens/settings/Notifications';
+import { useConnectivity } from '@/state/connectivityStore';
+import { useToasts } from '@/state/toastStore';
+import { MOCK_CREDS, mountSettingsScreen } from './helpers/mount';
 
 jest.mock('@/auth/token-store', () => ({
   tokenStore: {
-    load: jest.fn().mockResolvedValue({
-      serverUrl: 'https://srv',
-      token: 't',
-      refreshToken: 'r',
-      expiresAt: '2999-01-01T00:00:00Z',
-      certFingerprint: null,
-    }),
+    load: jest.fn().mockResolvedValue(jest.requireActual('./helpers/mount').MOCK_CREDS),
     save: jest.fn(),
-    clear: jest.fn(),
+    clear: jest.fn().mockResolvedValue(undefined),
   },
 }));
-
-const mockGoBack = jest.fn();
-jest.mock('@react-navigation/native', () => {
-  const actual = jest.requireActual('@react-navigation/native');
-  return {
-    ...actual,
-    useNavigation: () => ({
-      navigate: jest.fn(),
-      goBack: mockGoBack,
-      reset: jest.fn(),
-      replace: jest.fn(),
-      push: jest.fn(),
-      pop: jest.fn(),
-      setOptions: jest.fn(),
-      setParams: jest.fn(),
-      getParent: jest.fn(() => ({ navigate: jest.fn(), goBack: jest.fn(), reset: jest.fn() })),
-      addListener: jest.fn(() => () => undefined),
-      removeListener: jest.fn(),
-      isFocused: () => true,
-    }),
-    useRoute: () => ({ params: {}, key: 'mock-route', name: 'MockRoute' }),
-    useFocusEffect: (cb: () => void | (() => void)) => {
-      cb();
-    },
-    useNavigationState: () => undefined,
-    useIsFocused: () => true,
-  };
-});
-
-const adminMe = () =>
-  http.get('https://srv/api/mobile/me', () =>
-    HttpResponse.json({ id: 1, username: 'admin', email: null, displayName: null, role: 'admin' }),
-  );
+jest.mock('@react-navigation/native', () => ({
+  ...jest.requireActual('@react-navigation/native'),
+  useNavigation: () => ({ goBack: jest.fn(), navigate: jest.fn() }),
+}));
 
 const MASK = '••••••••';
-
-const notifGet = (
-  overrides: Partial<{
-    discordWebhookUrl: string | null;
-    discordWebhookConfigured: boolean;
-    discordUsername: string;
-    discordAvatarUrl: string | null;
-    appriseUrl: string | null;
-    appriseConfigured: boolean;
-    eventGrabSuccess: boolean;
-    eventImportSuccess: boolean;
-    eventFailure: boolean;
-    eventUpdateAvailable: boolean;
-  }> = {},
-) =>
-  http.get('https://srv/api/settings/notifications', () =>
-    HttpResponse.json({
-      discordWebhookUrl: MASK,
-      discordWebhookConfigured: true,
-      discordUsername: 'bookkeeprr',
-      discordAvatarUrl: null,
-      appriseUrl: MASK,
-      appriseConfigured: true,
-      eventGrabSuccess: true,
-      eventImportSuccess: true,
-      eventFailure: true,
-      eventUpdateAvailable: true,
-      ...overrides,
-    }),
+const me = (role: 'admin' | 'user' = 'admin') =>
+  http.get('https://srv/api/mobile/me', () =>
+    HttpResponse.json({ id: 1, username: 'a@b.co', email: null, displayName: null, role }),
   );
 
-function renderScreen() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return render(
-    <ThemeProvider>
-      <AuthProvider>
-        <QueryClientProvider client={qc}>
-          <Notifications />
-        </QueryClientProvider>
-      </AuthProvider>
-    </ThemeProvider>,
+const config = (over: Record<string, unknown> = {}) => ({
+  discordWebhookUrl: MASK,
+  discordWebhookConfigured: true,
+  discordUsername: 'bookkeeprr',
+  discordAvatarUrl: null,
+  appriseUrl: '',
+  appriseConfigured: false,
+  eventGrabSuccess: true,
+  eventImportSuccess: true,
+  eventFailure: true,
+  eventUpdateAvailable: true,
+  ...over,
+});
+const serve = (over: Record<string, unknown> = {}) =>
+  server.use(
+    http.get('https://srv/api/settings/notifications', () => HttpResponse.json(config(over))),
   );
-}
 
-it('renders the screen for an admin', async () => {
-  server.use(adminMe(), notifGet());
-
-  await act(async () => {
-    renderScreen();
-  });
-
-  await waitFor(() => expect(screen.getByTestId('screen-notifications')).toBeTruthy());
-  await waitFor(() => expect(screen.getByTestId('notif-discord-url')).toBeTruthy());
-  expect(screen.getByTestId('notif-apprise-url')).toBeTruthy();
+beforeEach(() => {
+  expect(MOCK_CREDS.serverUrl).toBe('https://srv');
+  useToasts.setState({ toasts: [] });
+  useConnectivity.setState({ deviceOnline: true, serverReachable: true });
+  server.use(me());
 });
 
-it('toggling eventGrabSuccess off + Save PATCHes the body preserving eventUpdateAvailable, with no push* keys and webhook/apprise "" (keep)', async () => {
-  let patchBody: Record<string, unknown> | null = null;
+it('shows each channel as set or not, with stored secrets hidden', async () => {
+  serve();
+  await mountSettingsScreen(<Notifications />);
+  await waitFor(() => expect(screen.getByTestId('notif-discord-url-stored')).toBeTruthy());
+  expect(screen.getByTestId('notif-discord-username').props.value).toBe('bookkeeprr');
+  expect(screen.getByText('Set')).toBeTruthy();
+  expect(screen.getByText('Not set')).toBeTruthy();
+  expect(screen.getByTestId('notif-apprise-url-input')).toBeTruthy();
+  expect(screen.queryByTestId('save-bar')).toBeNull();
+});
+
+it('saving sends untouched secrets as blank, keeps the update event and never sends push fields', async () => {
+  serve({ eventUpdateAvailable: true });
+  let patch: Record<string, unknown> | null = null;
   server.use(
-    adminMe(),
-    notifGet({ eventUpdateAvailable: true }),
     http.patch('https://srv/api/settings/notifications', async ({ request }) => {
-      patchBody = (await request.json()) as Record<string, unknown>;
+      patch = (await request.json()) as Record<string, unknown>;
       return HttpResponse.json({ ok: true });
     }),
   );
-
-  await act(async () => {
-    renderScreen();
-  });
-
+  await mountSettingsScreen(<Notifications />);
   await waitFor(() => expect(screen.getByTestId('notif-evt-grab')).toBeTruthy());
-
-  await act(async () => {
-    fireEvent.press(screen.getByTestId('notif-evt-grab'));
-  });
-  await act(async () => {
-    fireEvent.press(screen.getByTestId('notif-save'));
-  });
-
-  await waitFor(() => expect(patchBody).not.toBeNull());
-
-  // Toggled off.
-  expect(patchBody).toMatchObject({
+  await fireEvent.press(screen.getByTestId('notif-evt-grab'));
+  await fireEvent.press(screen.getByTestId('save-bar-save'));
+  await waitFor(() => expect(patch).not.toBeNull());
+  expect(patch).toEqual({
+    discordWebhookUrl: '',
+    discordUsername: 'bookkeeprr',
+    discordAvatarUrl: null,
+    appriseUrl: '',
     eventGrabSuccess: false,
     eventImportSuccess: true,
     eventFailure: true,
-    // Preserved from GET (not exposed in the form, but echoed back).
     eventUpdateAvailable: true,
-    // Secret fields untouched → blank → keep stored.
-    discordWebhookUrl: '',
-    appriseUrl: '',
-    discordUsername: 'bookkeeprr',
-    discordAvatarUrl: null,
   });
-
-  // CRITICAL: never send any push* field.
-  const sent = patchBody as unknown as Record<string, unknown>;
-  expect(sent).not.toHaveProperty('pushEnabled');
-  expect(sent).not.toHaveProperty('pushDevices');
-  for (const key of Object.keys(sent)) {
-    expect(key.startsWith('push')).toBe(false);
-  }
+  await waitFor(() => expect(useToasts.getState().toasts.map((x) => x.message)).toContain('Saved'));
 });
 
-it('Send test renders discord + apprise results (ok / not-configured / error)', async () => {
+it('a replaced webhook and a new Apprise URL are sent, an avatar is trimmed', async () => {
+  serve();
+  let patch: Record<string, unknown> | null = null;
   server.use(
-    adminMe(),
-    notifGet(),
-    http.post('https://srv/api/settings/notifications/test', () =>
-      HttpResponse.json({
-        discord: 'ok',
-        apprise: { error: 'apprise: connection refused' },
-      }),
+    http.patch('https://srv/api/settings/notifications', async ({ request }) => {
+      patch = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({ ok: true });
+    }),
+  );
+  await mountSettingsScreen(<Notifications />);
+  await waitFor(() => expect(screen.getByTestId('notif-discord-url-replace')).toBeTruthy());
+  await fireEvent.press(screen.getByTestId('notif-discord-url-replace'));
+  await fireEvent.changeText(screen.getByTestId('notif-discord-url-input'), 'https://hook');
+  await fireEvent.changeText(screen.getByTestId('notif-apprise-url-input'), 'http://apprise/n/x');
+  await fireEvent.changeText(screen.getByTestId('notif-discord-avatar'), ' https://a/b.png ');
+  await fireEvent.press(screen.getByTestId('save-bar-save'));
+  await waitFor(() => expect(patch).not.toBeNull());
+  expect(patch).toMatchObject({
+    discordWebhookUrl: 'https://hook',
+    appriseUrl: 'http://apprise/n/x',
+    discordAvatarUrl: 'https://a/b.png',
+  });
+});
+
+it('discarding restores the saved values', async () => {
+  serve();
+  await mountSettingsScreen(<Notifications />);
+  await waitFor(() => expect(screen.getByTestId('notif-discord-username')).toBeTruthy());
+  await fireEvent.changeText(screen.getByTestId('notif-discord-username'), 'other');
+  await fireEvent.press(screen.getByTestId('save-bar-discard'));
+  expect(screen.getByTestId('notif-discord-username').props.value).toBe('bookkeeprr');
+});
+
+it('a refused save says why and keeps the edits', async () => {
+  serve();
+  server.use(
+    http.patch('https://srv/api/settings/notifications', () =>
+      HttpResponse.json({ error: 'Webhook URL is not valid' }, { status: 400 }),
     ),
   );
+  await mountSettingsScreen(<Notifications />);
+  await waitFor(() => expect(screen.getByTestId('notif-evt-grab')).toBeTruthy());
+  await fireEvent.press(screen.getByTestId('notif-evt-grab'));
+  await fireEvent.press(screen.getByTestId('save-bar-save'));
+  await waitFor(() =>
+    expect(useToasts.getState().toasts.map((x) => x.message)).toContain('Webhook URL is not valid'),
+  );
+  expect(screen.getByTestId('save-bar')).toBeTruthy();
+});
 
-  await act(async () => {
-    renderScreen();
-  });
-
+it('Send test reports each channel', async () => {
+  serve();
+  server.use(
+    http.post('https://srv/api/settings/notifications/test', () =>
+      HttpResponse.json({ discord: 'ok', apprise: { error: 'connection refused' } }),
+    ),
+  );
+  await mountSettingsScreen(<Notifications />);
   await waitFor(() => expect(screen.getByTestId('notif-test')).toBeTruthy());
-
-  await act(async () => {
-    fireEvent.press(screen.getByTestId('notif-test'));
-  });
-
+  await fireEvent.press(screen.getByTestId('notif-test'));
   await waitFor(() => expect(screen.getByTestId('notif-result')).toBeTruthy());
-  // Both channels reported.
-  expect(screen.getByTestId('notif-result-discord')).toBeTruthy();
-  expect(screen.getByTestId('notif-result-apprise')).toBeTruthy();
-  // The apprise error message surfaces.
-  expect(screen.getByText(/connection refused/)).toBeTruthy();
+  expect(screen.getByText('Discord: sent')).toBeTruthy();
+  expect(screen.getByText('Apprise: connection refused')).toBeTruthy();
 });
 
-it('Send test renders a not-configured channel result', async () => {
+it('Send test is off while there are unsaved changes', async () => {
+  serve();
+  await mountSettingsScreen(<Notifications />);
+  await waitFor(() => expect(screen.getByTestId('notif-evt-grab')).toBeTruthy());
+  await fireEvent.press(screen.getByTestId('notif-evt-grab'));
+  expect(screen.getByTestId('notif-test').props.accessibilityState.disabled).toBe(true);
+  expect(screen.getByText('Save your changes first.')).toBeTruthy();
+});
+
+it('channelResult words each outcome', () => {
+  expect(channelResult('Discord', 'ok')).toBe('Discord: sent');
+  expect(channelResult('Apprise', 'not-configured')).toBe('Apprise: not configured');
+  expect(channelResult('Apprise', { error: 'boom' })).toBe('Apprise: boom');
+});
+
+it('members get a note and no form', async () => {
+  server.use(me('user'));
+  serve();
+  await mountSettingsScreen(<Notifications />);
+  await waitFor(() => expect(screen.getByTestId('notifications-readonly-note')).toBeTruthy());
+  expect(screen.queryByTestId('notif-discord')).toBeNull();
+});
+
+it('a failed load offers a retry', async () => {
   server.use(
-    adminMe(),
-    notifGet(),
-    http.post('https://srv/api/settings/notifications/test', () =>
-      HttpResponse.json({
-        discord: 'not-configured',
-        apprise: 'ok',
-      }),
+    http.get('https://srv/api/settings/notifications', () =>
+      HttpResponse.json({}, { status: 500 }),
     ),
   );
-
-  await act(async () => {
-    renderScreen();
-  });
-
-  await waitFor(() => expect(screen.getByTestId('notif-test')).toBeTruthy());
-
-  await act(async () => {
-    fireEvent.press(screen.getByTestId('notif-test'));
-  });
-
-  await waitFor(() => expect(screen.getByTestId('notif-result-discord')).toBeTruthy());
-  expect(screen.getByText(/not configured/i)).toBeTruthy();
+  await mountSettingsScreen(<Notifications />);
+  await waitFor(() => expect(screen.getByTestId('notif-error')).toBeTruthy());
+  expect(screen.getByTestId('notif-retry')).toBeTruthy();
 });

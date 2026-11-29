@@ -3,12 +3,24 @@ env:
   EXPO_PUBLIC_MOBILE_E2E: '1'
   EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
 ---
-- launchApp: { clearState: true }
+# The sort-and-filter button sits at the end of the type chips (no in-page
+# filter field). Sort + a facet, apply, then the facet chip and the type chip.
 - runFlow: { file: ../onboarding/connected.yaml }
 - tapOn: { id: 'btn-go-library' }
+- extendedWaitUntil:
+    visible: { id: 'grid-card-1' }
+    timeout: 10000
 - tapOn: { id: 'btn-filter' }
-- assertVisible: { id: 'screen-filter-sheet' }
-- tapOn: { id: 'cb-manga' }
-- tapOn: { id: 'radio-title:asc' }
+- assertVisible: { id: 'filter-sort-title:asc' }
+- tapOn: { id: 'filter-sort-title:asc' }
+# The facet chips sit below the sort list: scroll the sheet first.
+- scrollUntilVisible:
+    element: { id: 'filter-mon-monitored' }
+    centerElement: true
+- tapOn: { id: 'filter-mon-monitored' }
 - tapOn: { id: 'btn-filter-apply' }
-- assertVisible: { id: 'chip-manga' }
+- assertVisible: { id: 'library-facet-mon' }
+- tapOn: { id: 'chip-manga' }
+- assertVisible: { id: 'grid-card-1' }
+- tapOn: { id: 'library-clear-facets' }
+- assertNotVisible: { id: 'library-facet-mon' }

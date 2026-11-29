@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
 import { insertSeries } from '@/server/db/series';
+import { listJobsByKind } from '@/server/db/jobs';
 import { novelUpdatesChapterSyncFanoutDescriptor } from '@/server/jobs/kinds/novel-updates-chapter-sync-fanout';
 
 let h: SeedHandle;
@@ -37,6 +38,30 @@ describe('novel_updates_chapter_sync_fanout', () => {
 
     const result = await novelUpdatesChapterSyncFanoutDescriptor.handler({}, 1);
     expect(result.enqueuedIds).toHaveLength(1);
+  });
+
+  it('re-enqueues novel_updates_hydrate for LN series with a slug but no NU id', async () => {
+    const pending = await insertSeries({
+      contentType: 'light_novel',
+      status: 'releasing',
+      rootPath: '/tmp/ln3',
+      qualityProfileId: h.qpId,
+      titleEnglish: 'LN slug only',
+      novelUpdatesSlug: 'ln-slug-only',
+    });
+    await insertSeries({
+      contentType: 'light_novel',
+      status: 'releasing',
+      rootPath: '/tmp/ln4',
+      qualityProfileId: h.qpId,
+      titleEnglish: 'LN linked',
+      novelUpdatesSlug: 'ln-linked',
+      novelUpdatesId: 7,
+    });
+    const result = await novelUpdatesChapterSyncFanoutDescriptor.handler({}, 1);
+    expect(result.enqueuedIds).toHaveLength(1);
+    const hydrates = await listJobsByKind('novel_updates_hydrate');
+    expect(hydrates.map((j) => JSON.parse(j.payloadJson).seriesId)).toEqual([pending]);
   });
 
   it('returns empty when no LN series have novelUpdatesId', async () => {

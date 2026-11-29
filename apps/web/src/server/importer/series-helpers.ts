@@ -5,8 +5,10 @@
  */
 
 import { enqueueJob } from '@/server/db/jobs';
+import { isSuwayomiConfigured, suwayomiSetting } from '@/server/db/settings/suwayomi';
 import { runUntilIdle } from '@/server/jobs/runner';
 import type { JobKindDescriptor } from '@/server/jobs/types';
+import { runOutsideAgent } from '@/server/mcp/agent-context';
 
 export function sanitizeForFs(s: string): string {
   return s
@@ -29,7 +31,7 @@ export function kickHydrate(
 ): void {
   if (process.env.VITEST) return;
   for (const d of descriptors) {
-    void runUntilIdle(d).catch(() => {});
+    void runOutsideAgent(() => runUntilIdle(d).catch(() => {}));
   }
 }
 
@@ -46,4 +48,19 @@ export async function enqueueReleaseSearchOnAdd(
 ): Promise<void> {
   if (monitoring === 'none') return;
   await enqueueJob('series_release_search', { seriesId });
+}
+
+/**
+ * Enqueue a Suwayomi link proposal for a monitored manga/comic series, but only
+ * while Suwayomi is configured. Called on add and when monitoring is turned on.
+ */
+export async function enqueueSuwayomiProposeIfEligible(
+  seriesId: number,
+  contentType: string,
+  monitoring: string | undefined,
+): Promise<void> {
+  if (contentType !== 'manga' && contentType !== 'comic') return;
+  if (monitoring === 'none') return;
+  if (!isSuwayomiConfigured(await suwayomiSetting.get())) return;
+  await enqueueJob('suwayomi_link_propose', { seriesId });
 }

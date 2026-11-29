@@ -6,12 +6,17 @@ import { forwardAuthConfigSetting } from '@/server/db/settings/forward-auth';
 import { oidcConfigSetting } from '@/server/db/settings/oidc';
 import { cloudSettings } from '@/server/db/settings/cloud';
 import { getCurrentServerVersion } from '@/server/mobile/version';
+import { firstRunCompleteSetting } from '@/server/db/settings/first-run';
+import { insertUser } from '@/server/db/users';
 
 type HandshakeBody = {
   server_version: string;
   supported_auth_modes: AuthMode[];
   brand: string;
   push_enabled: boolean;
+  setup_required: boolean;
+  admin_exists: boolean;
+  server_id: string;
 };
 
 describe('GET /api/mobile/handshake', () => {
@@ -29,6 +34,45 @@ describe('GET /api/mobile/handshake', () => {
     expect(body.server_version).toBe(getCurrentServerVersion());
     expect(body.supported_auth_modes).toEqual(['password']);
     expect(body.push_enabled).toBe(false);
+  });
+
+  it('returns a stable server_id that does not reveal the install id', async () => {
+    const a = (await (await GET()).json()) as HandshakeBody;
+    const b = (await (await GET()).json()) as HandshakeBody;
+    expect(a.server_id).toMatch(/^[0-9a-f]{32}$/);
+    expect(b.server_id).toBe(a.server_id);
+    const { installUuid } = await cloudSettings.get();
+    expect(a.server_id).not.toContain(installUuid.replace(/-/g, '').slice(0, 8));
+  });
+
+  it('reports setup_required=true while first-run is incomplete', async () => {
+    await firstRunCompleteSetting.set(false);
+    const res = await GET();
+    const body = (await res.json()) as HandshakeBody;
+    expect(body.setup_required).toBe(true);
+  });
+
+  it('reports setup_required=false once first-run is complete', async () => {
+    await firstRunCompleteSetting.set(true);
+    const res = await GET();
+    const body = (await res.json()) as HandshakeBody;
+    expect(body.setup_required).toBe(false);
+  });
+
+  it('reports admin_exists=false on a server with no users', async () => {
+    const body = (await (await GET()).json()) as HandshakeBody;
+    expect(body.admin_exists).toBe(false);
+  });
+
+  it('reports admin_exists=true once a user exists', async () => {
+    await insertUser({
+      username: 'a@example.com',
+      passwordHash: 'x',
+      role: 'admin',
+      mustChangePassword: false,
+    });
+    const body = (await (await GET()).json()) as HandshakeBody;
+    expect(body.admin_exists).toBe(true);
   });
 
   it('reports push_enabled=true when cloud is enabled and tenantId is set', async () => {

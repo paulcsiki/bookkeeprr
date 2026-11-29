@@ -45,7 +45,9 @@ export const UpdatesOverview = z.object({
   buildInfo: BuildInfo,
   state: UpdatesState,
   config: UpdatesConfig,
-  deploymentMode: z.enum(['auto', 'docker', 'kubernetes']),
+  // The effective mode (an override, else detection); never 'auto'.
+  // 'standalone' is a plain process outside any container.
+  deploymentMode: z.enum(['docker', 'kubernetes', 'standalone']),
   updateAvailable: z.boolean(),
   lastSeenVersion: z.string().nullable(),
 });
@@ -110,6 +112,8 @@ export type AdultFilterResponse = z.infer<typeof AdultFilterResponse>;
 export const MatcherOverview = z.object({
   weights: MatcherWeights,
   adultFilter: AdultFilter,
+  // "Replay after saving". Older servers omit it.
+  autoReplay: z.boolean().default(false),
 });
 export type MatcherOverview = z.infer<typeof MatcherOverview>;
 

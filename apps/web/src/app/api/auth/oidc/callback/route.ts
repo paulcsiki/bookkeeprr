@@ -1,3 +1,4 @@
+import { safeNext } from '@/lib/safe-next';
 import { NextResponse } from 'next/server';
 import * as oidc from '@/server/auth/oidc/openid-client';
 import { loadOidcConfig, loadDiscoveredConfig } from '@/server/auth/oidc/client';
@@ -14,19 +15,19 @@ import {
 } from '@/server/db/users';
 import { provisionExternalUser, type ExternalAuthClaims } from '@/server/auth/external-provision';
 import { createSession } from '@/server/db/sessions';
+import { signOutEverywhere } from '@/server/auth/sign-out-everywhere';
 import * as events from '@/server/auth/events';
 import type { OidcLoginFailureReason } from '@/server/auth/events';
-import { buildSessionCookieHeader } from '@/server/auth/session-cookie-builder';
+import { buildSessionCookie } from '@/server/auth/session-cookie';
 import { logger } from '@/server/logger';
+import { extractClientIp } from '@/server/auth/forward-auth/peer';
 import { createExchangeCode } from '@/server/mobile/exchange-codes';
 import { validateReturnTo, appendExchangeCode } from '@/server/mobile/return-to';
 
 export const dynamic = 'force-dynamic';
 
 function getClientIp(req: Request): string | null {
-  const fwd = req.headers.get('x-forwarded-for');
-  if (fwd !== null && fwd.length > 0) return fwd.split(',', 1)[0]!.trim();
-  return null;
+  return extractClientIp(req);
 }
 
 function readPendingCookie(req: Request): string | null {
@@ -36,13 +37,6 @@ function readPendingCookie(req: Request): string | null {
     if (k === 'bookkeeprr_oidc_pending') return rest.join('=');
   }
   return null;
-}
-
-function safeNext(next: string | null | undefined): string {
-  if (next === null || next === undefined) return '/';
-  // Open-redirect guard: must start with '/' but not '//'.
-  if (!next.startsWith('/') || next.startsWith('//')) return '/';
-  return next;
 }
 
 function errorPage(title: string, message: string, status: number): NextResponse {
@@ -154,6 +148,11 @@ export async function GET(req: Request): Promise<NextResponse> {
   };
 
   const existingUser = await findUserByOidcSubject(iss, sub);
+  if (existingUser !== null && existingUser.disabled) {
+    logFail('user_disabled', ip);
+    await signOutEverywhere(existingUser.id, {}, { rotateCalendarFeed: false });
+    return errorPage('Not authorized', 'This account is disabled. Ask an admin.', 403);
+  }
   const sameUsername = await getUserByUsername(claims.username);
   const usernameCollision =
     sameUsername !== null && (existingUser === null || sameUsername.id !== existingUser.id)
@@ -174,6 +173,11 @@ export async function GET(req: Request): Promise<NextResponse> {
 
   if (result.kind === 'denied') {
     logFail(result.reason, ip);
+    // An existing account that the identity provider no longer lets in loses
+    // the sessions and tokens it already holds, not just the next sign-in.
+    if (result.reason === 'no_allowed_group' && existingUser !== null) {
+      await signOutEverywhere(existingUser.id, {}, { rotateCalendarFeed: false });
+    }
     if (result.reason === 'username_conflict') {
       return errorPage(
         'Sign-in failed',
@@ -232,10 +236,14 @@ export async function GET(req: Request): Promise<NextResponse> {
     username = existingUser!.username;
   }
 
+  // "Keep me signed in" from the sign-in page (carried in the pending
+  // cookie); the mobile hand-off always remembers.
+  const remember = pending.remember ?? true;
   const session = await createSession({
     userId,
     userAgent: ua,
     ipAddress: ip,
+    remember,
   });
 
   events.logOidcLoginSuccess({
@@ -264,7 +272,7 @@ export async function GET(req: Request): Promise<NextResponse> {
     status: 302,
     headers: [
       ['location', location],
-      ['set-cookie', buildSessionCookieHeader(session.token)],
+      ['set-cookie', buildSessionCookie(session.token, req, { remember })],
       ['set-cookie', buildOidcPendingClearCookie()],
     ],
   });

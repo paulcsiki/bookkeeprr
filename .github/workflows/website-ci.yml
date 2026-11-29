@@ -1,10 +1,11 @@
 name: Website CI
 
-# No push trigger: public main only ever receives the squashed release commit,
-# and the release:published run already executes the same checks before the
-# image build - a push trigger would just duplicate every run.
+# On demand only: run it from the Actions tab (workflow_dispatch). The
+# release:published run is also on demand, since releases are only cut by
+# scripts/release-public.sh, and it is what publishes the image to GHCR.
+# No push or pull_request triggers: public main only receives the squashed
+# release commit, and community PRs get a manual run when reviewed.
 on:
-  pull_request:
   release:
     types: [published]
   workflow_dispatch:
@@ -16,10 +17,10 @@ jobs:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
         with:
-          version: 9.15.0
+          version: 12.18.0
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @bookkeeprr/website lint

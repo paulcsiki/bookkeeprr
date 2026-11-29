@@ -161,4 +161,79 @@ describe('POST /api/search/interactive', () => {
     const body = await res.json();
     expect(body.errors).toHaveLength(1);
   });
+
+  it('answers 200 when one indexer fails every query but another one answered', async () => {
+    const sid = await insertSeries({
+      anilistId: 5151,
+      status: 'releasing',
+      rootPath: '/media/manga/Two Titles',
+      qualityProfileId: h.qpId,
+      titleEnglish: 'Two Titles',
+      titleRomaji: 'Futatsu no Daimei',
+    });
+    await insertIndexer({
+      kind: 'nyaa',
+      name: 'Mirror',
+      baseUrl: 'https://mirror.example',
+      enabled: true,
+      configJson: {
+        kind: 'nyaa',
+        queryTemplate: '{title}',
+        contentTypes: ['manga'],
+        categoryByContentType: { manga: '3_1' },
+        pollIntervalSeconds: 900,
+      },
+    });
+    __setNyaaFetcherForTests(async (url) =>
+      url.startsWith('https://mirror.example')
+        ? { ok: true, status: 200, text: async () => RSS('<title>Mirror</title>') }
+        : { ok: false, status: 500, text: async () => 'err' },
+    );
+    const res = await POST(reqBody({ seriesId: sid }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.results).toEqual([]);
+    expect(body.errors).toHaveLength(2); // both title queries on the failing indexer
+    expect(body.errors[0].indexerName).toBeTruthy();
+    expect([...body.searchedIndexers].sort()).toEqual(
+      [body.errors[0].indexerName, 'Mirror'].sort(),
+    );
+  });
+
+  it('answers 502 when the only indexer covering the content type fails', async () => {
+    await insertIndexer({
+      kind: 'filelist',
+      name: 'Books',
+      baseUrl: 'https://filelist.io',
+      enabled: true,
+      configJson: {
+        kind: 'filelist',
+        queryTemplate: '{title} {extra}',
+        contentTypes: ['ebook'],
+        categoryByContentType: { ebook: 24 },
+        username: 'u',
+        passkey: 'p',
+        pollIntervalSeconds: 900,
+      },
+    });
+    __setNyaaFetcherForTests(async () => ({ ok: false, status: 500, text: async () => 'err' }));
+    const res = await POST(reqBody({ seriesId: h.seriesId }));
+    expect(res.status).toBe(502);
+  });
+
+  it('lists no searched indexers when none covers the content type', async () => {
+    const sid = await insertSeries({
+      anilistId: 6161,
+      status: 'finished',
+      rootPath: '/media/audio/Nothing',
+      qualityProfileId: h.qpId,
+      titleEnglish: 'Nothing Covers This',
+      contentType: 'audiobook',
+    });
+    const res = await POST(reqBody({ seriesId: sid }));
+    expect(res.status).toBe(200);
+    await expectShape(InteractiveSearchResponse, res.clone(), 'POST /api/search/interactive');
+    const body = await res.json();
+    expect(body).toMatchObject({ results: [], errors: [], searchedIndexers: [] });
+  });
 });

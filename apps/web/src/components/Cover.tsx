@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ImageOff } from 'lucide-react';
 import type { ContentType } from '@bookkeeprr/types';
 import { CONTENT_TYPE_VAR, CONTENT_TYPE_LABEL } from '@bookkeeprr/ui';
 import { cn } from '@/lib/utils';
@@ -22,6 +23,12 @@ type Props = {
   loading?: 'lazy' | 'eager';
   /** Overlays (pills, badges, progress bars) painted above the image. */
   children?: React.ReactNode;
+  /**
+   * Missing/broken-image fallback. `tint` (default): the content-type tinted
+   * card. `icon`: a neutral surface with a centred image-off icon and the title
+   * beneath it when the cover is wide enough (the dashboard look).
+   */
+  fallback?: 'tint' | 'icon';
 };
 
 type Status = 'loading' | 'ok' | 'error';
@@ -68,6 +75,7 @@ export function Cover({
   hideType = false,
   loading = 'lazy',
   children,
+  fallback = 'tint',
 }: Props): React.JSX.Element {
   const [status, setStatus] = useState<Status>(src ? 'loading' : 'error');
   const tint = `var(${CONTENT_TYPE_VAR[contentType]})`;
@@ -128,15 +136,29 @@ export function Cover({
   }, [status, resolvedSrc]);
 
   return (
-    <div
-      className={cn('cv', className)}
-      style={{ ['--cv-tint' as string]: tint }}
-    >
+    <div className={cn('cv', className)} style={{ ['--cv-tint' as string]: tint }}>
       {/* Fallback card — always underneath, revealed on error / no-src. */}
-      <div className="cv-fb" aria-hidden={showImg}>
-        {title ? <span className="cv-fb-title">{title}</span> : null}
-        {!hideType ? <span className="cv-fb-type">{CONTENT_TYPE_LABEL[contentType]}</span> : null}
-      </div>
+      {fallback === 'icon' ? (
+        <div
+          data-testid="cover-fallback-icon"
+          className="@container absolute inset-0 z-0 grid place-items-center bg-elevated-2 p-3 text-center"
+          aria-hidden={showImg}
+        >
+          <div className="flex flex-col items-center gap-2">
+            <ImageOff className="size-4 text-muted-foreground" aria-hidden />
+            {title ? (
+              <span className="hidden font-display text-[13px] font-semibold leading-tight text-foreground/80 line-clamp-3 @[90px]:block">
+                {title}
+              </span>
+            ) : null}
+          </div>
+        </div>
+      ) : (
+        <div className="cv-fb" aria-hidden={showImg}>
+          {title ? <span className="cv-fb-title">{title}</span> : null}
+          {!hideType ? <span className="cv-fb-type">{CONTENT_TYPE_LABEL[contentType]}</span> : null}
+        </div>
+      )}
 
       {/* Loading shimmer — only while the image is in flight. */}
       {showImg && status === 'loading' ? <div className="cv-skel skel" aria-hidden /> : null}

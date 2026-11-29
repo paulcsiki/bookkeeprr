@@ -60,7 +60,9 @@ test.describe('Audit events API', () => {
     expect(typeof first.actorKind).toBe('string');
 
     // The most recent event should be the settings.update we just triggered.
-    const settingsRow = body.rows.find((r) => r.action === 'settings.update' && r.targetId === 'housekeeping-jobs');
+    const settingsRow = body.rows.find(
+      (r) => r.action === 'settings.update' && r.targetId === 'housekeeping-jobs',
+    );
     expect(settingsRow, 'expected a settings.update row for housekeeping-jobs').toBeDefined();
   });
 

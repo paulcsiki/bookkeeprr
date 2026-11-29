@@ -1,35 +1,19 @@
 'use client';
 
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-} from 'react';
-import type { AudioTrack, ReaderManifest } from '@bookkeeprr/types';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Check, Moon, Pause, Play, RotateCcw, RotateCw } from 'lucide-react';
+import type { AudioTrack, ReaderBookmark, ReaderManifest } from '@bookkeeprr/types';
 import { isContentType } from '@bookkeeprr/types';
 import { Cover as CoverArt } from '@/components/Cover';
+import { cn } from '@/lib/utils';
 import { ReaderRoot } from './ReaderRoot';
-import { useReaderTheme } from './ReaderContext';
-import { ReaderTopBar } from './ReaderTopBar';
-import { RestartToast } from './RestartToast';
-import { TOCPanel } from './TOCPanel';
-import { RIcon } from './icons';
-import { inkA } from './lib/colors';
+import { ReaderShell } from './ReaderShell';
+import { TocList } from './SidePanel';
+import { PLAYBACK_SPEEDS, PlaybackPanel, SLEEP_END_OF_CHAPTER } from './SettingsSheet';
 import { loadReaderSettings, saveReaderSettings } from './lib/reader-settings-storage';
-import { useLocalStorage } from '@/components/hooks/useLocalStorage';
-import type { ReaderChromeMode } from './SettingsSheet';
-import { ensureReaderKeyframes } from './anim';
-import {
-  chapterAt,
-  chapterIndexAt,
-  chapterPositions,
-  fmtTimecode,
-  posFromClientX,
-} from './lib/format';
+import { chapterIndexAt, chapterPositions } from './lib/format';
 import { audioPosition, audioSec } from './lib/position';
+import { clockLabel, matchesNear } from './lib/bookmarks';
 import {
   globalToTrack,
   totalDuration,
@@ -38,18 +22,18 @@ import {
 } from './lib/audio-timeline';
 import { useProgress } from './hooks/useProgress';
 import { useReadingHeartbeat } from './hooks/useReadingHeartbeat';
-import { useFullscreen } from './hooks/useFullscreen';
-import { useReaderEscape } from './hooks/useReaderEscape';
 
 export interface AudioReaderProps {
   manifest: ReaderManifest;
   compact?: boolean;
-  /** Leave the reader (wired to the top bar's back chevron). */
+  /** Leave the reader. */
   onBack?: () => void;
+  /** The last track played to the end. */
+  onFinished?: () => void;
+  /** Handoff card slot. */
+  handoff?: ReactNode;
 }
 
-const SPEEDS = [0.8, 1, 1.2, 1.5, 1.75, 2] as const;
-const SLEEP_OPTS = [0, 5, 15, 30, 45, 60] as const;
 const COMMIT_INTERVAL_SEC = 4;
 
 /** The audio URL for one track's backing file. */
@@ -57,53 +41,56 @@ function audioUrl(fileId: number): string {
   return `/api/reader/audio/${fileId}`;
 }
 
-/** Pseudo-waveform bar heights — deterministic, ported from the prototype. */
-function waveformBars(): number[] {
-  return Array.from(
-    { length: 56 },
-    (_, i) => 0.3 + 0.7 * Math.abs(Math.sin(i * 1.7) * Math.cos(i * 0.6)),
-  );
-}
-
 /**
  * The audiobook player. A volume's `manifest.tracks` form one continuous
- * timeline; a single `<audio>` element plays the current track and we map its
- * `currentTime` to a global second via the pure timeline helpers. Progress is
- * committed as a 0..1 position with an `{ sec }` locator (throttled ~4s + on
+ * timeline; a single `<audio>` element plays the current track and its
+ * `currentTime` maps to a global second via the timeline helpers. Progress is
+ * committed as a 0..1 position with an `{ sec }` locator (every ~4 s and on
  * pause). Wrapped in a `ReaderRoot` seeded to the `dark` theme.
  */
-export function AudioReader({ manifest, compact = false, onBack }: AudioReaderProps) {
+export function AudioReader({
+  manifest,
+  compact = false,
+  onBack,
+  onFinished,
+  handoff,
+}: AudioReaderProps) {
   return (
     <ReaderRoot
       initialTheme="dark"
       initialAuto={false}
+      persistKind="audio"
       dataTestId="reader-audio"
       style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}
     >
-      <AudioPlayer manifest={manifest} compact={compact} onBack={onBack} />
+      <AudioPlayer
+        manifest={manifest}
+        compact={compact}
+        onBack={onBack}
+        onFinished={onFinished}
+        handoff={handoff}
+      />
     </ReaderRoot>
   );
 }
 
 function AudioPlayer({
   manifest,
-  compact,
   onBack,
+  onFinished,
+  handoff,
 }: {
   manifest: ReaderManifest;
   compact: boolean;
   onBack?: () => void;
+  onFinished?: () => void;
+  handoff?: ReactNode;
 }) {
-  useReaderTheme(); // assert we're inside a ReaderRoot; tokens drive all color
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  // At most one pending one-shot `loadedmetadata` handler may be registered at
-  // a time. seekTo and onEnded both register one after switching tracks; if
-  // both were pending they'd both fire on a single event (one seeks to an
-  // offset, the other replays from 0 + double-plays). Holding the latest in a
-  // ref and removing any prior one ensures only the most recent intent wins.
+  // At most one pending one-shot `loadedmetadata` handler: seekTo and onEnded
+  // both register one after switching tracks; only the latest intent may win.
   const loadedHandlerRef = useRef<(() => void) | null>(null);
 
-  /** Register a one-shot loadedmetadata handler, superseding any pending one. */
   const setLoadedHandler = useCallback((handler: () => void) => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -119,7 +106,6 @@ function AudioPlayer({
     audio.addEventListener('loadedmetadata', wrapped);
   }, []);
 
-  // Clear any pending one-shot listener on unmount.
   useEffect(
     () => () => {
       const audio = audioRef.current;
@@ -138,12 +124,8 @@ function AudioPlayer({
     [manifest.totalSec, timeline],
   );
 
-  const { position, commit, restartedFromFinish } = useProgress(manifest);
-  const positionRef = useRef(position);
-  positionRef.current = position;
+  const { position, commit, restartedFromFinish, saveState } = useProgress(manifest);
 
-  // The seed second comes from the manifest's audio locator when present,
-  // else derived from the persisted 0..1 position.
   const seedLoc = manifest.progress.locator;
   const seedSec = seedLoc && 'sec' in seedLoc ? seedLoc.sec : audioSec(position, totalSec);
 
@@ -154,50 +136,31 @@ function AudioPlayer({
   const [trackIdx, setTrackIdx] = useState(() => globalToTrack(timeline, seedSec).trackIdx);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeedState] = useState(1);
-  const [sleepMin, setSleepMin] = useState(0);
+  const [sleep, setSleep] = useState(0);
   const [sleepLeft, setSleepLeft] = useState(0);
   const [autoscroll, setAutoscrollState] = useState(true);
 
-  // Hydrate the persisted playback rate + chapter auto-scroll once, after
-  // mount (effect, not initializer — SSR-markup safety, see ReaderRoot). The
-  // sleep timer is transient by design and never persisted.
+  // Hydrate persisted rate + auto-scroll once, after mount (SSR markup safety).
+  // The sleep timer is transient and never persisted.
   useEffect(() => {
     const stored = loadReaderSettings('audio');
     if (stored.rate !== undefined) setSpeedState(stored.rate);
     if (stored.autoscroll !== undefined) setAutoscrollState(stored.autoscroll);
   }, []);
 
-  /** Set + persist the playback rate (a discrete pick from the speed chips). */
   const setSpeed = useCallback((value: number) => {
     setSpeedState(value);
     saveReaderSettings('audio', { rate: value });
   }, []);
 
-  /** Set + persist the chapter-list auto-scroll toggle. */
   const setAutoscroll = useCallback((value: boolean) => {
     setAutoscrollState(value);
     saveReaderSettings('audio', { autoscroll: value });
   }, []);
-  const [overlay, setOverlay] = useState<'toc' | 'opts' | null>(null);
-  const [bookmarked, setBookmarked] = useState(false);
-  const [flash, setFlash] = useState(restartedFromFinish);
-  const [chromeMode] = useLocalStorage<ReaderChromeMode>('bookkeeprr.reader.chrome-mode', 'bar');
-
-  const rootRef = useRef<HTMLDivElement>(null);
-  const { fullscreen, toggleFullscreen } = useFullscreen(rootRef);
-
-  // Escape backs out one layer: panel → fullscreen → exit reader.
-  useReaderEscape({
-    overlayOpen: overlay !== null,
-    closeOverlay: () => setOverlay(null),
-    onExit: () => onBack?.(),
-    fullscreen,
-  });
 
   const lastCommitRef = useRef(0);
 
-  // Reading-stats heartbeat: active while playing. Units = whole minutes of
-  // playback advanced since the previous heartbeat (audio's "units").
+  // Reading-stats heartbeat: active while playing; units = whole minutes.
   const lastUnitSecRef = useRef(globalRef.current);
   const getAudioUnitDelta = useCallback((): number => {
     const advanced = globalRef.current - lastUnitSecRef.current;
@@ -216,20 +179,10 @@ function AudioPlayer({
   });
 
   const pos = totalSec > 0 ? audioPosition(globalSec, totalSec) : 0;
-  const chapter = chapterAt(manifest, pos);
+  const chapters = useMemo(() => manifest.chapters ?? [], [manifest.chapters]);
+  const starts = useMemo(() => chapterPositions(manifest), [manifest]);
   const curChapterIdx = chapterIndexAt(manifest, pos);
 
-  useEffect(() => {
-    ensureReaderKeyframes();
-  }, []);
-
-  useEffect(() => {
-    if (!flash) return;
-    const t = setTimeout(() => setFlash(false), 2600);
-    return () => clearTimeout(t);
-  }, [flash]);
-
-  // --- Progress commit ----------------------------------------------------
   const commitSec = useCallback(
     (sec: number) => {
       const clamped = Math.max(0, Math.min(totalSec || sec, sec));
@@ -238,12 +191,8 @@ function AudioPlayer({
     [commit, totalSec],
   );
 
-  // --- Initial resume seek --------------------------------------------------
-  // Seeding trackIdx loads the right file, but a fresh <audio> element always
-  // starts at currentTime 0 — without an explicit seek, Play would restart the
-  // track from its beginning and the first timeupdate would commit that near-0
-  // position over the saved one. Reads globalRef inside the handler so a scrub
-  // made before metadata arrives wins over the persisted seed.
+  // Initial resume seek: a fresh <audio> starts at 0; seek to the saved offset
+  // once metadata is known (reads globalRef so an early scrub wins).
   const initialSeekDoneRef = useRef(false);
   useEffect(() => {
     if (initialSeekDoneRef.current) return;
@@ -258,9 +207,7 @@ function AudioPlayer({
     else setLoadedHandler(apply);
   }, [timeline, setLoadedHandler]);
 
-  // --- Seeking ------------------------------------------------------------
-  // Move the global playhead to `sec`, switching the loaded track if needed.
-  // `andPlay` keeps playback running after a same-track seek.
+  /** Move the global playhead to `sec`, switching tracks when needed. */
   const seekTo = useCallback(
     (sec: number, andPlay?: boolean) => {
       const clamped = Math.max(0, Math.min(totalSec > 0 ? totalSec : sec, sec));
@@ -269,7 +216,6 @@ function AudioPlayer({
       globalRef.current = clamped;
       const audio = audioRef.current;
       if (nextTrack !== trackIdx) {
-        // Switching tracks: swap the src, then seek + (re)play once loadable.
         setTrackIdx(nextTrack);
         if (audio) {
           const resume = andPlay ?? !audio.paused;
@@ -287,12 +233,10 @@ function AudioPlayer({
     [timeline, trackIdx, totalSec, commitSec, setLoadedHandler],
   );
 
-  // --- Transport ----------------------------------------------------------
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
     if (audio.paused) {
-      // Optimistic; the element's `play`/`pause` events reconcile the truth.
       setPlaying(true);
       void audio.play();
     } else {
@@ -301,24 +245,17 @@ function AudioPlayer({
     }
   }, []);
 
-  const skip = useCallback(
-    (deltaSec: number) => {
-      seekTo(globalRef.current + deltaSec);
-    },
-    [seekTo],
-  );
+  const skip = useCallback((deltaSec: number) => seekTo(globalRef.current + deltaSec), [seekTo]);
 
   const cycleSpeed = useCallback(() => {
-    const i = SPEEDS.indexOf(speed as (typeof SPEEDS)[number]);
-    setSpeed(SPEEDS[(i + 1) % SPEEDS.length] ?? 1);
+    const i = PLAYBACK_SPEEDS.indexOf(speed as (typeof PLAYBACK_SPEEDS)[number]);
+    setSpeed(PLAYBACK_SPEEDS[(i + 1) % PLAYBACK_SPEEDS.length] ?? 1);
   }, [speed, setSpeed]);
 
-  // Keep the element's playbackRate in sync.
   useEffect(() => {
     if (audioRef.current) audioRef.current.playbackRate = speed;
   }, [speed, trackIdx]);
 
-  // --- <audio> element events --------------------------------------------
   const onTimeUpdate = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -339,7 +276,6 @@ function AudioPlayer({
   }, [commitSec]);
 
   const onEnded = useCallback(() => {
-    // Advance to the next track until the last; then stop at the end.
     if (trackIdx < timeline.length - 1) {
       const next = trackIdx + 1;
       setTrackIdx(next);
@@ -351,803 +287,404 @@ function AudioPlayer({
         });
       }
     } else {
+      // The last track ran out: the book is finished.
       setPlaying(false);
-      commitSec(totalSec);
+      commit(1, { sec: totalSec });
+      onFinished?.();
     }
-  }, [trackIdx, timeline.length, totalSec, commitSec, setLoadedHandler]);
+  }, [trackIdx, timeline.length, totalSec, commit, setLoadedHandler, onFinished]);
 
-  // --- Sleep timer --------------------------------------------------------
+  // Space toggles playback (unless typing or pressing a focused button).
   useEffect(() => {
-    setSleepLeft(sleepMin > 0 ? sleepMin * 60 : 0);
-  }, [sleepMin]);
-  // Tick the sleep timer once per second while playing and armed. Depends only
-  // on `playing` + whether the timer is armed (`sleepMin`); the per-tick value
-  // lives in a functional updater (with a ref mirror) so the interval isn't
-  // recreated every second. Pauses the audio when it reaches zero.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== ' ') return;
+      const t = e.target as HTMLElement | null;
+      if (t?.closest?.('input, textarea, button, [role="slider"]')) return;
+      e.preventDefault();
+      togglePlay();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [togglePlay]);
+
+  // --- sleep timer: minutes countdown while playing, or end of chapter ---
   useEffect(() => {
-    if (!playing || sleepMin <= 0) return;
+    setSleepLeft(sleep > 0 ? sleep * 60 : 0);
+  }, [sleep]);
+  useEffect(() => {
+    if (!playing || sleep <= 0) return;
     const id = setInterval(() => {
       setSleepLeft((s) => {
-        if (s <= 0) return 0;
         if (s <= 1) {
           audioRef.current?.pause();
+          setSleep(0);
           return 0;
         }
         return s - 1;
       });
     }, 1000);
     return () => clearInterval(id);
-  }, [playing, sleepMin]);
-
-  // --- Auto-scroll chapter list to current --------------------------------
-  const listRef = useRef<HTMLDivElement | null>(null);
+  }, [playing, sleep]);
+  const sleepChapterRef = useRef(curChapterIdx);
   useEffect(() => {
-    if (!autoscroll || !listRef.current) return;
-    const container = listRef.current;
-    const el = container.querySelector<HTMLElement>(`[data-ch="${curChapterIdx}"]`);
-    if (el && typeof container.scrollTo === 'function') {
-      container.scrollTo({
-        top: el.offsetTop - container.clientHeight / 2 + el.clientHeight,
-        behavior: 'smooth',
-      });
+    if (sleep === SLEEP_END_OF_CHAPTER) {
+      if (playing && curChapterIdx !== sleepChapterRef.current) {
+        audioRef.current?.pause();
+        setSleep(0);
+      }
     }
+    sleepChapterRef.current = curChapterIdx;
+  }, [sleep, curChapterIdx, playing]);
+
+  // --- chapter list auto-scroll ---
+  const listRef = useRef<HTMLOListElement | null>(null);
+  useEffect(() => {
+    if (!autoscroll) return;
+    listRef.current
+      ?.querySelector<HTMLElement>('[aria-current="true"]')
+      ?.scrollIntoView?.({ block: 'nearest' });
   }, [curChapterIdx, autoscroll]);
 
-  // Jump to a chapter by 0..1 position (from TOC) or by its start second.
-  const jumpToPosition = useCallback(
-    (p: number) => {
-      seekTo(audioSec(p, totalSec), playing);
-    },
-    [seekTo, totalSec, playing],
-  );
+  // Chapter bounds in seconds (chapters when present, else tracks).
+  const rows = useMemo(() => {
+    if (chapters.length > 0) {
+      return chapters.map((c, i) => {
+        const start = (starts[i] ?? 0) * totalSec;
+        const end = chapters[i + 1] != null ? (starts[i + 1] ?? 1) * totalSec : totalSec;
+        return { title: c.title, start, end };
+      });
+    }
+    return tracks.map((t, i) => {
+      const start = trackToGlobal(timeline, i, 0);
+      return { title: t.title ?? `Track ${i + 1}`, start, end: start + (t.durationSec ?? 0) };
+    });
+  }, [chapters, starts, totalSec, tracks, timeline]);
 
-  const chapters = manifest.chapters ?? [];
-  const starts = chapterPositions(manifest);
-
+  const curRow =
+    chapters.length > 0
+      ? Math.max(0, curChapterIdx)
+      : Math.max(
+          0,
+          rows.findIndex((r) => globalSec >= r.start && globalSec < r.end),
+        );
+  const cur = rows[curRow] ?? { title: manifest.title, start: 0, end: totalSec };
+  const inChapter = Math.max(0, globalSec - cur.start);
+  const chapterLen = Math.max(1, cur.end - cur.start);
+  const leftAtSpeed = Math.max(0, totalSec - globalSec) / speed;
+  const bookPct = Math.round(pos * 100);
+  const contentType = isContentType(manifest.contentType) ? manifest.contentType : 'audiobook';
   const currentTrack = tracks[trackIdx] ?? tracks[0];
   const currentFileId = currentTrack?.fileId ?? -1;
 
-  const topInset = compact ? 46 : 8;
+  const onGoBookmark = (b: ReaderBookmark) =>
+    seekTo(
+      b.locator && 'sec' in b.locator ? b.locator.sec : audioSec(b.position, totalSec),
+      playing,
+    );
 
-  // The chapter/track list — uses chapters when present, else the tracks.
-  const ChapterList = (
-    <div
-      ref={listRef}
-      style={{ overflowY: 'auto', flex: 1, minHeight: 0, padding: '0 2px' }}
-    >
-      <div
-        className="font-mono"
-        style={{
-          fontSize: 9.5,
-          letterSpacing: '0.14em',
-          textTransform: 'uppercase',
-          color: 'var(--reader-faint)',
-          margin: '4px 4px 8px',
-        }}
-      >
-        {chapters.length > 0 ? `Chapters · ${chapters.length}` : `Tracks · ${tracks.length}`}
-      </div>
-      {chapters.length > 0
-        ? chapters.map((c, i) => {
-            const cur = i === curChapterIdx;
-            const startSec = (starts[i] ?? 0) * totalSec;
-            const endSec = chapters[i + 1] != null ? (starts[i + 1] ?? 1) * totalSec : totalSec;
-            const done = globalSec >= endSec && !cur;
-            return (
-              <ListRow
-                key={i}
-                idx={i}
-                dataCh={i}
-                title={c.title}
-                meta={fmtTimecode(Math.max(0, endSec - startSec) / 60)}
-                current={cur}
-                done={done}
-                playing={playing}
-                onClick={() => seekTo(Math.min(totalSec, startSec + 0.5), playing)}
-              />
-            );
-          })
-        : tracks.map((t, i) => {
-            const cur = i === trackIdx;
-            const done = i < trackIdx;
-            return (
-              <ListRow
-                key={i}
-                idx={i}
-                dataCh={i}
-                title={t.title ?? `Track ${i + 1}`}
-                meta={fmtTimecode((t.durationSec ?? 0) / 60)}
-                current={cur}
-                done={done}
-                playing={playing}
-                onClick={() => seekTo(trackToGlobal(timeline, i, 0) + 0.5, playing)}
-              />
-            );
-          })}
-    </div>
-  );
-
-  const Controls = (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <AudioScrubber pos={pos} totalSec={totalSec} onScrub={jumpToPosition} />
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <button
-          type="button"
-          onClick={cycleSpeed}
-          className="font-mono"
-          aria-label="Playback speed"
-          style={pillBtn()}
-        >
-          {speed}×
-        </button>
-        <div style={{ display: 'flex', alignItems: 'center', gap: compact ? 14 : 22 }}>
-          <SkipBtn name="back15" label="Back 15 seconds" digits="15" onClick={() => skip(-15)} />
-          <button
-            type="button"
-            onClick={togglePlay}
-            aria-label={playing ? 'Pause' : 'Play'}
-            style={{
-              border: 'none',
-              cursor: 'pointer',
-              display: 'grid',
-              placeItems: 'center',
-              width: 64,
-              height: 64,
-              borderRadius: 99,
-              background: 'var(--reader-accent)',
-              color: 'var(--reader-page)',
-              boxShadow: `0 8px 22px ${inkA(0.4)}`,
-            }}
-          >
-            <RIcon name={playing ? 'pause' : 'play'} size={28} fill stroke={0} />
-          </button>
-          <SkipBtn name="fwd30" label="Forward 30 seconds" digits="30" onClick={() => skip(30)} />
-        </div>
-        <button
-          type="button"
-          onClick={() => setOverlay('opts')}
-          className="font-mono"
-          aria-label="Sleep timer"
-          style={{ ...pillBtn(), color: sleepLeft > 0 ? 'var(--reader-accent)' : 'var(--reader-ink-soft)' }}
-        >
-          <RIcon
-            name="timer"
-            size={15}
-            color={sleepLeft > 0 ? 'var(--reader-accent)' : 'var(--reader-ink-soft)'}
-          />
-          {sleepLeft > 0 ? fmtTimecode(sleepLeft / 60) : 'Sleep'}
-        </button>
-      </div>
-    </div>
-  );
+  const sleepText =
+    sleep === 0
+      ? 'Sleep'
+      : sleep === SLEEP_END_OF_CHAPTER
+        ? 'End of ch.'
+        : `${clockLabel(sleepLeft)} left`;
 
   return (
-    <div
-      ref={rootRef}
-      style={{
-        position: 'absolute',
-        inset: 0,
-        overflow: 'hidden',
-        background: 'var(--reader-page)',
-        color: 'var(--reader-ink)',
-        transition: 'background .3s',
+    <ReaderShell
+      manifest={manifest}
+      kind="audio"
+      onBack={onBack}
+      position={pos}
+      save={saveState}
+      sub={manifest.author ? `${cur.title} · ${manifest.author}` : cur.title}
+      restartedFromFinish={restartedFromFinish}
+      handoff={handoff}
+      bookmark={{
+        draft: {
+          position: pos,
+          locator: { sec: Math.round(globalSec) },
+          label: `${cur.title} · ${clockLabel(inChapter)}`,
+          excerpt: null,
+        },
+        // Within five seconds counts as "this moment".
+        matches: matchesNear(pos, totalSec > 0 ? 5 / totalSec : 0),
       }}
-    >
-      {/* Real HTML5 audio element — one track at a time, swapped on advance. */}
-      <audio
-        ref={audioRef}
-        src={currentFileId >= 0 ? audioUrl(currentFileId) : undefined}
-        preload="metadata"
-        onTimeUpdate={onTimeUpdate}
-        onPlay={onPlay}
-        onPause={onPause}
-        onEnded={onEnded}
-        style={{ display: 'none' }}
-      />
-
-      <ReaderTopBar
-        manifest={manifest}
-        chapter={chapter}
-        compact={compact}
-        bookmarked={bookmarked}
-        onBack={onBack}
-        onBookmark={() => setBookmarked((b) => !b)}
-        onTOC={() => setOverlay('toc')}
-        onSettings={() => setOverlay('opts')}
-        onFullscreen={toggleFullscreen}
-        fullscreen={fullscreen}
-        topInset={topInset}
-        floating={chromeMode === 'floating'}
-      />
-
-      {!compact ? (
-        <div
-          style={{
-            position: 'absolute',
-            top: topInset + 50,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr',
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 22,
-              padding: '10px 40px 30px',
-              borderRight: `1px solid var(--reader-line)`,
+      onGoBookmark={onGoBookmark}
+      contents={{
+        label: 'Chapters',
+        count: rows.length,
+        render: (close) => (
+          <TocList
+            rows={rows.map((r) => ({ label: r.title, meta: clockLabel(r.end - r.start) }))}
+            current={curRow}
+            onPick={(i) => {
+              seekTo(Math.min(totalSec, (rows[i]?.start ?? 0) + 0.5), playing);
+              close();
             }}
-          >
-            <Cover manifest={manifest} size={200} playing={playing} />
-            <div style={{ textAlign: 'center' }}>
-              <div
-                className="font-display"
-                style={{ fontSize: 22, fontWeight: 600, letterSpacing: '-0.02em', color: 'var(--reader-ink)' }}
-              >
-                {manifest.title}
+          />
+        ),
+      }}
+      display={(close, chrome) => (
+        <PlaybackPanel
+          speed={speed}
+          setSpeed={setSpeed}
+          sleep={sleep}
+          setSleep={setSleep}
+          autoScroll={autoscroll}
+          setAutoScroll={setAutoscroll}
+          chromeMode={chrome.mode}
+          setChromeMode={chrome.setMode}
+          onClose={close}
+        />
+      )}
+    >
+      {(api) => (
+        <div className="grid h-full overflow-y-auto bg-[var(--reader-page)] lg:grid-cols-[minmax(0,1fr)_minmax(380px,520px)] lg:overflow-hidden">
+          <audio
+            ref={audioRef}
+            src={currentFileId >= 0 ? audioUrl(currentFileId) : undefined}
+            preload="metadata"
+            onTimeUpdate={onTimeUpdate}
+            onPlay={onPlay}
+            onPause={onPause}
+            onEnded={onEnded}
+            className="hidden"
+          />
+          <section className="flex flex-col items-center justify-center gap-7 px-6 py-8">
+            <div className="relative w-[min(300px,60vw)]">
+              <div className="relative aspect-[2/3] w-full overflow-hidden rounded-2xl shadow-2xl">
+                <CoverArt
+                  className="absolute inset-0"
+                  src={manifest.coverUrl}
+                  contentType={contentType}
+                  title={manifest.title}
+                  alt=""
+                  hideType
+                />
               </div>
+              {playing && (
+                <span
+                  aria-hidden
+                  className="absolute bottom-3 right-3 flex h-6 items-end gap-[3px] rounded-lg bg-[var(--reader-chrome)] px-2 py-1"
+                >
+                  {[0, 1, 2, 3].map((i) => (
+                    <span
+                      key={i}
+                      className="block w-[3px] rounded-full bg-[var(--reader-accent)]"
+                      style={{
+                        height: '100%',
+                        animation: `rd-eq .9s ease-in-out ${i * 0.14}s infinite`,
+                      }}
+                    />
+                  ))}
+                </span>
+              )}
+            </div>
+            <div className="text-center">
+              <div className="font-mono text-[11.5px] uppercase tracking-[0.14em] text-[var(--reader-accent)]">
+                {cur.title}
+              </div>
+              <h1 className="mt-1.5 font-display text-[28px] font-semibold text-[var(--reader-ink)]">
+                {manifest.title}
+              </h1>
               {manifest.author && (
-                <div style={{ fontSize: 13.5, color: 'var(--reader-ink-soft)', marginTop: 4 }}>
+                <div className="mt-0.5 text-[14px] text-[var(--reader-ink-soft)]">
                   {manifest.author}
                 </div>
               )}
             </div>
-            <div style={{ width: '100%', maxWidth: 380 }}>{Controls}</div>
-          </div>
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              padding: '22px 26px 26px',
-              minHeight: 0,
-            }}
-          >
-            {ChapterList}
-          </div>
-        </div>
-      ) : (
-        <div
-          style={{
-            position: 'absolute',
-            top: topInset + 50,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            padding: '8px 20px 26px',
-            gap: 16,
-          }}
-        >
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
-            <Cover manifest={manifest} size={150} playing={playing} />
-            <div style={{ textAlign: 'center' }}>
-              <div
-                className="font-display"
-                style={{ fontSize: 19, fontWeight: 600, letterSpacing: '-0.02em', color: 'var(--reader-ink)' }}
-              >
-                {chapter ? chapter.title : manifest.title}
+            <div className="flex w-full max-w-[520px] flex-col gap-4">
+              {/* Whole book: drag anywhere to seek across tracks. */}
+              <div>
+                <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--reader-ink-soft)]">
+                  Book
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(1, Math.round(totalSec))}
+                  value={Math.round(Math.min(globalSec, totalSec))}
+                  onChange={(e) => seekTo(Number(e.target.value), playing)}
+                  aria-label="Position in book"
+                  className="h-1.5 w-full cursor-pointer accent-[var(--reader-accent)]"
+                />
+                <div className="mt-1.5 flex justify-between font-mono text-[12px] tabular-nums text-[var(--reader-ink-soft)]">
+                  <span data-testid="audio-book-elapsed">{clockLabel(globalSec)}</span>
+                  <span data-testid="audio-book-remaining">
+                    -{clockLabel(Math.max(0, totalSec - globalSec))}
+                  </span>
+                </div>
               </div>
-              <div style={{ fontSize: 12.5, color: 'var(--reader-ink-soft)', marginTop: 3 }}>
-                {manifest.title}
-                {manifest.author ? ` · ${manifest.author}` : ''}
+              <div>
+                <div className="mb-1 truncate font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--reader-ink-soft)]">
+                  {chapters.length > 0 ? 'Chapter' : 'Track'}
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.round(chapterLen)}
+                  value={Math.round(Math.min(inChapter, chapterLen))}
+                  onChange={(e) => seekTo(cur.start + Number(e.target.value), playing)}
+                  aria-label="Position in chapter"
+                  className="h-1.5 w-full cursor-pointer accent-[var(--reader-accent)]"
+                />
+                <div className="mt-1.5 flex justify-between font-mono text-[12px] tabular-nums text-[var(--reader-ink-soft)]">
+                  <span>{clockLabel(inChapter)}</span>
+                  <span>-{clockLabel(chapterLen - inChapter)}</span>
+                </div>
               </div>
             </div>
-          </div>
-          {Controls}
-          <div
-            style={{
-              flex: 1,
-              minHeight: 0,
-              display: 'flex',
-              flexDirection: 'column',
-              borderTop: `1px solid var(--reader-line)`,
-              paddingTop: 10,
-            }}
-          >
-            {ChapterList}
-          </div>
+            <div className="flex items-center gap-3 sm:gap-4">
+              <button
+                type="button"
+                onClick={cycleSpeed}
+                aria-label="Playback speed"
+                className="h-10 min-w-14 rounded-full border border-[var(--reader-line-2)] px-3 font-mono text-[13px] font-semibold text-[var(--reader-ink)] hover:bg-[var(--reader-chrome)]"
+              >
+                {speed}×
+              </button>
+              <button
+                type="button"
+                onClick={() => skip(-15)}
+                aria-label="Back 15 seconds"
+                className="relative grid size-12 place-items-center rounded-full text-[var(--reader-ink)] hover:bg-[var(--reader-chrome)]"
+              >
+                <RotateCcw className="size-6" aria-hidden />
+                <span className="absolute font-mono text-[9px] font-bold">15</span>
+              </button>
+              <button
+                type="button"
+                onClick={togglePlay}
+                aria-label={playing ? 'Pause' : 'Play'}
+                className="grid size-[72px] place-items-center rounded-full bg-[var(--reader-accent)] text-primary-foreground shadow-xl hover:brightness-110"
+              >
+                {playing ? (
+                  <Pause className="size-8" fill="currentColor" aria-hidden />
+                ) : (
+                  <Play className="ml-1 size-8" fill="currentColor" aria-hidden />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => skip(30)}
+                aria-label="Forward 30 seconds"
+                className="relative grid size-12 place-items-center rounded-full text-[var(--reader-ink)] hover:bg-[var(--reader-chrome)]"
+              >
+                <RotateCw className="size-6" aria-hidden />
+                <span className="absolute font-mono text-[9px] font-bold">30</span>
+              </button>
+              <SleepButton active={sleep !== 0} text={sleepText} onClick={api.openDisplay} />
+            </div>
+          </section>
+          <section className="flex min-h-0 flex-col border-t border-[var(--reader-line)] bg-[var(--reader-chrome)] lg:border-l lg:border-t-0">
+            <div className="shrink-0 border-b border-[var(--reader-line)] px-5 py-4">
+              <div className="flex items-baseline justify-between gap-3">
+                <h2 className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--reader-ink-soft)]">
+                  {chapters.length > 0 ? 'Chapters' : 'Tracks'} · {rows.length}
+                </h2>
+                <span className="font-mono text-[12px] text-[var(--reader-ink-soft)]">
+                  {bookPct}% · {clockLabel(leftAtSpeed)} left{speed !== 1 ? ` at ${speed}×` : ''}
+                </span>
+              </div>
+              <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-[var(--reader-line-2)]">
+                <div
+                  className="h-full bg-[var(--reader-accent)]"
+                  style={{ width: `${bookPct}%` }}
+                />
+              </div>
+            </div>
+            <ol ref={listRef} className="rd-scroll min-h-0 flex-1 overflow-y-auto p-2">
+              {rows.map((r, i) => {
+                const isCur = i === curRow;
+                const done = !isCur && globalSec >= r.end;
+                return (
+                  <li key={`${r.title}:${i}`}>
+                    <button
+                      type="button"
+                      aria-current={isCur ? 'true' : undefined}
+                      onClick={() => seekTo(Math.min(totalSec, r.start + 0.5), playing)}
+                      className={cn(
+                        'flex h-12 w-full items-center gap-3 rounded-xl px-3 text-left transition',
+                        isCur
+                          ? 'bg-[var(--reader-page)] ring-1 ring-[var(--reader-line-2)]'
+                          : 'hover:bg-[var(--reader-chrome-2)]',
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'grid size-7 shrink-0 place-items-center rounded-full font-mono text-[11px] font-semibold',
+                          isCur
+                            ? 'bg-[var(--reader-accent)] text-primary-foreground'
+                            : done
+                              ? 'text-[var(--reader-accent)]'
+                              : 'border border-[var(--reader-line-2)] text-[var(--reader-ink-soft)]',
+                        )}
+                      >
+                        {isCur ? (
+                          playing ? (
+                            <Pause className="size-3" fill="currentColor" aria-hidden />
+                          ) : (
+                            <Play className="ml-0.5 size-3" fill="currentColor" aria-hidden />
+                          )
+                        ) : done ? (
+                          <Check className="size-3.5" aria-hidden />
+                        ) : (
+                          i + 1
+                        )}
+                      </span>
+                      <span
+                        className={cn(
+                          'flex-1 truncate text-[14.5px]',
+                          isCur
+                            ? 'font-semibold text-[var(--reader-ink)]'
+                            : done
+                              ? 'text-[var(--reader-ink-soft)]'
+                              : 'text-[var(--reader-ink)]',
+                        )}
+                      >
+                        {r.title}
+                      </span>
+                      <span className="font-mono text-[12px] tabular-nums text-[var(--reader-ink-soft)]">
+                        {isCur
+                          ? `${clockLabel(r.end - globalSec)} left`
+                          : clockLabel(r.end - r.start)}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
         </div>
       )}
-
-      {flash && <RestartToast onDismiss={() => setFlash(false)} compact={compact} />}
-
-      {overlay === 'toc' && (
-        <TOCPanel
-          manifest={manifest}
-          position={pos}
-          compact={compact}
-          side="right"
-          onJump={jumpToPosition}
-          onClose={() => setOverlay(null)}
-        />
-      )}
-      {overlay === 'opts' && (
-        <AudioOptsSheet
-          compact={compact}
-          speed={speed}
-          sleepMin={sleepMin}
-          autoscroll={autoscroll}
-          onSpeed={setSpeed}
-          onSleep={setSleepMin}
-          onAutoscroll={setAutoscroll}
-          onClose={() => setOverlay(null)}
-        />
-      )}
-    </div>
+    </ReaderShell>
   );
 }
 
-/** A round skip button with the seconds count overlaid (±15 / ±30). */
-function SkipBtn({
-  name,
-  label,
-  digits,
+function SleepButton({
+  active,
+  text,
   onClick,
 }: {
-  name: string;
-  label: string;
-  digits: string;
+  active: boolean;
+  text: string;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      aria-label={label}
-      style={{
-        border: 'none',
-        background: 'transparent',
-        cursor: 'pointer',
-        color: 'var(--reader-ink)',
-        position: 'relative',
-        display: 'grid',
-        placeItems: 'center',
-      }}
-    >
-      <RIcon name={name} size={30} />
-      <span
-        className="font-mono"
-        style={{ position: 'absolute', fontSize: 8, fontWeight: 600, color: 'var(--reader-ink)', marginTop: 3 }}
-      >
-        {digits}
-      </span>
-    </button>
-  );
-}
-
-/** One chapter/track row in the list. */
-function ListRow({
-  idx,
-  dataCh,
-  title,
-  meta,
-  current,
-  done,
-  playing,
-  onClick,
-}: {
-  idx: number;
-  dataCh: number;
-  title: string;
-  meta: string;
-  current: boolean;
-  done: boolean;
-  playing: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      data-ch={dataCh}
-      onClick={onClick}
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 12,
-        width: '100%',
-        textAlign: 'left',
-        border: 'none',
-        cursor: 'pointer',
-        borderRadius: 11,
-        padding: '11px 12px',
-        marginBottom: 2,
-        background: current ? inkA(0.12) : 'transparent',
-      }}
-    >
-      <span
-        style={{
-          width: 26,
-          height: 26,
-          borderRadius: 99,
-          flexShrink: 0,
-          display: 'grid',
-          placeItems: 'center',
-          background: current ? 'var(--reader-accent)' : 'transparent',
-          color: current ? 'var(--reader-page)' : 'var(--reader-faint)',
-          border: current ? 'none' : `1.5px solid ${inkA(0.2)}`,
-        }}
-      >
-        {current && playing ? (
-          <RIcon name="pause" size={12} fill stroke={0} />
-        ) : done ? (
-          <RIcon name="check" size={13} color="var(--reader-accent)" />
-        ) : (
-          <span className="font-mono" style={{ fontSize: 10 }}>
-            {idx + 1}
-          </span>
-        )}
-      </span>
-      <span
-        style={{
-          flex: 1,
-          minWidth: 0,
-          fontSize: 13.5,
-          fontWeight: current ? 600 : 450,
-          color: current ? 'var(--reader-ink)' : 'var(--reader-ink-soft)',
-          whiteSpace: 'nowrap',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-        }}
-      >
-        {title}
-      </span>
-      <span className="font-mono" style={{ fontSize: 10.5, color: 'var(--reader-faint)' }}>
-        {meta}
-      </span>
-    </button>
-  );
-}
-
-/** The cover artwork (or a token gradient placeholder) with an EQ pulse. */
-function Cover({
-  manifest,
-  size,
-  playing,
-}: {
-  manifest: ReaderManifest;
-  size: number;
-  playing: boolean;
-}) {
-  const coverType = isContentType(manifest.contentType) ? manifest.contentType : 'audiobook';
-  return (
-    <div
-      style={{
-        position: 'relative',
-        width: size,
-        aspectRatio: '2/3',
-        borderRadius: 14,
-        overflow: 'hidden',
-        flexShrink: 0,
-        boxShadow: `0 24px 60px ${inkA(0.5)}`,
-        border: `1px solid ${inkA(0.2)}`,
-      }}
-    >
-      <CoverArt
-        className="absolute inset-0"
-        src={manifest.coverUrl}
-        contentType={coverType}
-        title={manifest.title}
-        alt=""
-        hideType
-      />
-      {playing && (
-        <div
-          style={{
-            position: 'absolute',
-            bottom: 10,
-            right: 10,
-            display: 'flex',
-            gap: 2.5,
-            alignItems: 'flex-end',
-            height: 16,
-          }}
-        >
-          {[0, 1, 2].map((i) => (
-            <span
-              key={i}
-              style={{
-                width: 3,
-                borderRadius: 99,
-                background: 'var(--reader-page)',
-                height: '100%',
-                animation: `rd-eq .9s ease-in-out ${i * 0.18}s infinite`,
-              }}
-            />
-          ))}
-        </div>
+      aria-label="Sleep timer"
+      aria-pressed={active}
+      className={cn(
+        'flex h-10 items-center gap-1.5 rounded-full border px-3 font-mono text-[12.5px] font-semibold hover:bg-[var(--reader-chrome)]',
+        active
+          ? 'border-[var(--reader-accent)] text-[var(--reader-accent)]'
+          : 'border-[var(--reader-line-2)] text-[var(--reader-ink)]',
       )}
-    </div>
-  );
-}
-
-/** The waveform-style scrubber — pseudo-bars + pointer drag to seek. */
-function AudioScrubber({
-  pos,
-  totalSec,
-  onScrub,
-}: {
-  pos: number;
-  totalSec: number;
-  onScrub: (p: number) => void;
-}) {
-  const ref = useRef<HTMLDivElement | null>(null);
-  const bars = useMemo(() => waveformBars(), []);
-
-  const setFromEvent = useCallback(
-    (clientX: number) => {
-      const el = ref.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      onScrub(posFromClientX(clientX, rect));
-    },
-    [onScrub],
-  );
-
-  const onPointerDown = useCallback(
-    (e: React.PointerEvent) => {
-      setFromEvent(e.clientX);
-      const move = (ev: PointerEvent) => setFromEvent(ev.clientX);
-      const up = () => {
-        window.removeEventListener('pointermove', move);
-        window.removeEventListener('pointerup', up);
-      };
-      window.addEventListener('pointermove', move);
-      window.addEventListener('pointerup', up);
-    },
-    [setFromEvent],
-  );
-
-  const minutes = totalSec / 60;
-  return (
-    <div>
-      <div
-        ref={ref}
-        onPointerDown={onPointerDown}
-        style={{
-          position: 'relative',
-          height: 36,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 2,
-          cursor: 'pointer',
-          touchAction: 'none',
-        }}
-      >
-        {bars.map((h, i) => {
-          const frac = (i + 0.5) / bars.length;
-          const played = frac <= pos;
-          return (
-            <span
-              key={i}
-              style={{
-                flex: 1,
-                height: `${h * 100}%`,
-                borderRadius: 99,
-                background: played ? 'var(--reader-accent)' : inkA(0.2),
-                transition: 'background .1s',
-              }}
-            />
-          );
-        })}
-        <span
-          style={{
-            position: 'absolute',
-            left: `${pos * 100}%`,
-            top: 0,
-            bottom: 0,
-            width: 2,
-            background: 'var(--reader-accent)',
-            transform: 'translateX(-1px)',
-          }}
-        />
-      </div>
-      <div
-        className="font-mono"
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          marginTop: 8,
-          fontSize: 11,
-          color: 'var(--reader-ink-soft)',
-        }}
-      >
-        <span>{fmtTimecode(pos * minutes)}</span>
-        <span>-{fmtTimecode((1 - pos) * minutes)}</span>
-      </div>
-    </div>
-  );
-}
-
-function pillBtn(): CSSProperties {
-  return {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 6,
-    height: 34,
-    padding: '0 14px',
-    borderRadius: 99,
-    border: `1px solid ${inkA(0.16)}`,
-    background: 'transparent',
-    color: 'var(--reader-ink-soft)',
-    fontSize: 12,
-    fontWeight: 600,
-    cursor: 'pointer',
-  };
-}
-
-/** The playback options bottom sheet — speed, sleep timer, auto-scroll. */
-function AudioOptsSheet({
-  compact,
-  speed,
-  sleepMin,
-  autoscroll,
-  onSpeed,
-  onSleep,
-  onAutoscroll,
-  onClose,
-}: {
-  compact: boolean;
-  speed: number;
-  sleepMin: number;
-  autoscroll: boolean;
-  onSpeed: (s: number) => void;
-  onSleep: (m: number) => void;
-  onAutoscroll: (v: boolean) => void;
-  onClose: () => void;
-}) {
-  useEffect(() => {
-    ensureReaderKeyframes();
-  }, []);
-
-  const Sub = ({ children }: { children: React.ReactNode }) => (
-    <div
-      className="font-mono"
-      style={{
-        fontSize: 9.5,
-        letterSpacing: '0.14em',
-        textTransform: 'uppercase',
-        color: 'var(--reader-faint)',
-        margin: '18px 0 9px',
-      }}
     >
-      {children}
-    </div>
-  );
-
-  return (
-    <div
-      onClick={onClose}
-      style={{
-        position: 'absolute',
-        inset: 0,
-        zIndex: 60,
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'flex-end',
-        background: inkA(0.28),
-        backdropFilter: 'blur(2px)',
-        animation: 'rd-fade .2s ease',
-      }}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          background: 'var(--reader-chrome)',
-          borderTop: `1px solid var(--reader-line)`,
-          borderRadius: '20px 20px 0 0',
-          padding: compact ? '10px 18px 30px' : '12px 22px 22px',
-          maxWidth: compact ? 'none' : 460,
-          width: '100%',
-          margin: '0 auto',
-          boxShadow: `0 -16px 40px ${inkA(0.18)}`,
-          animation: 'rd-slide-up .26s cubic-bezier(.16,1,.3,1)',
-        }}
-      >
-        <div
-          style={{ width: 40, height: 4, borderRadius: 99, background: inkA(0.18), margin: '4px auto 8px' }}
-        />
-        <div className="font-display" style={{ fontSize: 16, fontWeight: 600, color: 'var(--reader-ink)' }}>
-          Playback
-        </div>
-
-        <Sub>Speed</Sub>
-        <div style={{ display: 'flex', gap: 6 }}>
-          {SPEEDS.map((s) => {
-            const on = speed === s;
-            return (
-              <button
-                key={s}
-                type="button"
-                onClick={() => onSpeed(s)}
-                className="font-mono"
-                style={{
-                  flex: 1,
-                  height: 40,
-                  borderRadius: 9,
-                  border: `1px solid ${on ? 'var(--reader-accent)' : inkA(0.16)}`,
-                  background: on ? 'var(--reader-accent)' : 'transparent',
-                  color: on ? 'var(--reader-page)' : 'var(--reader-ink)',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                {s}×
-              </button>
-            );
-          })}
-        </div>
-
-        <Sub>Sleep timer</Sub>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {SLEEP_OPTS.map((m) => {
-            const on = sleepMin === m;
-            return (
-              <button
-                key={m}
-                type="button"
-                onClick={() => onSleep(m)}
-                className="font-mono"
-                style={{
-                  flex: '1 0 28%',
-                  height: 38,
-                  borderRadius: 9,
-                  border: `1px solid ${on ? 'var(--reader-accent)' : inkA(0.16)}`,
-                  background: on ? inkA(0.12) : 'transparent',
-                  color: on ? 'var(--reader-accent)' : 'var(--reader-ink-soft)',
-                  fontSize: 11.5,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                {m === 0 ? 'Off' : `${m}m`}
-              </button>
-            );
-          })}
-        </div>
-
-        <div style={{ marginTop: 18, display: 'flex', alignItems: 'center', gap: 10 }}>
-          <RIcon name="list" size={15} color="var(--reader-ink-soft)" />
-          <span style={{ flex: 1, fontSize: 13, color: 'var(--reader-ink)' }}>Auto-scroll chapter list</span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={autoscroll}
-            aria-label="Auto-scroll chapter list"
-            onClick={() => onAutoscroll(!autoscroll)}
-            style={{
-              width: 42,
-              height: 24,
-              borderRadius: 99,
-              border: 'none',
-              cursor: 'pointer',
-              padding: 0,
-              position: 'relative',
-              background: autoscroll ? 'var(--reader-accent)' : inkA(0.2),
-              transition: 'background .15s',
-            }}
-          >
-            <span
-              style={{
-                position: 'absolute',
-                top: 3,
-                left: autoscroll ? 21 : 3,
-                width: 18,
-                height: 18,
-                borderRadius: 99,
-                background: 'var(--reader-page)',
-                transition: 'left .15s',
-              }}
-            />
-          </button>
-        </div>
-      </div>
-    </div>
+      <Moon className="size-4" aria-hidden />
+      {text}
+    </button>
   );
 }

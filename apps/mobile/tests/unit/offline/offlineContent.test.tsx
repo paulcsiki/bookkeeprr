@@ -56,9 +56,7 @@ it('useOfflineHomeItems sorts by lastReadAt desc, filters broken, caps at 12', a
     offItem({ readableKey: 'a', lastReadAt: 10 }),
     offItem({ readableKey: 'b', lastReadAt: 30 }),
     offItem({ readableKey: 'c', lastReadAt: 20, broken: true }),
-    ...Array.from({ length: 12 }, (_, i) =>
-      offItem({ readableKey: `x${i}`, lastReadAt: 100 + i }),
-    ),
+    ...Array.from({ length: 12 }, (_, i) => offItem({ readableKey: `x${i}`, lastReadAt: 100 + i })),
   ];
   mockUseOfflineDownloads.mockReturnValue({ items });
   const { result } = await renderHook(() => useOfflineHomeItems());
@@ -70,8 +68,19 @@ it('useOfflineHomeItems sorts by lastReadAt desc, filters broken, caps at 12', a
 it('useOfflineLibrarySeries maps one row per OfflineItem, broken filtered', async () => {
   mockUseOfflineDownloads.mockReturnValue({
     items: [
-      offItem({ readableKey: 'page_file_42', title: 'Berserk', volumeCount: 3, contentType: 'manga' }),
-      offItem({ readableKey: 'audio_vol_5', title: 'Mistborn', volumeCount: 1, contentType: 'audio', broken: true }),
+      offItem({
+        readableKey: 'page_file_42',
+        title: 'Berserk',
+        volumeCount: 3,
+        contentType: 'manga',
+      }),
+      offItem({
+        readableKey: 'audio_vol_5',
+        title: 'Mistborn',
+        volumeCount: 1,
+        contentType: 'audio',
+        broken: true,
+      }),
     ],
   });
   const { result } = await renderHook(() => useOfflineLibrarySeries());

@@ -37,9 +37,7 @@ export function matchVolumeEdition(
 ): VolumeEditionMatch | null {
   // Require ≥3 chars per series title so a generic short name (e.g. "Air")
   // can't loosely match unrelated books.
-  const series = opts.seriesTitles
-    .map(normalize)
-    .filter((t) => t.length >= 3);
+  const series = opts.seriesTitles.map(normalize).filter((t) => t.length >= 3);
   if (series.length === 0) return null;
 
   const valid = hits.filter((hit) => {

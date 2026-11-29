@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import {
   getAcquisitionCounts,
   getSeriesDiskSizes,
+  getSeriesPrimaryFormats,
   getSeriesHealth,
   listAllSeries,
 } from '@/server/db/series';
@@ -12,6 +13,7 @@ import { getUser } from '@/server/db/users';
 import { groupCounts, listGroups } from '@/server/db/library-groups';
 import { imageCacheSetting } from '@/server/db/settings/library';
 import { listBookSeries, listAllMemberships } from '@/server/db/book-series';
+import { loadContinueItems } from '../dashboard/data';
 import { LibraryView } from './LibraryView';
 import type { ContentTypeFilterValue } from '@bookkeeprr/ui';
 import type { GroupNode } from '@/components/library/groups/lib';
@@ -41,19 +43,32 @@ export default async function LibraryPage({
   const user = await getUser(session.userId);
   if (user === null || user.disabled) redirect('/login?next=/library');
 
-  const [rows, acquisitionRaw, sizesRaw, readStatesRaw, healthRaw, cacheSettings, bookSeriesRaw, membershipsRaw] =
-    await Promise.all([
-      listAllSeries(),
-      getAcquisitionCounts(),
-      getSeriesDiskSizes(),
-      getSeriesReadStates(user.id),
-      getSeriesHealth(),
-      imageCacheSetting.get(),
-      listBookSeries(),
-      listAllMemberships(),
-    ]);
+  const [
+    rows,
+    acquisitionRaw,
+    sizesRaw,
+    formatsRaw,
+    readStatesRaw,
+    healthRaw,
+    cacheSettings,
+    bookSeriesRaw,
+    membershipsRaw,
+    continueItems,
+  ] = await Promise.all([
+    listAllSeries(),
+    getAcquisitionCounts(),
+    getSeriesDiskSizes(),
+    getSeriesPrimaryFormats(),
+    getSeriesReadStates(user.id),
+    getSeriesHealth(),
+    imageCacheSetting.get(),
+    listBookSeries(),
+    listAllMemberships(),
+    loadContinueItems(user.id, 12),
+  ]);
   const acquisition = Array.from(acquisitionRaw.entries());
   const sizes = Array.from(sizesRaw.entries());
+  const formats = Array.from(formatsRaw.entries());
   const readStates = Array.from(readStatesRaw.entries());
   const health = Array.from(healthRaw.entries());
   const { enabled: cacheEnabled } = cacheSettings;
@@ -96,12 +111,18 @@ export default async function LibraryPage({
         groups={groups}
         acquisition={acquisition}
         sizes={sizes}
+        formats={formats}
         readStates={readStates}
         health={health}
         initialType={initialType}
         cacheEnabled={cacheEnabled}
         bookSeriesList={bookSeriesRaw}
         memberships={membershipsRaw}
+        continueItems={continueItems}
+        canMoveSeries={user.role === 'admin'}
+        canImport={user.role === 'admin'}
+        canRenameAll={user.role === 'admin'}
+        canManageCollections={user.role === 'admin'}
       />
     </div>
   );

@@ -22,11 +22,36 @@ import { ContentTypeEnum } from './series';
 /** `{ ok: true }` — the shared settings-update success envelope. */
 export const SettingsOkResponse = z.object({ ok: z.literal(true) });
 
+/** PUT /api/settings/suwayomi 200: the shared envelope plus the queued proposal pass. */
+export const SuwayomiSettingsSaveResponse = z.object({
+  ok: z.literal(true),
+  proposeJobId: z
+    .number()
+    .int()
+    .nullable()
+    .describe(
+      'The queued link-proposal job (poll GET /api/jobs/{id}); null when this save queued none.',
+    ),
+});
+
 /** Connection-test failure body (always paired with HTTP 502). */
 export const ConnectionTestFailureResponse = z.object({
   ok: z.literal(false),
   error: z.string(),
 });
+
+/** True for "" (unset) or an http(s) URL with no embedded credentials. */
+function isHttpUrlWithoutCredentials(v: string): boolean {
+  if (v === '') return true;
+  try {
+    const u = new URL(v);
+    return (
+      (u.protocol === 'http:' || u.protocol === 'https:') && u.username === '' && u.password === ''
+    );
+  } catch {
+    return false;
+  }
+}
 
 // ─── qBittorrent ─────────────────────────────────────────────────────────────
 
@@ -38,9 +63,133 @@ export const QbtConnectionSchema = z.object({
   password: z
     .string()
     .describe(
-      'Masked to "****" on GET ("" when unset). Send "" to keep the stored password; send a real value to rotate. There is no null-clear.',
+      'Masked to "****" on GET ("" when unset). Send "" to keep the stored password while host, port and useHttps are unchanged (changing any of them without a new password clears it); send a real value to rotate. There is no null-clear.',
     ),
   useHttps: z.boolean(),
+});
+
+/** qBittorrent host as accepted on save/test: a bare host name or address, no userinfo. */
+const QbtHostInput = z
+  .string()
+  .trim()
+  .refine((v) => !v.includes('@'), {
+    message: 'host must not contain credentials (use the username/password fields instead)',
+  })
+  .describe('Host name or address, e.g. "qbittorrent" or "10.0.0.5". No "user:pass@".');
+
+/** PUT /api/settings/qbt body: the connection with a validated host. */
+export const QbtConnectionPutBody = QbtConnectionSchema.extend({ host: QbtHostInput });
+
+/** rTorrent XML-RPC connection. */
+export const RtorrentConnectionSchema = z.object({
+  url: z.string(),
+  username: z.string(),
+  password: z.string(),
+});
+
+export const TorrentClientKindSchema = z.enum(['qbittorrent', 'rtorrent']);
+
+/** rTorrent XML-RPC URL as accepted on save/test: http(s), no embedded credentials, or "". */
+const RtorrentUrlInput = z
+  .string()
+  .trim()
+  .refine(isHttpUrlWithoutCredentials, {
+    message:
+      'url must be an http(s) URL without credentials (use the username/password fields instead)',
+  })
+  .describe('Full XML-RPC endpoint, e.g. "http://rtorrent:8000/RPC2". "" when unset.');
+
+const AbsolutePathInput = z
+  .string()
+  .min(1)
+  .refine((v) => v.startsWith('/'), { message: 'path mappings must use absolute paths' });
+
+/** A path mapping as accepted on save/test: both sides absolute. */
+const PathMappingInput = z.object({
+  remote: AbsolutePathInput.describe('Path as the torrent client reports it.'),
+  local: AbsolutePathInput.describe('The same path as bookkeeprr sees it.'),
+});
+
+/** The single active torrent client plus per-client connection blocks. */
+export const TorrentClientSettingsSchema = z.object({
+  kind: TorrentClientKindSchema.nullable(),
+  qbittorrent: QbtConnectionSchema,
+  rtorrent: RtorrentConnectionSchema,
+  downloadDir: z.string(),
+  pathMappings: z.array(z.object({ remote: z.string().min(1), local: z.string().min(1) })),
+});
+
+/** GET /api/settings/torrent-client 200. */
+export const TorrentClientSettingsResponse = TorrentClientSettingsSchema.extend({
+  leftoverCount: z
+    .number()
+    .int()
+    .describe('Imported torrents still held by the active client (removed on a confirmed switch).'),
+});
+
+/** PUT /api/settings/torrent-client body. Blank or "****" passwords keep the stored secret only while that client's endpoint (qBittorrent host, port and useHttps; rTorrent url) is unchanged; otherwise the secret is cleared. */
+export const TorrentClientPutBody = TorrentClientSettingsSchema.extend({
+  qbittorrent: QbtConnectionPutBody,
+  rtorrent: RtorrentConnectionSchema.extend({ url: RtorrentUrlInput }),
+  pathMappings: z.array(PathMappingInput),
+  confirmClearOld: z.boolean().optional(),
+  deleteOldData: z.boolean().optional(),
+});
+
+/** PUT /api/settings/torrent-client 200. */
+export const TorrentClientPutResponse = z.object({
+  ok: z.literal(true),
+  cleared: z.number().int(),
+  clearErrors: z.array(z.string()),
+});
+
+/** PUT /api/settings/torrent-client 409. */
+export const TorrentClientConflictResponse = z.object({
+  reason: z.enum(['active', 'leftovers']),
+  count: z.number().int(),
+  message: z.string(),
+});
+
+/** POST /api/torrent-client/test body: submitted (unsaved) fields for one client. */
+export const TorrentClientTestBody = z.discriminatedUnion('kind', [
+  QbtConnectionSchema.extend({
+    kind: z.literal('qbittorrent'),
+    host: QbtHostInput,
+    password: z
+      .string()
+      .optional()
+      .describe(
+        'Blank/"****" falls back to the stored password only when host, port and useHttps all match the stored endpoint.',
+      ),
+  }),
+  RtorrentConnectionSchema.extend({
+    kind: z.literal('rtorrent'),
+    url: RtorrentUrlInput,
+    password: z
+      .string()
+      .optional()
+      .describe(
+        'Blank/"****" falls back to the stored password only when the url matches the stored endpoint.',
+      ),
+  }),
+]);
+
+/** POST /api/torrent-client/test 200. */
+export const TorrentClientTestResponse = z.object({ ok: z.literal(true), version: z.string() });
+
+/** POST /api/torrent-client/test-path body. */
+export const TorrentClientTestPathBody = z.object({
+  path: z.string().min(1),
+  pathMappings: z
+    .array(PathMappingInput)
+    .optional()
+    .describe('Defaults to the stored path mappings.'),
+});
+
+/** POST /api/torrent-client/test-path 200. */
+export const TorrentClientTestPathResponse = z.object({
+  mapped: z.string(),
+  exists: z.boolean(),
 });
 
 /** GET /api/settings/qbt 200. */
@@ -53,13 +202,109 @@ export const QbtSettingsResponse = z.object({
 });
 
 /** POST /api/qbt/test-connection body — password optional: blank falls back to
- *  the stored password (the GET route masks it, so a Test without re-typing
- *  still works). */
+ *  the stored password only when host, port and useHttps all match the stored
+ *  endpoint (the GET route masks it, so a Test without re-typing still works). */
 export const QbtTestConnectionBody = QbtConnectionSchema.extend({
+  host: QbtHostInput,
   password: z
     .string()
     .optional()
-    .describe('Blank/absent falls back to the stored password.'),
+    .describe(
+      'Blank/absent falls back to the stored password only when host, port and useHttps match the stored endpoint (400 otherwise).',
+    ),
+});
+
+// ─── Suwayomi ────────────────────────────────────────────────────────────────
+
+/** Suwayomi-Server auth mode. `simple_login` (cookie page) is not supported. */
+export const SuwayomiAuthModeEnum = z.enum(['none', 'basic', 'ui_login']);
+
+/** An http(s) URL with no embedded credentials, or "" (unset). */
+const SuwayomiBaseUrl = z
+  .string()
+  .trim()
+  .refine(isHttpUrlWithoutCredentials, {
+    message: 'baseUrl must be an http(s) URL without credentials (use username/password instead)',
+  })
+  .describe('Suwayomi-Server root URL, e.g. "http://suwayomi:4567". "" when unset.');
+
+/** One preferred source, in priority order. */
+export const SuwayomiPreferredSource = z.object({
+  id: z.string().min(1).describe('Suwayomi source id (a long integer as a string).'),
+  name: z.string().describe('Display name, kept for the UI when the server is offline.'),
+});
+
+/** Suwayomi connection + behaviour: persistence schema AND PUT
+ *  /api/settings/suwayomi body (full replace). */
+export const SuwayomiSettingsSchema = z.object({
+  enabled: z.boolean(),
+  baseUrl: SuwayomiBaseUrl,
+  authMode: SuwayomiAuthModeEnum,
+  username: z.string(),
+  password: z
+    .string()
+    .describe(
+      'Masked to "****" on GET ("" when unset). Send "" (or "****") to keep the stored password; send a real value to rotate. There is no null-clear.',
+    ),
+  preferredSources: z
+    .array(SuwayomiPreferredSource)
+    .describe('Sources searched (in this order) when proposing series links.'),
+  maxEnqueuePerSeriesPerCycle: z.number().int().min(1).max(100),
+  maxConcurrentDownloads: z.number().int().min(1).max(50),
+});
+
+/** GET /api/settings/suwayomi 200. */
+export const SuwayomiSettingsResponse = SuwayomiSettingsSchema.extend({
+  baseUrl: z.string(),
+  password: z.string().describe('"****" when a password is stored, "" otherwise.'),
+});
+
+/** POST /api/settings/suwayomi/test body. Every field is optional: an omitted
+ *  field falls back to the stored value, so a Test works on unsaved form values
+ *  or on the saved settings (empty body). */
+export const SuwayomiTestBody = z.object({
+  baseUrl: SuwayomiBaseUrl.optional(),
+  authMode: SuwayomiAuthModeEnum.optional(),
+  username: z.string().optional(),
+  password: z
+    .string()
+    .optional()
+    .describe(
+      'Blank/absent (or "****") falls back to the stored password, but only when the tested URL has the same origin as the stored one.',
+    ),
+});
+
+/** POST /api/settings/suwayomi/test 200. */
+export const SuwayomiTestResponse = z.object({
+  ok: z.literal(true),
+  version: z.string().describe('Suwayomi-Server version, e.g. "v2.4.2366".'),
+  sourceCount: z
+    .number()
+    .int()
+    .describe('Installed sources that can download (the built-in Local source is not counted).'),
+  downloadAsCbz: z.boolean().describe('Suwayomi\'s own "download as CBZ" server setting.'),
+  warning: z
+    .literal('enable-download-as-cbz')
+    .optional()
+    .describe('Present when bookkeeprr needs "download as CBZ" turned on in Suwayomi.'),
+});
+
+/** One installed Suwayomi source. */
+export const SuwayomiSource = z.object({
+  id: z.string(),
+  displayName: z.string(),
+  lang: z.string(),
+  isNsfw: z.boolean(),
+  supportsLatest: z
+    .boolean()
+    .describe('True when the source offers a Latest listing as well as Popular.'),
+});
+
+/** GET /api/settings/suwayomi/sources 200. */
+export const SuwayomiSourcesResponse = z.object({
+  sources: z
+    .array(SuwayomiSource)
+    .describe('Installed sources. The built-in Local source is never listed (it cannot download).'),
 });
 
 // ─── Naming templates ────────────────────────────────────────────────────────
@@ -237,7 +482,7 @@ export const SearchProvidersSchema = z.object({
 const ContentTypePathEntry = z
   .object({
     libraryRoot: z.string(),
-    qbtCategory: z.string(),
+    qbtCategory: z.string().describe('Torrent client category (qBittorrent) or label (rTorrent)'),
   })
   .strict();
 
@@ -292,10 +537,7 @@ export const NotificationsPatchBody = z.object({
     .nullable()
     .describe('Masked to "••••••••" on GET. "" keeps the stored URL; null clears it.'),
   discordUsername: z.string(),
-  discordAvatarUrl: z
-    .string()
-    .nullable()
-    .describe('"" keeps the stored URL; null clears it.'),
+  discordAvatarUrl: z.string().nullable().describe('"" keeps the stored URL; null clears it.'),
   appriseUrl: z
     .string()
     .nullable()
@@ -304,6 +546,13 @@ export const NotificationsPatchBody = z.object({
   eventImportSuccess: z.boolean(),
   eventFailure: z.boolean(),
   eventUpdateAvailable: z.boolean().optional(),
+});
+
+/** Per-target delivery outcome. */
+const NotificationTargetStatus = z.object({
+  lastSuccessAt: z.string().nullable(),
+  lastErrorAt: z.string().nullable(),
+  lastError: z.string().nullable(),
 });
 
 /** GET /api/settings/notifications 200. */
@@ -324,6 +573,15 @@ export const NotificationsGetResponse = z.object({
   eventImportSuccess: z.boolean(),
   eventFailure: z.boolean(),
   eventUpdateAvailable: z.boolean(),
+  deliveryStatus: z
+    .object({
+      discord: NotificationTargetStatus,
+      apprise: NotificationTargetStatus,
+    })
+    .describe(
+      'Last delivery outcome per target (ISO timestamps). A send is retried 3 times; ' +
+        '`lastError` is the final error of the latest failed delivery.',
+    ),
 });
 
 /** Per-transport result inside the notifications-test response. */
@@ -362,11 +620,9 @@ export const ApiKeyPatchResponse = z.object({
   createdAt: z.string().nullable(),
 });
 
-/** POST /api/settings/api-key/test 200 — `note` appears only when auth is
- *  disabled (no key set), in which case any request would succeed. */
+/** POST /api/settings/api-key/test 200 - the X-Api-Key header matches the stored key. */
 export const ApiKeyTestResponse = z.object({
   ok: z.literal(true),
-  note: z.string().optional(),
 });
 
 // ─── Auto-grab ───────────────────────────────────────────────────────────────
@@ -375,12 +631,15 @@ export const ApiKeyTestResponse = z.object({
 export const AutoGrabPatchBody = z
   .object({
     dryRun: z.boolean().optional(),
+    /** Torrent stall timeout in minutes (5-1440, default 30). */
+    stallTimeoutMinutes: z.number().int().min(5).max(1440).optional(),
   })
   .strict();
 
 /** The auto-grab config blob (GET 200 returns it bare). */
 export const AutoGrabConfigResponse = z.object({
   dryRun: z.boolean(),
+  stallTimeoutMinutes: z.number().int(),
 });
 
 /** PATCH /api/settings/auto-grab 200. */
@@ -498,6 +757,9 @@ const AdultFilter = z.object({
 export const MatcherGetResponse = z.object({
   weights: ScoringWeights,
   adultFilter: AdultFilter,
+  autoReplay: z
+    .boolean()
+    .describe('"Replay after saving": a replay is enqueued when the weights or filter change.'),
 });
 
 /** PATCH /api/settings/matcher/weights body. */
@@ -545,3 +807,14 @@ export const MatcherAdultFilterPatchResponse = z.object({
 
 /** PATCH /api/settings/matcher/auto-replay 200. */
 export const MatcherAutoReplayPatchResponse = z.object({ enabled: z.boolean() });
+
+// ─── Public URL ──────────────────────────────────────────────────────────────
+
+/** PUT /api/settings/public-url body: an http(s) origin, or null to clear. */
+export const PublicUrlPutBody = z.object({ url: z.string().url().nullable() }).strict();
+
+/** GET/PUT /api/settings/public-url 200. */
+export const PublicUrlResponse = z.object({
+  url: z.string().nullable(),
+  effective: z.string(),
+});

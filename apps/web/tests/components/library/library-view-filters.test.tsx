@@ -28,11 +28,7 @@ function renderWithProviders(ui: React.ReactNode) {
   );
 }
 
-function makeSeries(
-  id: number,
-  title: string,
-  monitoring: SeriesRow['monitoring'],
-): SeriesRow {
+function makeSeries(id: number, title: string, monitoring: SeriesRow['monitoring']): SeriesRow {
   return {
     id,
     contentType: 'manga',

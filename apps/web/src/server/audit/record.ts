@@ -1,10 +1,9 @@
 import { insertAuditEvent } from '@/server/db/audit';
 import { logger } from '@/server/logger';
+import { getAgentContext } from '@/server/mcp/agent-context';
 
 export type AuditActor =
-  | { kind: 'user'; userId: number; username: string }
-  | { kind: 'system' }
-  | { kind: 'anonymous' };
+  { kind: 'user'; userId: number; username: string } | { kind: 'system' } | { kind: 'anonymous' };
 
 export type AuditRequestContext = {
   peerIp: string | null;
@@ -21,6 +20,13 @@ export type RecordAuditEventInput = {
 };
 
 export async function recordAuditEvent(input: RecordAuditEventInput): Promise<void> {
+  // Events caused by an MCP agent are attributed to its user AND tagged with
+  // the agent so the audit log shows which client acted.
+  const agent = getAgentContext();
+  const metadata =
+    agent !== null
+      ? { ...(input.metadata ?? {}), agent: agent.clientName, grantId: agent.grantId }
+      : (input.metadata ?? null);
   try {
     await insertAuditEvent({
       actorKind: input.actor.kind,
@@ -29,7 +35,7 @@ export async function recordAuditEvent(input: RecordAuditEventInput): Promise<vo
       action: input.action,
       targetKind: input.target?.kind ?? null,
       targetId: input.target?.id ?? null,
-      metadata: input.metadata ?? null,
+      metadata,
       peerIp: input.context?.peerIp ?? null,
       clientIp: input.context?.clientIp ?? null,
       userAgent: input.context?.userAgent ?? null,

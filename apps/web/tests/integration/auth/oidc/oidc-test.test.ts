@@ -104,7 +104,11 @@ describe('POST /api/auth/oidc/test', () => {
       new Request('http://localhost/api/auth/oidc/test', {
         method: 'POST',
         headers: { cookie, 'content-type': 'application/json' },
-        body: JSON.stringify({ issuer: 'https://idp.example.com/', clientId: 'cid', clientSecret: MASK }),
+        body: JSON.stringify({
+          issuer: 'https://idp.example.com/',
+          clientId: 'cid',
+          clientSecret: MASK,
+        }),
       }),
     );
     expect(res.status).toBe(200);
@@ -135,7 +139,11 @@ describe('POST /api/auth/oidc/test', () => {
       new Request('http://localhost/api/auth/oidc/test', {
         method: 'POST',
         headers: { cookie, 'content-type': 'application/json' },
-        body: JSON.stringify({ issuer: 'https://idp.example.com/', clientId: 'cid', clientSecret: '' }),
+        body: JSON.stringify({
+          issuer: 'https://idp.example.com/',
+          clientId: 'cid',
+          clientSecret: '',
+        }),
       }),
     );
     expect(res.status).toBe(400);

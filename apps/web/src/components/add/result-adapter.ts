@@ -21,6 +21,8 @@ import type { EbookHit, AudiobookHit } from '@/app/(app)/add/types';
 export type MangaSheetHit = Omit<SearchHit, 'anilistId'> & {
   anilistId: number | null;
   malId?: number | null;
+  /** MangaDex id; the only id a MangaDex-only result carries. */
+  mangadexId?: string | null;
 };
 
 /**
@@ -74,6 +76,7 @@ export function toSheetHit(result: DiscoverResult): AddSheetTarget {
         hit: {
           anilistId,
           malId,
+          mangadexId: result.sources?.mangadex ?? null,
           titleEnglish: result.title || null,
           titleRomaji: null,
           titleNative: null,

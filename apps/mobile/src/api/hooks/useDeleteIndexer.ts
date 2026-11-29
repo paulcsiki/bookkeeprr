@@ -12,7 +12,10 @@ export function useDeleteIndexer() {
       await client.delete(`/api/indexers/${id}`);
     },
     onSuccess: () => {
+      // The server deletes the indexer's releases and their download rows too.
       void qc.invalidateQueries({ queryKey: ['indexers'] });
+      void qc.invalidateQueries({ queryKey: ['downloads'] });
+      void qc.invalidateQueries({ queryKey: ['series-releases'] });
     },
   });
 }

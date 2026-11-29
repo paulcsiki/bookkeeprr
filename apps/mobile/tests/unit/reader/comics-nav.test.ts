@@ -1,4 +1,10 @@
-import { tapAction, nextIndex, prevIndex, pagePair } from '@/features/reader/lib/comics-nav';
+import {
+  tapAction,
+  nextIndex,
+  prevIndex,
+  pagePair,
+  loneSpreadHalf,
+} from '@/features/reader/lib/comics-nav';
 
 describe('comics-nav', () => {
   it('tap zones respect direction', () => {
@@ -32,5 +38,12 @@ describe('comics-nav', () => {
   it('pagePair orders by direction', () => {
     expect(pagePair(2, true)).toEqual([3, 2]); // rtl: right page first
     expect(pagePair(2, false)).toEqual([2, 3]); // ltr
+  });
+
+  it('a lone page beside a hinge: the cover faces, a trailing page stays where it pairs', () => {
+    expect(loneSpreadHalf(0, false)).toBe('right');
+    expect(loneSpreadHalf(0, true)).toBe('left');
+    expect(loneSpreadHalf(5, false)).toBe('left');
+    expect(loneSpreadHalf(5, true)).toBe('right');
   });
 });

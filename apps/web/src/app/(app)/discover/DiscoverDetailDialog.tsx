@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { Check, ChevronDown } from 'lucide-react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
@@ -11,14 +12,26 @@ import { Cover } from '@/components/Cover';
 import { ConfigureSheet } from '@/components/add/ConfigureSheet';
 import { useAddInfra } from '@/components/add/useAddInfra';
 import type { DiscoverResult } from '@/app/api/discover/search/route';
+import type { ContentType } from '@/server/content-type';
 import type { DiscoverDetail } from '@/app/api/discover/detail/route';
+import { DISCOVER_DETAIL_SOURCES } from '@/server/discover/providers';
 import { anilistMangaUrl, mangadexMangaUrl } from '@/lib/external-links';
+import { SuwayomiThumb } from '@/components/suwayomi/SuwayomiThumb';
+import { SuwayomiAddFlow } from '@/components/suwayomi/SuwayomiAddFlow';
+import { SUWAYOMI_KEYS, getSuwayomiManga } from '@/components/suwayomi/api';
+import { SUWAYOMI_STATUS_LABEL } from './SuwayomiResults';
+import { ClampedSynopsis, CreditsLine, DetailStats, GenreChips, StatusLine } from './detail-parts';
 import { cn } from '@/lib/utils';
+import { apiFetch } from '@/lib/api-fetch';
+import { cardMetaLine } from '@/components/library/seriesMeta';
+import type { SeriesRow } from '@/server/db/schema';
 
 type Props = {
   result: DiscoverResult | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The page's content-type filter; seeds the Suwayomi match step (comic or manga). */
+  contentTypeHint?: ContentType | 'all';
 };
 
 type Sources = NonNullable<DiscoverResult['sources']>;
@@ -27,8 +40,7 @@ type Sources = NonNullable<DiscoverResult['sources']>;
 function sourceLinks(s: Sources | undefined): { label: string; href: string }[] {
   const links: { label: string; href: string }[] = [];
   if (s?.anilist != null) links.push({ label: 'AniList', href: anilistMangaUrl(s.anilist) });
-  if (s?.mangadex != null)
-    links.push({ label: 'MangaDex', href: mangadexMangaUrl(s.mangadex) });
+  if (s?.mangadex != null) links.push({ label: 'MangaDex', href: mangadexMangaUrl(s.mangadex) });
   if (s?.openlibrary != null)
     links.push({ label: 'OpenLibrary', href: `https://openlibrary.org/works/${s.openlibrary}` });
   if (s?.mal != null)
@@ -49,9 +61,30 @@ function sourceIds(s: Sources | undefined): string {
   return parts.join(' · ');
 }
 
-export function DiscoverDetailDialog({ result, open, onOpenChange }: Props): React.JSX.Element {
+export function DiscoverDetailDialog({
+  result,
+  open,
+  onOpenChange,
+  contentTypeHint = 'all',
+}: Props): React.JSX.Element {
   const [splitMenuOpen, setSplitMenuOpen] = useState(false);
-  const { addingKey, sheetTarget, setSheetTarget, isInLib, openConfigure, quickAdd } = useAddInfra();
+  const [suwayomiAdding, setSuwayomiAdding] = useState(false);
+  const isSuwayomi = result?.source === 'suwayomi' && result.suwayomi != null;
+  // Sources the detail endpoint can resolve; others (NovelUpdates) have no
+  // detail lookup, so the dialog says so instead of showing empty sections.
+  const hasDetailSource =
+    result != null && (DISCOVER_DETAIL_SOURCES as readonly string[]).includes(result.source);
+  const {
+    addingKey,
+    sheetTarget,
+    setSheetTarget,
+    isInLib,
+    isAdded,
+    markAdded,
+    seriesIdFor,
+    openConfigure,
+    quickAdd,
+  } = useAddInfra({ onNavigate: () => onOpenChange(false) });
 
   // Best-effort extended detail (description + counts) for the primary source.
   const detailQuery = useQuery<DiscoverDetail>({
@@ -63,7 +96,7 @@ export function DiscoverDetailDialog({ result, open, onOpenChange }: Props): Rea
       result?.title,
       result?.sources?.mangadex,
     ],
-    enabled: open && result != null,
+    enabled: open && result != null && !isSuwayomi && hasDetailSource,
     queryFn: async () => {
       const qs = new URLSearchParams({
         contentType: result!.contentType,
@@ -83,11 +116,41 @@ export function DiscoverDetailDialog({ result, open, onOpenChange }: Props): Rea
     staleTime: 5 * 60_000,
   });
 
+  // Suwayomi results: the source's own detail (refreshes its chapter list, so slow).
+  const suwayomiQuery = useQuery({
+    queryKey: SUWAYOMI_KEYS.manga(result?.suwayomi?.mangaId ?? 0),
+    enabled: open && isSuwayomi,
+    queryFn: () => getSuwayomiManga(result!.suwayomi!.mangaId),
+    staleTime: 5 * 60_000,
+  });
+
+  // Library copy of a title already owned: powers the link + summary. A 404 or
+  // error resolves to null and the plain badge is shown instead.
+  const libSeriesId = result ? seriesIdFor(result) : null;
+  const libSeriesQuery = useQuery<string | null>({
+    queryKey: ['series', libSeriesId, 'discover-summary'],
+    enabled: open && libSeriesId != null,
+    queryFn: async () => {
+      const r = await apiFetch(`/api/series/${libSeriesId}`);
+      if (!r.ok) return null;
+      const body = (await r.json()) as SeriesRow & { volumes?: number; downloaded?: number };
+      const total =
+        body.totalVolumes != null && body.totalVolumes > 0
+          ? body.totalVolumes
+          : (body.volumes ?? 0);
+      return cardMetaLine(body, { owned: body.downloaded ?? 0, total }, null, null);
+    },
+    staleTime: 60_000,
+    retry: false,
+  });
+  const libSummary = libSeriesQuery.data ?? null;
+
   // Reset the configure sheet when the dialog closes.
   useEffect(() => {
     if (!open) {
       setSheetTarget(null);
       setSplitMenuOpen(false);
+      setSuwayomiAdding(false);
     }
   }, [open, setSheetTarget]);
 
@@ -112,16 +175,31 @@ export function DiscoverDetailDialog({ result, open, onOpenChange }: Props): Rea
   const inLib = isInLib(result);
   const adding = addingKey === `${result.contentType}::${result.sourceId}`;
   const detail = detailQuery.data;
+  const suwayomi = isSuwayomi ? suwayomiQuery.data : undefined;
+  const rawDescription = isSuwayomi
+    ? (suwayomi?.description ?? result.description ?? null)
+    : (detail?.description ?? result.description ?? null);
   // AniList descriptions arrive as HTML; strip tags for a plain-text synopsis.
-  const description = detail?.description
-    ? detail.description.replace(/<[^>]*>/g, '').trim()
-    : null;
+  const description = rawDescription ? rawDescription.replace(/<[^>]*>/g, '').trim() || null : null;
+  const detailLoading = isSuwayomi ? suwayomiQuery.isLoading : detailQuery.isLoading;
 
-  const facts: string[] = [];
-  if (result.author) facts.push(result.author);
-  if (result.year != null) facts.push(String(result.year));
-  if (detail?.totalVolumes != null) facts.push(`${detail.totalVolumes} volumes`);
-  if (detail?.totalChapters != null) facts.push(`${detail.totalChapters} chapters`);
+  const author = isSuwayomi ? (suwayomi?.author ?? result.author) : result.author;
+  const suwayomiStatus = isSuwayomi ? (suwayomi?.status ?? result.suwayomi?.status ?? null) : null;
+  const status = isSuwayomi
+    ? suwayomiStatus
+      ? (SUWAYOMI_STATUS_LABEL[suwayomiStatus] ?? suwayomiStatus)
+      : null
+    : (detail?.status ?? null);
+  const genres = isSuwayomi
+    ? (suwayomi?.genres ?? result.suwayomi?.genres ?? [])
+    : (detail?.genres ?? []);
+  const stats = isSuwayomi
+    ? { totalChapters: suwayomi ? suwayomi.chapterCount : null }
+    : {
+        totalChapters: detail?.totalChapters,
+        totalVolumes: detail?.totalVolumes,
+        totalIssues: detail?.totalIssues,
+      };
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
@@ -139,21 +217,44 @@ export function DiscoverDetailDialog({ result, open, onOpenChange }: Props): Rea
           </DialogPrimitive.Description>
 
           {sheetTarget != null ? (
-            <ConfigureSheet target={sheetTarget} onClose={() => setSheetTarget(null)} />
+            <ConfigureSheet
+              target={sheetTarget}
+              onAdded={(id) => markAdded(result, id)}
+              onClose={() => setSheetTarget(null)}
+              onNavigate={() => onOpenChange(false)}
+            />
+          ) : null}
+          {suwayomiAdding ? (
+            <SuwayomiAddFlow
+              result={result}
+              initialContentType={contentTypeHint === 'comic' ? 'comic' : 'manga'}
+              onAdded={(id) => markAdded(result, id)}
+              onNavigate={() => onOpenChange(false)}
+              onClose={() => setSuwayomiAdding(false)}
+            />
           ) : null}
 
           <div className="min-h-0 flex-1 overflow-y-auto">
             {/* Header — mirrors the library SeriesDetail header. */}
             <div className="flex gap-5 p-5">
               <div className="relative aspect-[2/3] w-32 shrink-0 overflow-hidden rounded-lg border border-border">
-                <Cover
-                  className="absolute inset-0"
-                  src={result.coverUrl}
-                  contentType={result.contentType}
-                  title={result.title}
-                  alt={result.title}
-                  loading="eager"
-                />
+                {isSuwayomi ? (
+                  <SuwayomiThumb
+                    className="absolute inset-0"
+                    url={result.coverUrl ?? null}
+                    title={result.title}
+                    contentType={result.contentType}
+                  />
+                ) : (
+                  <Cover
+                    className="absolute inset-0"
+                    src={result.coverUrl}
+                    contentType={result.contentType}
+                    title={result.title}
+                    alt={result.title}
+                    loading="eager"
+                  />
+                )}
               </div>
               <div className="min-w-0 flex-1 space-y-2">
                 <div className="flex items-start gap-2">
@@ -164,18 +265,54 @@ export function DiscoverDetailDialog({ result, open, onOpenChange }: Props): Rea
                 <div className="flex flex-wrap items-center gap-2">
                   <ContentTypePill type={result.contentType} />
                   {inLib ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-                      <Check className="h-3 w-3 text-ok" strokeWidth={2.4} />
-                      In library
-                    </span>
+                    libSeriesId != null && !libSeriesQuery.isError && libSummary !== null ? (
+                      <>
+                        <Link
+                          href={`/library/${libSeriesId}`}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+                        >
+                          <Check className="h-3 w-3 text-ok" strokeWidth={2.4} />
+                          In library
+                        </Link>
+                        <span className="font-mono text-[10.5px] text-muted-foreground">
+                          {libSummary}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                        <Check className="h-3 w-3 text-ok" strokeWidth={2.4} />
+                        In library
+                      </span>
+                    )
                   ) : null}
                 </div>
-                {facts.length > 0 ? (
-                  <div className="font-mono text-[11.5px] text-muted-foreground">
-                    {facts.join(' · ')}
+                <CreditsLine
+                  contentType={result.contentType}
+                  staff={isSuwayomi ? undefined : detail?.staff}
+                  author={author}
+                  narrators={isSuwayomi ? undefined : detail?.narrators}
+                />
+                <StatusLine year={result.year} status={status} />
+                {result.suwayomi ? (
+                  <div className="font-mono text-[10.5px] uppercase tracking-[0.06em] text-muted-foreground">
+                    {result.suwayomi.sourceName} · {result.suwayomi.lang.toUpperCase()}
+                    {suwayomi
+                      ? ` · ${suwayomi.chapterCount} ${suwayomi.chapterCount === 1 ? 'chapter' : 'chapters'}`
+                      : null}
                   </div>
                 ) : null}
-                {result.detail ? (
+                {isSuwayomi && suwayomiQuery.isLoading ? (
+                  <div className="h-3 w-40 animate-pulse rounded bg-muted" />
+                ) : null}
+                {isSuwayomi && suwayomiQuery.isError ? (
+                  <div className="text-[12px] text-muted-foreground">
+                    {suwayomiQuery.error instanceof Error
+                      ? suwayomiQuery.error.message
+                      : 'Could not load details from Suwayomi'}
+                  </div>
+                ) : null}
+                <GenreChips genres={genres} />
+                {result.detail && result.year == null && !status ? (
                   <div className="font-mono text-[10.5px] uppercase tracking-[0.06em] text-muted-foreground/70">
                     {result.detail}
                   </div>
@@ -194,10 +331,27 @@ export function DiscoverDetailDialog({ result, open, onOpenChange }: Props): Rea
                   ))}
                 </div>
                 {ids ? (
-                  <div className="truncate font-mono text-[10px] text-muted-foreground/60">{ids}</div>
+                  <div className="truncate font-mono text-[10px] text-muted-foreground/60">
+                    {ids}
+                  </div>
                 ) : null}
               </div>
             </div>
+
+            {!isSuwayomi && !hasDetailSource ? (
+              <p
+                data-testid="discover-detail-unavailable"
+                className="px-5 pb-4 text-[13px] text-muted-foreground"
+              >
+                Details unavailable for this source.
+              </p>
+            ) : (
+              <DetailStats
+                contentType={result.contentType}
+                detail={stats}
+                loading={detailLoading}
+              />
+            )}
 
             {/* Synopsis */}
             {description ? (
@@ -205,9 +359,9 @@ export function DiscoverDetailDialog({ result, open, onOpenChange }: Props): Rea
                 <div className="mb-2 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
                   Synopsis
                 </div>
-                <p className="text-[13.5px] leading-relaxed text-foreground/90">{description}</p>
+                <ClampedSynopsis text={description} />
               </div>
-            ) : detailQuery.isLoading ? (
+            ) : detailLoading ? (
               <div className="px-5 pb-5">
                 <div className="h-3 w-3/4 animate-pulse rounded bg-muted" />
                 <div className="mt-2 h-3 w-full animate-pulse rounded bg-muted" />
@@ -221,11 +375,24 @@ export function DiscoverDetailDialog({ result, open, onOpenChange }: Props): Rea
             <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
               Close
             </Button>
-            {inLib ? (
-              <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-muted-foreground">
-                <Check className="h-4 w-4 text-ok" strokeWidth={2.4} />
-                In library
-              </span>
+            {/* A Suwayomi title's in-library flag is a title guess: keep Add (the
+                match step decides between adding and linking) until it is added here. */}
+            {(isSuwayomi ? isAdded(result) : inLib) ? (
+              libSeriesId != null && libSummary !== null ? (
+                <Button variant="outline" size="sm" asChild>
+                  <Link href={`/library/${libSeriesId}`}>Open in library</Link>
+                </Button>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-muted-foreground">
+                  <Check className="h-4 w-4 text-ok" strokeWidth={2.4} />
+                  In library
+                </span>
+              )
+            ) : isSuwayomi ? (
+              // No quick-add: a Suwayomi title is added through the match step.
+              <Button size="sm" onClick={() => setSuwayomiAdding(true)}>
+                Add
+              </Button>
             ) : (
               <SplitAddButton
                 adding={adding}

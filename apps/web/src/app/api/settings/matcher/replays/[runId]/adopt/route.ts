@@ -5,7 +5,7 @@ import { getReplayRun } from '@/server/db/replay-runs';
 import { getReplayDiff, markReplayDiffAdopted } from '@/server/db/release-match-replays';
 import { grabRelease } from '@/server/grabber';
 import { recordAuditEvent } from '@/server/audit/record';
-import { extractProxyIp, extractClientIp } from '@/server/auth/forward-auth/peer';
+import { extractPeerIp, extractClientIp } from '@/server/auth/forward-auth/peer';
 
 export const dynamic = 'force-dynamic';
 
@@ -80,7 +80,7 @@ export async function POST(req: Request, ctx: Ctx): Promise<NextResponse> {
       target: { kind: 'replay_decision', id: String(replayId) },
       metadata: { releaseId: diff.releaseId, downloadId: result.result.downloadId },
       context: {
-        peerIp: extractProxyIp(req),
+        peerIp: extractPeerIp(req),
         clientIp: extractClientIp(req),
         userAgent: req.headers.get('user-agent'),
       },

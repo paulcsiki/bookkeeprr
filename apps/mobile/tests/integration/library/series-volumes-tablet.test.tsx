@@ -28,6 +28,7 @@ jest.mock('@react-navigation/native', () => {
   const actual = jest.requireActual('@react-navigation/native');
   return {
     ...actual,
+    useIsFocused: () => true,
     useNavigation: () => ({ navigate: mockNavigate, goBack: mockGoBack }),
     useRoute: () => ({ params: { seriesId: '1' } }),
   };
@@ -51,26 +52,36 @@ beforeEach(() => {
   mockGoBack.mockClear();
 });
 
-it('renders the split layout on tablet landscape', async () => {
+it('opens on the Volumes tab inside the landscape split', async () => {
   await renderScreen();
-  await waitFor(() => expect(screen.getByTestId('volumes-split')).toBeTruthy());
-  expect(screen.getByTestId('volumes-split-left')).toBeTruthy();
-  expect(screen.getByTestId('volumes-split-right')).toBeTruthy();
+  await waitFor(() => expect(screen.getByTestId('series-split')).toBeTruthy());
+  expect(screen.getByTestId('series-split-left')).toBeTruthy();
+  // The right pane holds the tabs, opened on Volumes.
+  expect(screen.getByTestId('screen-series-volumes')).toBeTruthy();
 });
 
 it('has a back button in landscape that goes back', async () => {
   await renderScreen();
-  await waitFor(() => expect(screen.getByTestId('volumes-split')).toBeTruthy());
+  await waitFor(() => expect(screen.getByTestId('series-split')).toBeTruthy());
 
-  await fireEvent.press(screen.getByTestId('btn-back-volumes'));
+  await fireEvent.press(screen.getByTestId('back-button'));
   expect(mockGoBack).toHaveBeenCalledTimes(1);
 });
 
-it('keeps tap-to-read on the right-pane volume rows', async () => {
+it('keeps tap-to-read on the right-pane volume tiles', async () => {
   await renderScreen();
   await waitFor(() => expect(screen.getByTestId('vol-1')).toBeTruthy());
 
   // Series 1 (Vinland Saga, manga) vol 1 → libraryFileId 1000.
   await fireEvent.press(screen.getByTestId('vol-1'));
-  expect(mockNavigate).toHaveBeenCalledWith('Reader', { fileId: '1000' });
+  await waitFor(() => expect(screen.getByTestId('ctx-read')).toBeTruthy(), {
+    timeout: 5000,
+  });
+  await fireEvent.press(screen.getByTestId('ctx-read'));
+  await waitFor(() =>
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'Reader',
+      expect.objectContaining({ fileId: '1000' }),
+    ),
+  );
 });

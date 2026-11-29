@@ -46,6 +46,34 @@ describe('PushNotifications screen', () => {
     await waitFor(() => expect(screen.getByTestId('push-disabled-server')).toBeTruthy());
   });
 
+  describe('release build', () => {
+    const g = globalThis as { __DEV__?: boolean | undefined };
+    let was: boolean | undefined;
+    beforeEach(() => {
+      was = g.__DEV__;
+      g.__DEV__ = false;
+    });
+    afterEach(() => {
+      g.__DEV__ = was;
+    });
+
+    it('shows no developer internals (handshake flags, tokens, request shapes)', async () => {
+      await render(<Wrapped pushEnabled={false} />);
+      await waitFor(() => expect(screen.getByTestId('push-disabled-server')).toBeTruthy());
+      expect(screen.queryByText('HANDSHAKE')).toBeNull();
+      expect(screen.queryByText(/push_enabled/)).toBeNull();
+    });
+
+    it('the off state has no request shape or FCM jargon', async () => {
+      await render(<Wrapped pushEnabled={true} />);
+      await waitFor(() => expect(screen.getByTestId('push-state-off')).toBeTruthy());
+      expect(screen.queryByText('WHAT WE SEND')).toBeNull();
+      expect(screen.queryByText(/\/api\/mobile\/push\/register/)).toBeNull();
+      expect(screen.queryByText(/FCM|microservice/)).toBeNull();
+      expect(screen.getByText('Push notifications')).toBeTruthy();
+    });
+  });
+
   it('shows enable button when push_enabled=true and user not opted in', async () => {
     await render(<Wrapped pushEnabled={true} />);
     await waitFor(() => expect(screen.getByTestId('btn-push-enable')).toBeTruthy());

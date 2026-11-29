@@ -53,15 +53,13 @@ export async function fetchReleases(limit = 10): Promise<GhRelease[]> {
   return body
     .filter((r): r is Record<string, unknown> => typeof r === 'object' && r !== null)
     .filter((r) => r.draft !== true)
-    .map(
-      (r): GhRelease => ({
-        tagName: String(r.tag_name ?? ''),
-        name: typeof r.name === 'string' ? r.name : null,
-        body: typeof r.body === 'string' ? r.body : null,
-        htmlUrl: String(r.html_url ?? ''),
-        publishedAt: typeof r.published_at === 'string' ? r.published_at : null,
-        prerelease: r.prerelease === true,
-        draft: r.draft === true,
-      }),
-    );
+    .map((r): GhRelease => ({
+      tagName: String(r.tag_name ?? ''),
+      name: typeof r.name === 'string' ? r.name : null,
+      body: typeof r.body === 'string' ? r.body : null,
+      htmlUrl: String(r.html_url ?? ''),
+      publishedAt: typeof r.published_at === 'string' ? r.published_at : null,
+      prerelease: r.prerelease === true,
+      draft: r.draft === true,
+    }));
 }

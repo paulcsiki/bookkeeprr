@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeTitle, dedupeResults } from '@/server/discover/merge';
+import { normalizeTitle, dedupeResults, capPerContentType } from '@/server/discover/merge';
 import type { DiscoverResult } from '@/app/api/discover/search/route';
 
 function row(over: Partial<DiscoverResult> = {}): DiscoverResult {
@@ -60,5 +60,26 @@ describe('dedupeResults', () => {
     const ebook = row({ contentType: 'ebook', title: 'Berserk' });
     const out = dedupeResults([manga, ebook]);
     expect(out).toHaveLength(2);
+  });
+});
+
+describe('capPerContentType', () => {
+  it('keeps every content type when one type has many hits', () => {
+    const manga = Array.from({ length: 32 }, (_, i) =>
+      row({ contentType: 'manga', sourceId: `m${i}`, title: `Manga ${i}` }),
+    );
+    const ebooks = [
+      row({ contentType: 'ebook', sourceId: 'e1', title: 'Book', source: 'openlibrary' }),
+    ];
+    const audio = [
+      row({ contentType: 'audiobook', sourceId: 'a1', title: 'Audio', source: 'audnex' }),
+    ];
+    const out = capPerContentType([...manga, ...ebooks, ...audio], 10);
+    expect(out.filter((r) => r.contentType === 'manga')).toHaveLength(10);
+    expect(out.filter((r) => r.contentType === 'ebook')).toHaveLength(1);
+    expect(out.filter((r) => r.contentType === 'audiobook')).toHaveLength(1);
+    // Order within and across types is preserved.
+    expect(out[0]!.sourceId).toBe('m0');
+    expect(out.at(-1)!.sourceId).toBe('a1');
   });
 });

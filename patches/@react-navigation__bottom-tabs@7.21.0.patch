@@ -1,0 +1,60 @@
+diff --git a/lib/module/unstable/NativeBottomTabView.native.js b/lib/module/unstable/NativeBottomTabView.native.js
+index 4024126597c5d3a06beaf7e70a893b2f126bf692..201ef95944ab38d4d770931fd363acf50bdbe18d 100644
+--- a/lib/module/unstable/NativeBottomTabView.native.js
++++ b/lib/module/unstable/NativeBottomTabView.native.js
+@@ -402,6 +402,8 @@ const TabScene = /*#__PURE__*/React.memo(function TabScene({
+     }),
+     screenKey: route.key,
+     preventNativeSelection: tabBarSelectionEnabled === false,
++    tabBarItemTestID: options.tabBarButtonTestID,
++    tabBarItemAccessibilityLabel: options.tabBarAccessibilityLabel,
+     badgeValue: tabBarBadge?.toString(),
+     title: tabTitle,
+     style: {
+diff --git a/lib/typescript/src/unstable/types.d.ts b/lib/typescript/src/unstable/types.d.ts
+index 9200bd04217f47a172aa790fcc9668433c6b5a95..d9b0ec0c817c513ea2ab407d61afd708da84839d 100644
+--- a/lib/typescript/src/unstable/types.d.ts
++++ b/lib/typescript/src/unstable/types.d.ts
+@@ -318,6 +318,8 @@ export type NativeBottomTabNavigationOptions = NativeHeaderOptions & {
+      * Defaults to `true`.
+      */
+     tabBarSelectionEnabled?: boolean;
++    tabBarButtonTestID?: string;
++    tabBarAccessibilityLabel?: string;
+     /**
+      * Behavior when pressing the tab in the tab bar while it's already focused.
+      *
+diff --git a/src/unstable/NativeBottomTabView.native.tsx b/src/unstable/NativeBottomTabView.native.tsx
+index d037e8ba9e91cd311ef7e38a952f3dbc0779f747..26f5f4bd767d9d1564e8cea53572f09b64f0e44b 100644
+--- a/src/unstable/NativeBottomTabView.native.tsx
++++ b/src/unstable/NativeBottomTabView.native.tsx
+@@ -582,6 +582,8 @@ const TabScene = React.memo(function TabScene({
+       onDidDisappear={() => onTransitionEnd({ closing: true, route })}
+       screenKey={route.key}
+       preventNativeSelection={tabBarSelectionEnabled === false}
++      tabBarItemTestID={options.tabBarButtonTestID}
++      tabBarItemAccessibilityLabel={options.tabBarAccessibilityLabel}
+       badgeValue={tabBarBadge?.toString()}
+       title={tabTitle}
+       style={{ backgroundColor: colors.background }}
+diff --git a/src/unstable/types.tsx b/src/unstable/types.tsx
+index 7614251115e3710d60add838d1b26fb9a12accac..e045d418f9ab1f84cb9ce64ff89ebbfa09dfa2ff 100644
+--- a/src/unstable/types.tsx
++++ b/src/unstable/types.tsx
+@@ -378,6 +378,16 @@ export type NativeBottomTabNavigationOptions = NativeHeaderOptions & {
+    */
+   tabBarSelectionEnabled?: boolean;
+ 
++  /**
++   * testID of the tab bar item (the UITabBarItem accessibilityIdentifier on iOS).
++   * Patched in: the upstream navigator does not forward it.
++   */
++  tabBarButtonTestID?: string;
++  /**
++   * Accessibility label of the tab bar item (patched in).
++   */
++  tabBarAccessibilityLabel?: string;
++
+   /**
+    * Behavior when pressing the tab in the tab bar while it's already focused.
+    *

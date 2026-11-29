@@ -65,7 +65,9 @@ export function StatTile({
         >
           {value}
         </span>
-        {unit && <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{unit}</span>}
+        {unit && (
+          <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{unit}</span>
+        )}
       </div>
       {sub != null && (
         <div className="font-mono text-[11.5px] tracking-[0.02em] text-muted-foreground">{sub}</div>

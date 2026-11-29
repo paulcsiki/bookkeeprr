@@ -6,10 +6,7 @@ import {
   getMediaRoot,
   getQbtCategory,
 } from '@/server/content-type/paths';
-import {
-  contentTypePathsSetting,
-  torrentCleanupSetting,
-} from '@/server/db/settings/library';
+import { contentTypePathsSetting, torrentCleanupSetting } from '@/server/db/settings/library';
 import { seedDb, type SeedHandle } from '../../integration/helpers/seed';
 
 // getMediaRoot reads a DB setting, so the test needs its OWN clean DB — otherwise

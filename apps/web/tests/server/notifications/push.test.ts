@@ -4,22 +4,6 @@ import { insertUser } from '@/server/db/users';
 import { cloudSettings } from '@/server/db/settings/cloud';
 import { upsertPushDevice } from '@/server/db/mobile-push-devices';
 import { sendPush } from '@/server/notifications/push';
-import type { NotificationsConfig } from '@/server/db/settings/notifications';
-
-const PUSH_ON_CFG: NotificationsConfig = {
-  discordWebhookUrl: null,
-  discordUsername: 'bookkeeprr',
-  discordAvatarUrl: null,
-  appriseUrl: null,
-  eventGrabSuccess: true,
-  eventImportSuccess: true,
-  eventFailure: true,
-  eventUpdateAvailable: false,
-  pushGrabSuccess: true,
-  pushImportSuccess: true,
-  pushFailure: true,
-  pushUpdateAvailable: true,
-};
 
 type FetchArgs = Parameters<typeof fetch>;
 
@@ -44,7 +28,7 @@ describe('sendPush', () => {
     // cloudSettings.get() runs inside sendPush and writes the default
     // (enabled=false) row on first read; sendPush must short-circuit
     // without ever calling fetch.
-    await sendPush({ kind: 'test' }, [1], PUSH_ON_CFG);
+    await sendPush({ kind: 'test' }, [1]);
 
     expect(fetchSpy).not.toHaveBeenCalled();
   });
@@ -80,7 +64,7 @@ describe('sendPush', () => {
     );
     vi.stubGlobal('fetch', fetchSpy);
 
-    await sendPush({ kind: 'test' }, [user.id], PUSH_ON_CFG);
+    await sendPush({ kind: 'test' }, [user.id]);
 
     expect(fetchSpy).toHaveBeenCalledOnce();
     const call = fetchSpy.mock.calls[0]!;

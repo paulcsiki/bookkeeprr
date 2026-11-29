@@ -32,6 +32,9 @@ export function ActivityTabs({ active, onChange, counts }: Props) {
     >
       {ORDER.map((tab) => {
         const isActive = active === tab;
+        // Blocked items need attention: flag the count in the error colour.
+        const countColor =
+          tab === 'blocked' && counts.blocked > 0 ? t.err : isActive ? t.primary : t.textMuted;
         return (
           <Pressable
             key={tab}
@@ -48,7 +51,8 @@ export function ActivityTabs({ active, onChange, counts }: Props) {
             <Text style={[text.label, { color: isActive ? t.text : t.textMuted }]}>
               {LABEL[tab]}
               <Text
-                style={[text.monoSm, { color: isActive ? t.primary : t.textMuted, marginLeft: 6 }]}
+                testID={`tab-${tab}-count`}
+                style={[text.monoSm, { color: countColor, marginLeft: 6 }]}
               >
                 {' '}
                 {counts[tab]}

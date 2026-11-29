@@ -81,8 +81,20 @@ describe('addReadingTime', () => {
   });
 
   it('keeps distinct content types separate on the same day', async () => {
-    await addReadingTime({ userId, day: '2026-05-30', seconds: 60, units: 4, contentType: 'manga' });
-    await addReadingTime({ userId, day: '2026-05-30', seconds: 20, units: 1, contentType: 'ebook' });
+    await addReadingTime({
+      userId,
+      day: '2026-05-30',
+      seconds: 60,
+      units: 4,
+      contentType: 'manga',
+    });
+    await addReadingTime({
+      userId,
+      day: '2026-05-30',
+      seconds: 20,
+      units: 1,
+      contentType: 'ebook',
+    });
     const byType = await getDailyStatsByType(userId, '2026-05-01');
     expect(byType).toHaveLength(2);
     const manga = byType.find((r) => r.contentType === 'manga');
@@ -103,8 +115,20 @@ describe('addReadingTime', () => {
 
 describe('getDailyStats sums across content types', () => {
   it('returns a single daily TOTAL row summing every content type', async () => {
-    await addReadingTime({ userId, day: '2026-05-30', seconds: 60, units: 4, contentType: 'manga' });
-    await addReadingTime({ userId, day: '2026-05-30', seconds: 20, units: 1, contentType: 'ebook' });
+    await addReadingTime({
+      userId,
+      day: '2026-05-30',
+      seconds: 60,
+      units: 4,
+      contentType: 'manga',
+    });
+    await addReadingTime({
+      userId,
+      day: '2026-05-30',
+      seconds: 20,
+      units: 1,
+      contentType: 'ebook',
+    });
     const totals = await getDailyStats(userId, '2026-05-01');
     expect(totals).toHaveLength(1);
     expect(totals[0]!.day).toBe('2026-05-30');

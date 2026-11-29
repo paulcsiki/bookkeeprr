@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireAdmin } from '@/server/auth/require-admin';
 import {
   notificationsSetting,
   isDiscordConfigured,
@@ -12,7 +13,10 @@ export const dynamic = 'force-dynamic';
 
 type TransportResult = 'ok' | 'not-configured' | { error: string };
 
-export async function POST(): Promise<NextResponse> {
+/** Admin only: it sends a real message to the server's alert channels. */
+export async function POST(req: Request): Promise<NextResponse> {
+  const ctx = await requireAdmin(req);
+  if ('status' in ctx) return NextResponse.json({ message: ctx.message }, { status: ctx.status });
   const cfg = await notificationsSetting.get();
   const formatted = formatEvent({ kind: 'test' });
 

@@ -7,6 +7,25 @@ export const MEDIA_EXT_RE = /\.(cbz|cbr|zip|rar|7z|epub|mobi|pdf|azw3?|m4b|m4a|m
 const ARCHIVE_RE = /\.(cbz|cbr|zip|rar|7z)$/i;
 const DOCUMENT_RE = /\.(epub|mobi|pdf|azw3?)$/i;
 const AUDIO_RE = /\.(m4b|m4a|mp3|aac|flac|ogg)$/i;
+// Fixed-layout digital manga/comics ship as EPUB or PDF too.
+const COMIC_RE = /\.(cbz|cbr|zip|rar|7z|epub|pdf)$/i;
+
+/**
+ * Files that belong in a content type's library folder. Shared by the library
+ * import scan so both import paths see the same files.
+ */
+export function isMediaFileFor(contentType: ContentType, name: string): boolean {
+  switch (contentType) {
+    case 'manga':
+    case 'comic':
+      return COMIC_RE.test(name);
+    case 'light_novel':
+    case 'ebook':
+      return DOCUMENT_RE.test(name);
+    case 'audiobook':
+      return AUDIO_RE.test(name);
+  }
+}
 
 /**
  * Default content type for a media file, by extension. Archives default to

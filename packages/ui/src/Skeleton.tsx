@@ -12,7 +12,7 @@ export type SkeletonProps = {
 };
 
 /**
- * Skeleton — see §15 Loading states in `docs/design/bookkeeprr-design-system.html`.
+ * Skeleton.
  * Use only when the layout is known and the wait will exceed 300ms; otherwise use
  * <Spinner /> instead. One shared sheen sweeps at 1.4s; reduced-motion users see
  * a static block.

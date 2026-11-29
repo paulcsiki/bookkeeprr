@@ -43,6 +43,7 @@ module.exports = [
   {
     ignores: [
       'node_modules/**',
+      '.jest-cache/**',
       'ios/**',
       'android/**',
       'dist/**',
@@ -91,6 +92,19 @@ module.exports = [
     files: ['tests/**/*', '**/*.test.ts', '**/*.test.tsx'],
     rules: {
       'bookkeeprr-mobile/no-color-literals': 'off',
+    },
+  },
+  {
+    // @testing-library/react-native v14 render/fireEvent/act return promises.
+    // An un-awaited render races the assertions that follow it: it passed
+    // locally and flaked under CI load ("`render` function has not been
+    // called"). Type-aware so the rule can see which calls return promises.
+    files: ['tests/**/*.{ts,tsx}'],
+    languageOptions: {
+      parserOptions: { projectService: true, tsconfigRootDir: __dirname },
+    },
+    rules: {
+      '@typescript-eslint/no-floating-promises': 'error',
     },
   },
   {

@@ -50,9 +50,7 @@ function insertSeries(contentType, titleEnglish) {
 
 function insertVolume(seriesId, number) {
   const info = db
-    .prepare(
-      `INSERT INTO volumes (series_id, number, metadata_json) VALUES (?, ?, '{}')`,
-    )
+    .prepare(`INSERT INTO volumes (series_id, number, metadata_json) VALUES (?, ?, '{}')`)
     .run(seriesId, number);
   return info.lastInsertRowid;
 }

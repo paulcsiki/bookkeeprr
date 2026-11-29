@@ -1,0 +1,48 @@
+appId: com.bookkeeprr.app
+# Tablet Import from disk against the seeded real server: in the settings
+# split the page fills the pane (one column), finds the seeded untracked
+# 'Seed Comic - v02' (matched locally to its series), and its checkbox toggles. It does not import, so
+# it is safe to run after the phone flow (library/import-real.yaml).
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'settings-split' }
+    timeout: 15000
+# scrollUntilVisible swipes from the screen centre (the page pane): swipe the
+# settings list itself.
+- swipe:
+    start: '22%,80%'
+    end: '22%,25%'
+- tapOn: { id: 'set-nav-library-scan' }
+- extendedWaitUntil:
+    visible: { id: 'import-options' }
+    timeout: 15000
+- extendedWaitUntil:
+    visible: { id: 'import-select-all' }
+    timeout: 90000
+- scrollUntilVisible:
+    element: { id: 'import-existing-Seed Comic' }
+    centerElement: true
+- assertVisible: { id: 'settings-split' }
+- takeScreenshot: import-tablet-land
+- tapOn: { id: 'import-check-Seed Comic' }
+- tapOn: { id: 'import-check-Seed Comic' }
+- scrollUntilVisible:
+    element: { id: 'import-run' }
+# Portrait keeps the page and its rows.
+- setOrientation: PORTRAIT
+- waitForAnimationToEnd: { timeout: 5000 }
+- scrollUntilVisible:
+    element: { id: 'import-row-Seed Comic' }
+    centerElement: true
+- takeScreenshot: import-tablet-portrait

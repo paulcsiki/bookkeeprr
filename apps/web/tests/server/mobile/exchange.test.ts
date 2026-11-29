@@ -97,7 +97,19 @@ describe('POST /api/mobile/exchange', () => {
     await updateUser(userId, { disabled: true });
     const code = await createExchangeCode(userId);
     const res = await POST(mkReq({ exchange_code: code }));
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: string }).error).toBe('account_disabled');
+  });
+
+  it('refuses to issue a token while the user must change a temporary password', async () => {
+    const userId = await makeUser();
+    await updateUser(userId, { mustChangePassword: true });
+    const code = await createExchangeCode(userId);
+    const res = await POST(mkReq({ exchange_code: code }));
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as { error: string; token?: string };
+    expect(body.error).toBe('must_change_password');
+    expect(body.token).toBeUndefined();
   });
 
   describe('e2e login bypass (env-gated)', () => {
@@ -171,7 +183,7 @@ describe('POST /api/mobile/exchange', () => {
       await updateUser(userId, { disabled: true });
       process.env.BOOKKEEPRR_E2E_LOGIN_BYPASS = '1';
       process.env.BOOKKEEPRR_E2E_LOGIN_USERNAME = 'e2e';
-      expect((await POST(mkReq({ exchange_code: 'e2e-bypass-code' }))).status).toBe(401);
+      expect((await POST(mkReq({ exchange_code: 'e2e-bypass-code' }))).status).toBe(403);
     });
   });
 

@@ -28,7 +28,17 @@ function shuffled(): CoverEntry[] {
   return arr;
 }
 
-function CoverCard({ cv, w, h, titleColor }: { cv: CoverEntry; w: number; h: number; titleColor: string }) {
+function CoverCard({
+  cv,
+  w,
+  h,
+  titleColor,
+}: {
+  cv: CoverEntry;
+  w: number;
+  h: number;
+  titleColor: string;
+}) {
   return (
     <View
       style={{
@@ -41,7 +51,15 @@ function CoverCard({ cv, w, h, titleColor }: { cv: CoverEntry; w: number; h: num
     >
       <Image
         source={cv.asset}
-        style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, width: '100%', height: '100%' }}
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          width: '100%',
+          height: '100%',
+        }}
       />
       <Text
         style={{
@@ -113,11 +131,16 @@ function DriftColumn({
  * fills instantly with no duplicates, even before a server is connected. Purely
  * decorative (hidden from a11y).
  */
-export function CoverBand({ rotation = -17 }: { rotation?: number } = {}) {
+export function CoverBand({
+  rotation = -17,
+  opacity = 0.22,
+  tileWidth = 110,
+  tileGap = 14,
+}: { rotation?: number; opacity?: number; tileWidth?: number; tileGap?: number } = {}) {
   const t = useTokens();
   const { width, height } = useWindowDimensions();
-  const W = 110;
-  const GAP = 14;
+  const W = tileWidth;
+  const GAP = tileGap;
   const H = Math.round(W * 1.5);
   // Size the grid to cover the viewport AFTER the -rotation° tilt: a rotated
   // W×H rectangle needs a bounding box of (W·cosθ + H·sinθ) by (W·sinθ + H·cosθ)
@@ -150,7 +173,15 @@ export function CoverBand({ rotation = -17 }: { rotation?: number } = {}) {
       pointerEvents="none"
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, opacity: 0.22, overflow: 'hidden' }}
+      style={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        opacity,
+        overflow: 'hidden',
+      }}
     >
       <View
         style={{

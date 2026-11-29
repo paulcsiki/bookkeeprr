@@ -53,7 +53,7 @@ it('shows the error EmptyState when the series fails to load and retries on "Try
 
   await renderScreen();
 
-  await waitFor(() => expect(screen.getByTestId('screen-volumes-error')).toBeTruthy());
+  await waitFor(() => expect(screen.getByTestId('screen-series-error')).toBeTruthy());
   expect(screen.getByText('Couldn’t load this title')).toBeTruthy();
   expect(
     screen.getByText('We couldn’t reach the server. Check your connection and try again.'),

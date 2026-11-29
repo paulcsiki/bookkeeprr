@@ -1,24 +1,26 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Button } from '@/components/ui/button';
-import { Switch } from '@/components/ui/switch';
-import { Checkbox } from '@/components/ui/checkbox';
+import { RefreshCw } from 'lucide-react';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { SettingsSection, SettingRow } from '@/components/shell/SettingsSection';
-import { useUnsavedChanges } from '@/components/hooks/useUnsavedChanges';
-import { CONTENT_TYPES, type ContentType } from '@/server/content-type';
+  CardBody,
+  Conn,
+  Row,
+  SaveBar,
+  Secret,
+  SelectIn,
+  SettingsCard,
+  TestButton,
+  TextIn,
+  Toggle,
+  useConnCheck,
+  useDraft,
+} from '@/components/settings/ui';
+import type { ContentType } from '@/server/content-type';
 import { apiFetch } from '@/lib/api-fetch';
+import { readJson } from '@/lib/api-error';
+import { TypeToggles } from './TypeToggles';
 
 type Settings = {
   baseUrl: string | null;
@@ -31,10 +33,21 @@ type Settings = {
 
 type Library = { id: string; name: string; mediaType: 'book' };
 
+const SETTINGS_KEY = ['library-sync-abs-settings'];
+
+async function fetchLibraries(): Promise<Library[]> {
+  const r = await apiFetch('/api/settings/library-sync/audiobookshelf/libraries');
+  if (!r.ok) {
+    const body = (await r.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? `HTTP ${r.status}`);
+  }
+  const body = (await r.json()) as { libraries: Library[] };
+  return body.libraries;
+}
+
 export function AudiobookshelfCard(): React.JSX.Element {
-  const qc = useQueryClient();
   const settings = useQuery({
-    queryKey: ['library-sync-abs-settings'],
+    queryKey: SETTINGS_KEY,
     queryFn: async (): Promise<Settings> => {
       const r = await apiFetch('/api/settings/library-sync/audiobookshelf');
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -42,31 +55,64 @@ export function AudiobookshelfCard(): React.JSX.Element {
     },
   });
 
-  const [baseUrl, setBaseUrl] = useState('');
-  const [apiToken, setApiToken] = useState('');
-  const [libraryId, setLibraryId] = useState('');
-  const [contentTypes, setContentTypes] = useState<ContentType[]>(['audiobook']);
-  const [enabled, setEnabled] = useState(false);
+  if (!settings.data) {
+    return (
+      <SettingsCard title="Audiobookshelf" icon={RefreshCw}>
+        <CardBody className="text-[13.5px] text-muted-foreground">Loading...</CardBody>
+      </SettingsCard>
+    );
+  }
+  return <AudiobookshelfForm data={settings.data} />;
+}
 
-  useEffect(() => {
-    if (!settings.data) return;
-    setBaseUrl(settings.data.baseUrl ?? '');
-    setApiToken('');
-    setLibraryId(settings.data.libraryId ?? '');
-    setContentTypes(settings.data.contentTypes);
-    setEnabled(settings.data.enabled);
-  }, [settings.data]);
+type Draft = {
+  baseUrl: string;
+  apiToken: string;
+  tokenRemoved: boolean;
+  libraryId: string;
+  contentTypes: ContentType[];
+  enabled: boolean;
+};
+
+function toDraft(data: Settings): Draft {
+  return {
+    baseUrl: data.baseUrl ?? '',
+    apiToken: '',
+    tokenRemoved: false,
+    libraryId: data.libraryId ?? '',
+    contentTypes: data.contentTypes,
+    enabled: data.enabled,
+  };
+}
+
+function AudiobookshelfForm({ data }: { data: Settings }): React.JSX.Element {
+  const qc = useQueryClient();
+  const d = useDraft<Draft>(toDraft(data));
+
+  // URL, token and library saved: enough to list libraries and test, on or off.
+  const connectionSaved =
+    Boolean(data.baseUrl) && data.apiToken !== null && Boolean(data.libraryId);
+  const canListLibraries = Boolean(data.baseUrl) && data.apiToken !== null;
 
   const libraries = useQuery({
-    queryKey: ['library-sync-abs-libraries', settings.data?.configured],
-    enabled: settings.data?.configured ?? false,
-    queryFn: async (): Promise<Library[]> => {
-      const r = await apiFetch('/api/settings/library-sync/audiobookshelf/libraries');
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const body = (await r.json()) as { libraries: Library[] };
-      return body.libraries;
-    },
+    queryKey: ['library-sync-abs-libraries', canListLibraries],
+    enabled: canListLibraries,
+    queryFn: fetchLibraries,
   });
+
+  // Status check: listing libraries is read-only, so it is safe to run on
+  // every visit (the test below triggers a real library scan).
+  const conn = useConnCheck(
+    data.configured,
+    async () => {
+      const libs = await qc.fetchQuery({
+        queryKey: ['library-sync-abs-libraries', canListLibraries],
+        queryFn: fetchLibraries,
+      });
+      return `${libs.length} ${libs.length === 1 ? 'library' : 'libraries'}`;
+    },
+    { auto: true },
+  );
 
   const save = useMutation({
     mutationFn: async () => {
@@ -74,11 +120,12 @@ export function AudiobookshelfCard(): React.JSX.Element {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          baseUrl,
-          apiToken,
-          libraryId,
-          contentTypes,
-          enabled,
+          baseUrl: d.v.baseUrl,
+          // "" keeps the stored token; null clears it.
+          apiToken: d.v.tokenRemoved ? null : d.v.apiToken,
+          libraryId: d.v.libraryId,
+          contentTypes: d.v.contentTypes,
+          enabled: d.v.enabled,
         }),
       });
       if (!r.ok) {
@@ -86,142 +133,147 @@ export function AudiobookshelfCard(): React.JSX.Element {
         throw new Error(body.error ?? `HTTP ${r.status}`);
       }
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       toast.success('Saved');
-      // Clear the token input so the form goes clean (a token-only change returns
-      // an identical masked GET, so the refetch sync effect won't reset it).
-      setApiToken('');
-      void qc.invalidateQueries({ queryKey: ['library-sync-abs-settings'] });
       void qc.invalidateQueries({ queryKey: ['library-sync-abs-libraries'] });
+      // Re-baseline from the server's view (an empty field means "keep", so the
+      // stored value may differ from the draft); this also clears the token draft.
+      await qc.invalidateQueries({ queryKey: SETTINGS_KEY });
+      const fresh = qc.getQueryData<Settings>(SETTINGS_KEY);
+      d.commit(fresh ? toDraft(fresh) : { ...d.v, apiToken: '', tokenRemoved: false });
     },
     onError: (err: Error) => toast.error(err.message),
   });
 
-  const test = useMutation({
-    mutationFn: async (): Promise<{ ok?: boolean; error?: string }> => {
+  async function runTest(): Promise<string> {
+    let result: { ok?: boolean; error?: string };
+    try {
       const r = await apiFetch('/api/settings/library-sync/audiobookshelf/test', {
         method: 'POST',
       });
-      return r.json();
-    },
-    onSuccess: (result) => {
-      if (result.ok) toast.success('Audiobookshelf: scan triggered');
-      else toast.error(`Audiobookshelf: ${result.error ?? 'failed'}`);
-    },
-    onError: (err: Error) => toast.error(err.message),
-  });
-
-  function toggleType(t: ContentType): void {
-    setContentTypes((cur) => (cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t]));
+      result = (await readJson<{ ok?: boolean; error?: string }>(r)) ?? {
+        ok: false,
+        error: `HTTP ${r.status}`,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      toast.error(msg);
+      throw new Error(msg, { cause: err });
+    }
+    if (result.ok) {
+      toast.success('Audiobookshelf: scan triggered');
+      return 'Scan triggered';
+    }
+    toast.error(`Audiobookshelf: ${result.error ?? 'failed'}`);
+    throw new Error(result.error ?? 'failed');
   }
 
-  // Dirty when the masked token has input or a visible field diverges from the
-  // last-fetched server state. A successful save invalidates the query, the
-  // effect re-syncs these fields, and the form goes clean again.
-  const d = settings.data;
-  const dirty =
-    d != null &&
-    (apiToken.length > 0 ||
-      baseUrl !== (d.baseUrl ?? '') ||
-      libraryId !== (d.libraryId ?? '') ||
-      enabled !== d.enabled ||
-      JSON.stringify(contentTypes) !== JSON.stringify(d.contentTypes));
-  useUnsavedChanges(dirty);
-
-  if (!settings.data) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  const libs = libraries.data ?? [];
+  const tokenStored = data.apiToken !== null;
 
   return (
-    <SettingsSection
-      name={
-        <span className="flex items-center gap-2">
-          Audiobookshelf
-          {settings.data.configured && (
-            <span className="font-mono text-[10px] uppercase tracking-[0.10em] text-[var(--color-ok)]">
-              Connected
-            </span>
-          )}
-        </span>
-      }
-      description="Trigger a library scan in Audiobookshelf when matching content is imported."
-    >
-      <div className="space-y-3">
-        <div className="space-y-2">
-          <Label htmlFor="abs-url">Base URL</Label>
-          <Input
+    <>
+      <SettingsCard
+        title="Audiobookshelf"
+        desc="Trigger a library scan in Audiobookshelf when matching content is imported."
+        icon={RefreshCw}
+        right={
+          <>
+            <Conn state={conn.state} word={conn.word} detail={conn.detail} />
+            <Toggle
+              id="abs-enabled"
+              label="Enable Audiobookshelf"
+              on={d.v.enabled}
+              onChange={(enabled) => d.patch({ enabled })}
+            />
+          </>
+        }
+      >
+        {!d.v.enabled && (
+          <CardBody className="text-[13.5px] text-muted-foreground">
+            Off: these settings are saved but not used until you turn it on. You can still test the
+            connection.
+          </CardBody>
+        )}
+        <Row label="Server URL" htmlFor="abs-url">
+          <TextIn
             id="abs-url"
-            value={baseUrl}
-            onChange={(e) => setBaseUrl(e.target.value)}
+            mono
+            value={d.v.baseUrl}
+            onChange={(baseUrl) => d.patch({ baseUrl })}
             placeholder="http://audiobookshelf.local:13378"
           />
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor="abs-token">API token</Label>
-          <Input
+        </Row>
+        <Row label="API token" help="Audiobookshelf: Settings, Users, your user, API token.">
+          <Secret
             id="abs-token"
-            type="password"
-            value={apiToken}
-            onChange={(e) => setApiToken(e.target.value)}
-            placeholder={
-              settings.data.configured ? '•••••••• (leave blank to keep)' : 'paste your token'
-            }
+            label="API token"
+            stored={tokenStored}
+            value={d.v.apiToken}
+            onChange={(apiToken) => d.patch({ apiToken })}
+            removed={d.v.tokenRemoved}
+            onRemove={(tokenRemoved) => d.patch({ tokenRemoved, apiToken: '' })}
           />
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor="abs-library">Library</Label>
-          {libraries.data && libraries.data.length > 0 ? (
-            <Select value={libraryId} onValueChange={setLibraryId}>
-              <SelectTrigger id="abs-library">
-                <SelectValue placeholder="(select)" />
-              </SelectTrigger>
-              <SelectContent>
-                {libraries.data.map((l) => (
-                  <SelectItem key={l.id} value={l.id}>
-                    {l.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : (
-            <Input
+        </Row>
+        <Row
+          label="Library"
+          htmlFor="abs-library"
+          help={
+            libs.length > 0
+              ? `${libs.length} ${libs.length === 1 ? 'library' : 'libraries'} found`
+              : 'Save the URL and token to load your libraries, or enter a library id.'
+          }
+        >
+          {libs.length > 0 ? (
+            <SelectIn
               id="abs-library"
-              value={libraryId}
-              onChange={(e) => setLibraryId(e.target.value)}
-              placeholder="library id (save credentials first to fetch the list)"
+              label="Library"
+              value={d.v.libraryId}
+              onChange={(libraryId) => d.patch({ libraryId })}
+              options={[
+                ...(libs.some((l) => l.id === d.v.libraryId)
+                  ? []
+                  : [{ v: d.v.libraryId, l: d.v.libraryId ? d.v.libraryId : '(select)' }]),
+                ...libs.map((l) => ({ v: l.id, l: l.name })),
+              ]}
+            />
+          ) : (
+            <TextIn
+              id="abs-library"
+              mono
+              value={d.v.libraryId}
+              onChange={(libraryId) => d.patch({ libraryId })}
+              placeholder="library id"
             />
           )}
-        </div>
-
-        <div className="space-y-2">
-          <Label>Refresh on imports of</Label>
-          <div className="flex flex-wrap gap-3">
-            {CONTENT_TYPES.map((t) => (
-              <label key={t} className="flex items-center gap-2 text-sm">
-                <Checkbox
-                  checked={contentTypes.includes(t)}
-                  onCheckedChange={() => toggleType(t)}
-                />
-                {t}
-              </label>
-            ))}
-          </div>
-        </div>
-
-        <SettingRow
-          label="Enabled"
-          control={<Switch id="abs-enabled" checked={enabled} onCheckedChange={setEnabled} />}
-        />
-
-        <div className="flex justify-between pt-2">
-          <Button variant="outline" onClick={() => test.mutate()} disabled={test.isPending}>
-            {test.isPending ? 'Testing…' : 'Send test scan'}
-          </Button>
-          <Button onClick={() => save.mutate()} disabled={save.isPending}>
-            {save.isPending ? 'Saving…' : 'Save'}
-          </Button>
-        </div>
-      </div>
-    </SettingsSection>
+        </Row>
+        <Row label="Rescan after importing">
+          <TypeToggles
+            label="Rescan after importing"
+            value={d.v.contentTypes}
+            onChange={(contentTypes) => d.patch({ contentTypes })}
+          />
+        </Row>
+        <CardBody className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <TestButton
+            label="Send test scan"
+            okText="Scan triggered"
+            onTest={runTest}
+            onState={conn.onState}
+          />
+          <span className="text-[12px] text-muted-foreground">
+            {connectionSaved
+              ? 'Uses the saved settings.'
+              : 'Save a URL, token and library to test.'}
+          </span>
+        </CardBody>
+      </SettingsCard>
+      <SaveBar
+        dirty={d.dirty}
+        saving={save.isPending}
+        onDiscard={d.reset}
+        onSave={() => save.mutate()}
+      />
+    </>
   );
 }

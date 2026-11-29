@@ -1,0 +1,33 @@
+appId: com.bookkeeprr.app
+# Runs on a real tablet-size device (harness --tablet), fetch mock.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+# Tablet reader chrome: Contents, Bookmark and Display live in the top bar, the
+# Contents panel slides in from the leading edge and Display opens beside the
+# top-trailing corner. Chrome only: under the fetch mock the page bytes load
+# through the native image pipeline and fail (the in-place "page fails" state).
+- runFlow: { file: subflows/connected.yaml }
+- tapOn: { id: 'btn-go-library' }
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn:
+    id: 'tab-home'
+    repeat: 2
+- extendedWaitUntil:
+    visible: { id: 'screen-home' }
+    timeout: 10000
+- tapOn: { id: 'continue-card-1' }
+- assertVisible: { id: 'reader-comics' }
+- assertVisible: { id: 'reader-chrome-top' }
+- assertVisible: { id: 'reader-toc-btn' }
+- assertVisible: { id: 'reader-bookmark-btn' }
+- assertVisible: { id: 'reader-settings-btn' }
+- tapOn: { id: 'reader-toc-btn' }
+- assertVisible: { id: 'reader-toc-panel' }
+- takeScreenshot: tablet-reader-contents-panel
+- tapOn: { id: 'reader-toc-panel-scrim' }
+- tapOn: { id: 'reader-settings-btn' }
+- assertVisible: { id: 'reader-pages-per-screen-auto' }
+- takeScreenshot: tablet-reader-display

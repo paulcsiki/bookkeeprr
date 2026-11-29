@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- The background is the "BootSplashBackground" colour in Images.xcassets: dark 0A0A0C, light 246,246,249 (lightColors.background in packages/tokens), so the launch screen follows the phone's appearance. It cannot follow the in-app Light/Dark pick (accepted: the pick is not known at launch). `react-native-bootsplash generate` rewrites this file with an inline colour; reapply the catalog colour. -->
 <document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="21701" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" launchScreen="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="01J-lp-oVM">
     <device id="retina4_7" orientation="portrait" appearance="light"/>
     <dependencies>
@@ -25,7 +26,7 @@
                             </imageView>
                         </subviews>
                         <viewLayoutGuide key="safeArea" id="Bcu-3y-fUS"/>
-                        <color key="backgroundColor" name="BootSplashBackground-340e27"/>
+                        <color key="backgroundColor" name="BootSplashBackground"/>
                         <constraints>
                             <constraint firstItem="3lX-Ut-9ad" firstAttribute="centerX" secondItem="Ze5-6b-2t3" secondAttribute="centerX" id="Fh9-Fy-1nT"/>
                             <constraint firstItem="3lX-Ut-9ad" firstAttribute="centerY" secondItem="Ze5-6b-2t3" secondAttribute="centerY" id="nvB-Ic-PnI"/>
@@ -39,8 +40,5 @@
     </scenes>
     <resources>
         <image name="BootSplashLogo-340e27" width="100" height="100"/>
-        <namedColor name="BootSplashBackground-340e27">
-            <color red="0.0392156862745098" green="0.0392156862745098" blue="0.0470588235294118" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
-        </namedColor>
     </resources>
 </document>

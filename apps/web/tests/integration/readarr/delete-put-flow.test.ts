@@ -1,17 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
 import { expectShape } from '../../helpers/assert-spec';
-import {
-  ReadarrAuthor,
-  ReadarrBook,
-  ReadarrErrorResponse,
-} from '@/server/openapi/schemas/readarr';
+import { ReadarrAuthor, ReadarrBook, ReadarrErrorResponse } from '@/server/openapi/schemas/readarr';
 import { insertSeries, getSeries } from '@/server/db/series';
 import { DELETE as authorDelete, PUT as authorPut } from '@/app/api/readarr/v1/author/[id]/route';
 
 let h: SeedHandle;
 beforeEach(async () => {
   h = await seedDb({ skipDefaultSeries: true });
+  await setReadarrSystemKey();
 });
 afterEach(() => h.cleanup());
 
@@ -25,7 +22,7 @@ describe('DELETE /api/readarr/v1/author/{id}', () => {
       qualityProfileId: h.qpId,
       titleEnglish: 'D',
     });
-    const r = await authorDelete(new Request('http://x'), {
+    const r = await authorDelete(new Request('http://x', { headers: SYSTEM_HEADERS }), {
       params: Promise.resolve({ id: String(id) }),
     });
     expect(r.status).toBe(204);
@@ -34,7 +31,7 @@ describe('DELETE /api/readarr/v1/author/{id}', () => {
   });
 
   it('returns 404 for unknown id', async () => {
-    const r = await authorDelete(new Request('http://x'), {
+    const r = await authorDelete(new Request('http://x', { headers: SYSTEM_HEADERS }), {
       params: Promise.resolve({ id: '99999' }),
     });
     expect(r.status).toBe(404);
@@ -42,7 +39,7 @@ describe('DELETE /api/readarr/v1/author/{id}', () => {
   });
 
   it('returns 400 for non-numeric id', async () => {
-    const r = await authorDelete(new Request('http://x'), {
+    const r = await authorDelete(new Request('http://x', { headers: SYSTEM_HEADERS }), {
       params: Promise.resolve({ id: 'abc' }),
     });
     expect(r.status).toBe(400);
@@ -63,7 +60,7 @@ describe('PUT /api/readarr/v1/author/{id}', () => {
     const r = await authorPut(
       new Request('http://x', {
         method: 'PUT',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: JSON.stringify({
           rootFolderPath: '/media/books/new',
           monitored: false,
@@ -91,7 +88,7 @@ describe('PUT /api/readarr/v1/author/{id}', () => {
     const r = await authorPut(
       new Request('http://x', {
         method: 'PUT',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: JSON.stringify({ rootFolderPath: '/media/books/E', tags: [1, 2, 3] }),
       }),
       { params: Promise.resolve({ id: String(id) }) },
@@ -103,7 +100,7 @@ describe('PUT /api/readarr/v1/author/{id}', () => {
     const r = await authorPut(
       new Request('http://x', {
         method: 'PUT',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: JSON.stringify({ rootFolderPath: '/x' }),
       }),
       { params: Promise.resolve({ id: '99999' }) },
@@ -124,7 +121,7 @@ describe('PUT /api/readarr/v1/author/{id}', () => {
     const r = await authorPut(
       new Request('http://x', {
         method: 'PUT',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: 'not json',
       }),
       { params: Promise.resolve({ id: String(id) }) },
@@ -137,6 +134,7 @@ describe('PUT /api/readarr/v1/author/{id}', () => {
 import { DELETE as bookDelete, PUT as bookPut } from '@/app/api/readarr/v1/book/[id]/route';
 import { getVolume } from '@/server/db/volumes';
 import { insertVolume } from '@/server/db/volumes';
+import { SYSTEM_HEADERS, setReadarrSystemKey } from './system-key';
 
 describe('DELETE /api/readarr/v1/book/{id}', () => {
   it('deletes only the volume, not the series', async () => {
@@ -149,7 +147,7 @@ describe('DELETE /api/readarr/v1/book/{id}', () => {
       titleEnglish: 'V',
     });
     const vid = await insertVolume({ seriesId: sid, number: 1, title: 'v1' });
-    const r = await bookDelete(new Request('http://x'), {
+    const r = await bookDelete(new Request('http://x', { headers: SYSTEM_HEADERS }), {
       params: Promise.resolve({ id: String(vid) }),
     });
     expect(r.status).toBe(204);
@@ -160,7 +158,7 @@ describe('DELETE /api/readarr/v1/book/{id}', () => {
   });
 
   it('returns 404 for unknown volume id', async () => {
-    const r = await bookDelete(new Request('http://x'), {
+    const r = await bookDelete(new Request('http://x', { headers: SYSTEM_HEADERS }), {
       params: Promise.resolve({ id: '99999' }),
     });
     expect(r.status).toBe(404);
@@ -182,7 +180,7 @@ describe('PUT /api/readarr/v1/book/{id}', () => {
     const r = await bookPut(
       new Request('http://x', {
         method: 'PUT',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: JSON.stringify({ title: 'new title' }),
       }),
       { params: Promise.resolve({ id: String(vid) }) },
@@ -206,7 +204,7 @@ describe('PUT /api/readarr/v1/book/{id}', () => {
     const r = await bookPut(
       new Request('http://x', {
         method: 'PUT',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: JSON.stringify({ monitored: true }),
       }),
       { params: Promise.resolve({ id: String(vid) }) },

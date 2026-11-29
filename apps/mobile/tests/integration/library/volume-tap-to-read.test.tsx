@@ -2,6 +2,7 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react-nativ
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import SeriesVolumes from '@/screens/library/SeriesVolumes';
+import SeriesOverview from '@/screens/library/SeriesOverview';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 import { AuthProvider } from '@/auth/AuthContext';
 
@@ -25,6 +26,7 @@ jest.mock('@react-navigation/native', () => {
   const actual = jest.requireActual('@react-navigation/native');
   return {
     ...actual,
+    useIsFocused: () => true,
     useNavigation: () => ({ navigate: mockNavigate, goBack: jest.fn() }),
     useRoute: () => ({ params: { seriesId: mockRouteSeriesId } }),
   };
@@ -46,32 +48,47 @@ beforeEach(() => {
   mockRouteSeriesId = '1';
 });
 
-it('opens a paged volume in the reader by its libraryFileId when tapped', async () => {
+it('opens a paged volume in the reader by its libraryFileId from the volume sheet', async () => {
   // Series 1 (Vinland Saga, manga) has 22 owned volumes; vol 1 → libraryFileId 1000.
   mockRouteSeriesId = '1';
-  renderScreen(<SeriesVolumes />);
+  await renderScreen(<SeriesVolumes />);
   await waitFor(() => expect(screen.getByTestId('vol-1')).toBeTruthy());
 
-  fireEvent.press(screen.getByTestId('vol-1'));
-  expect(mockNavigate).toHaveBeenCalledWith('Reader', { fileId: '1000' });
+  // Tapping an owned tile opens its action sheet (Read / Mark / Download).
+  await fireEvent.press(screen.getByTestId('vol-1'));
+  await waitFor(() => expect(screen.getByTestId('volume-action-read')).toBeTruthy(), {
+    timeout: 5000,
+  });
+  await fireEvent.press(screen.getByTestId('volume-action-read'));
+  await waitFor(() =>
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'Reader',
+      expect.objectContaining({ fileId: '1000' }),
+    ),
+  );
 });
 
-it('opens an audiobook volume by volumeId (the audio player keys off the volume)', async () => {
-  // Series 6 (Project Hail Mary, audio) has 1 owned volume.
+it('opens an audiobook by volumeId from Listen (the audio player keys off the volume)', async () => {
+  // Series 6 (Project Hail Mary, audio) is a single listenable item: no
+  // Volumes tab, the hero's Listen opens the player.
   mockRouteSeriesId = '6';
-  renderScreen(<SeriesVolumes />);
-  await waitFor(() => expect(screen.getByTestId('vol-1')).toBeTruthy());
+  await renderScreen(<SeriesOverview />);
+  await waitFor(() => expect(screen.getByTestId('btn-primary-action')).toBeTruthy());
+  expect(screen.queryByTestId('btn-volumes')).toBeNull();
 
-  fireEvent.press(screen.getByTestId('vol-1'));
-  expect(mockNavigate).toHaveBeenCalledWith('Reader', { volumeId: '1' });
+  await fireEvent.press(screen.getByTestId('btn-primary-action'));
+  expect(mockNavigate).toHaveBeenCalledWith('Reader', expect.objectContaining({ volumeId: '1' }));
 });
 
-it('does not navigate when a missing (unowned) volume is tapped', async () => {
+it('a missing volume opens Search releases for it instead of the reader (admin)', async () => {
   // Series 1 vol 23 (index 22) is beyond the 22 owned → no library file.
   mockRouteSeriesId = '1';
-  renderScreen(<SeriesVolumes />);
+  await renderScreen(<SeriesVolumes />);
   await waitFor(() => expect(screen.getByTestId('vol-23')).toBeTruthy());
+  await waitFor(() => expect(screen.getByTestId('btn-settings-tab')).toBeTruthy());
 
-  fireEvent.press(screen.getByTestId('vol-23'));
+  await fireEvent.press(screen.getByTestId('vol-23'));
+  await waitFor(() => expect(screen.getByTestId('releases-sheet')).toBeTruthy());
+  expect(screen.getByText(/Looking for Vol\. 23/)).toBeTruthy();
   expect(mockNavigate).not.toHaveBeenCalled();
 });

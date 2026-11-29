@@ -2,17 +2,31 @@ import { http, HttpResponse } from 'msw';
 import {
   fixtureSeries,
   fixtureDetail,
-  fixtureSearchResults,
-  fixtureReleases,
+  fixtureLiveResults,
   fixtureDownloads,
+  fixtureJobs,
   fixtureAuditEvents,
   fixtureUsers,
   fixtureAuthModes,
   fixtureCalendarEntries,
+  fixtureCalendarFeed,
   fixtureReplayRuns,
   fixtureReplayDiffs,
   fixtureUserProfile,
 } from './fixtures';
+import {
+  changePasswordReply,
+  checkPathsReply,
+  handshakeReply,
+  loginReply,
+  oidcInfoReply,
+  registerFirstAdminReply,
+  suwayomiSettingsFixture,
+  suwayomiTestFixture,
+  totpReply,
+  type MockReply,
+} from './onboarding-fixtures';
+import { fixtureDashboard, fixtureDashboardPrefs } from './dashboard-fixtures';
 
 const BASE = 'https://srv';
 
@@ -27,6 +41,16 @@ export const handlers = [
   http.get(`${BASE}/api/mobile/version`, () =>
     HttpResponse.json({ current: '0.1.0', min_supported: '0.1.0' }),
   ),
+  // Token refresh (P-12): refused by default, so a 401 in a test still signs
+  // out as before; refresh tests override it.
+  http.post('*/api/mobile/auth/refresh', () =>
+    HttpResponse.json({ error: 'invalid_refresh_token' }, { status: 401 }),
+  ),
+  // Pairing code status (pending until a test says otherwise) and revoke.
+  http.post(`${BASE}/api/mobile/pair-code/status`, () =>
+    HttpResponse.json({ status: 'pending', device: null }),
+  ),
+  http.post(`${BASE}/api/mobile/pair-code/revoke`, () => HttpResponse.json({ ok: true })),
   http.post(`${BASE}/api/mobile/exchange`, async () =>
     HttpResponse.json({
       token: 'tok-test',
@@ -64,6 +88,13 @@ export const handlers = [
     if (!detail) return new HttpResponse('not found', { status: 404 });
     return HttpResponse.json(detail);
   }),
+  // Series detail reads: no chapters / stored releases / TOC by default;
+  // suites exercising them override with server.use().
+  // An older server without the live acquisition route: tiles stay static.
+  http.get(`${BASE}/api/series/:id/acquisition`, () => new HttpResponse(null, { status: 404 })),
+  http.get(`${BASE}/api/series/:id/chapters`, () => HttpResponse.json({ chapters: [] })),
+  http.get(`${BASE}/api/series/:id/releases`, () => HttpResponse.json({ releases: [] })),
+  http.get(`${BASE}/api/series/:id/toc`, () => HttpResponse.json({ fileId: null, entries: [] })),
   // Book-series list. LibraryHome and SeriesOverview call useBookSeriesMemberMap
   // on mount, which hits this endpoint. Without a handler the request fails the
   // network class, flips `serverReachable` false, and online-flow assertions get
@@ -78,35 +109,26 @@ export const handlers = [
   // and online-flow assertions get gated off. Suites needing specific progress
   // (e.g. series-cta-labels) override with server.use().
   http.get(`${BASE}/api/reader/progress`, () => HttpResponse.json({ items: [] })),
-  http.get(`${BASE}/api/mobile/search`, ({ request }) => {
-    const url = new URL(request.url);
-    const q = url.searchParams.get('q')?.toLowerCase() ?? '';
-    const contentType = url.searchParams.get('contentType') ?? 'manga';
-    const matches = Object.entries(fixtureSearchResults)
-      .filter(([key]) => key.includes(q) || q.includes(key))
-      .flatMap(([, list]) => list)
-      .filter((r) =>
-        contentType === 'all' ? true : r.contentType === contentType || contentType === 'manga',
-      );
-    return HttpResponse.json({
-      query: q,
-      contentType,
-      tookMs: 412,
-      results: matches.length > 0 ? matches : fixtureSearchResults.vinland,
-    });
-  }),
+  // Home dashboard + its widget prefs + goals (tests/mocks/dashboard-fixtures.ts).
+  http.get(`${BASE}/api/dashboard`, () => HttpResponse.json(fixtureDashboard)),
+  http.get(`${BASE}/api/dashboard/prefs`, () => HttpResponse.json(fixtureDashboardPrefs)),
+  http.put(`${BASE}/api/dashboard/prefs`, async ({ request }) =>
+    HttpResponse.json(await request.json()),
+  ),
+  http.put(`${BASE}/api/reader/goals`, async ({ request }) =>
+    HttpResponse.json(await request.json()),
+  ),
+  // Every reader surface loads the readable's bookmarks; default to none on
+  // any test server origin. Suites that exercise bookmarks override this.
+  http.get('*/api/reader/bookmarks/:key', () => HttpResponse.json({ bookmarks: [] })),
+  http.post('*/api/reader/stats/heartbeat', () => HttpResponse.json({ ok: true })),
   http.post(`${BASE}/api/series`, async ({ request }) => {
     const body = (await request.json()) as Record<string, unknown>;
     return HttpResponse.json({ id: 999, ...body }, { status: 201 });
   }),
   http.post(`${BASE}/api/search/interactive`, async ({ request }) => {
-    const body = (await request.json()) as { seriesId: number };
-    return HttpResponse.json({
-      seriesId: body.seriesId,
-      tookMs: 412,
-      indexerCount: 4,
-      releases: fixtureReleases,
-    });
+    await request.json();
+    return HttpResponse.json({ results: fixtureLiveResults(), errors: [] });
   }),
   http.post(`${BASE}/api/releases/:id/grab`, ({ params }) => {
     return HttpResponse.json(
@@ -123,6 +145,7 @@ export const handlers = [
     HttpResponse.json({ releaseId: 999, downloadId: 999 }, { status: 201 }),
   ),
   http.get(`${BASE}/api/downloads`, () => HttpResponse.json({ downloads: fixtureDownloads })),
+  http.get(`${BASE}/api/jobs`, () => HttpResponse.json({ jobs: fixtureJobs })),
   // Release calendar. Mirrors the web route's [from, to) filtering so months
   // without fixture entries (prev/next navigation) come back empty.
   http.get(`${BASE}/api/calendar`, ({ request }) => {
@@ -132,6 +155,8 @@ export const handlers = [
     const entries = fixtureCalendarEntries().filter((e) => e.date >= from && e.date < to);
     return HttpResponse.json({ entries });
   }),
+  http.get(`${BASE}/api/calendar/feed`, () => HttpResponse.json(fixtureCalendarFeed())),
+  http.post(`${BASE}/api/calendar/feed`, () => HttpResponse.json(fixtureCalendarFeed(true))),
   http.get(`${BASE}/api/mobile/audit/events`, ({ request }) => {
     const url = new URL(request.url);
     const filter = url.searchParams.get('filter') ?? 'all';
@@ -190,6 +215,9 @@ export const handlers = [
       },
     }),
   ),
+  http.get(`${BASE}/api/settings/public-url`, () =>
+    HttpResponse.json({ url: null, effective: 'https://srv' }),
+  ),
   http.get(`${BASE}/api/settings/api-key`, () =>
     HttpResponse.json({ enabled: false, key: '', createdAt: null }),
   ),
@@ -219,8 +247,11 @@ export const handlers = [
         role: 'admin',
         mustChangePassword: false,
         email: 'admin@example.com',
+        displayName: null,
         avatarUrl: null,
+        authSource: 'local',
         totpEnabledAt: null,
+        soleAdmin: false,
       },
     }),
   ),
@@ -281,9 +312,7 @@ export const handlers = [
       },
     }),
   ),
-  http.get(`${BASE}/api/mobile/changelog-seen`, () =>
-    HttpResponse.json({ version: null }),
-  ),
+  http.get(`${BASE}/api/mobile/changelog-seen`, () => HttpResponse.json({ version: null })),
   http.post(`${BASE}/api/mobile/changelog-seen`, async ({ request }) => {
     const body = (await request.json()) as { version?: string };
     if (!body.version) return new HttpResponse(null, { status: 400 });
@@ -318,7 +347,7 @@ export const handlers = [
         notifyOnIntegrations: false,
         showChangelogOnFirstLaunch: true,
       },
-      deploymentMode: 'auto',
+      deploymentMode: 'docker',
       updateAvailable: false,
       lastSeenVersion: '0.1.0',
     }),
@@ -349,18 +378,10 @@ export const handlers = [
   // MAL / NYT / Search Providers) so suites that mount Sources screens (or the
   // tablet split-pane rendering them) render without unhandled-request warnings.
   // Suites that exercise these endpoints override them per-test via server.use().
-  http.get(`${BASE}/api/settings/comicvine`, () =>
-    HttpResponse.json({ apiKey: '****' }),
-  ),
-  http.get(`${BASE}/api/settings/googlebooks`, () =>
-    HttpResponse.json({ apiKey: '' }),
-  ),
-  http.get(`${BASE}/api/settings/mal`, () =>
-    HttpResponse.json({ clientId: '****' }),
-  ),
-  http.get(`${BASE}/api/settings/nyt`, () =>
-    HttpResponse.json({ apiKey: '****' }),
-  ),
+  http.get(`${BASE}/api/settings/comicvine`, () => HttpResponse.json({ apiKey: '****' })),
+  http.get(`${BASE}/api/settings/googlebooks`, () => HttpResponse.json({ apiKey: '' })),
+  http.get(`${BASE}/api/settings/mal`, () => HttpResponse.json({ clientId: '****' })),
+  http.get(`${BASE}/api/settings/nyt`, () => HttpResponse.json({ apiKey: '****' })),
   http.get(`${BASE}/api/settings/search-providers`, () =>
     HttpResponse.json({
       anilist: true,
@@ -375,21 +396,22 @@ export const handlers = [
   // Default happy-path Download-client + FlareSolverr handlers so any suite
   // that mounts a Sources screen renders without unhandled-request warnings.
   // Suites that exercise these endpoints override them per-test via server.use().
-  http.get(`${BASE}/api/settings/qbt`, () =>
-    HttpResponse.json({ host: '', port: 8080, username: '', password: '', useHttps: false }),
+  http.get(`${BASE}/api/settings/torrent-client`, () =>
+    HttpResponse.json({
+      kind: null,
+      qbittorrent: { host: '', port: 8080, username: '', password: '', useHttps: false },
+      rtorrent: { url: '', username: '', password: '' },
+      downloadDir: '',
+      pathMappings: [],
+      leftoverCount: 0,
+    }),
   ),
-  http.get(`${BASE}/api/settings/flaresolverr`, () =>
-    HttpResponse.json({ url: '' }),
-  ),
+  http.get(`${BASE}/api/settings/flaresolverr`, () => HttpResponse.json({ url: '' })),
   // Default Indexers + Prowlarr config handlers so any suite that mounts the
   // Indexers screen renders without unhandled-request warnings. Suites that
   // exercise these endpoints override them per-test via server.use().
-  http.get(`${BASE}/api/indexers`, () =>
-    HttpResponse.json({ indexers: [] }),
-  ),
-  http.get(`${BASE}/api/settings/prowlarr`, () =>
-    HttpResponse.json({ url: '', apiKey: '' }),
-  ),
+  http.get(`${BASE}/api/indexers`, () => HttpResponse.json({ indexers: [] })),
+  http.get(`${BASE}/api/settings/prowlarr`, () => HttpResponse.json({ url: '', apiKey: '' })),
   // Default happy-path Library-settings handlers (Storage + Discover) so any
   // suite that mounts a Library screen renders without unhandled-request warnings.
   // Suites that exercise these endpoints override them per-test via server.use().
@@ -406,9 +428,7 @@ export const handlers = [
       imageCache: { enabled: false, dir: '' },
     }),
   ),
-  http.get(`${BASE}/api/settings/discover`, () =>
-    HttpResponse.json({ trendingSource: 'anilist' }),
-  ),
+  http.get(`${BASE}/api/settings/discover`, () => HttpResponse.json({ trendingSource: 'anilist' })),
   // Default happy-path Library Sync handlers (Audiobookshelf + Calibre) so any
   // suite that mounts the LibrarySync screen renders without unhandled-request
   // warnings. Suites that exercise these endpoints override them per-test via
@@ -464,8 +484,81 @@ export const handlers = [
   // pick the default profile instead of hardcoding id 1. Suites that need
   // specific profiles override per-test via server.use().
   http.get(`${BASE}/api/quality-profiles`, () =>
-    HttpResponse.json([
-      { id: 1, name: 'Default', isDefault: true },
-    ]),
+    HttpResponse.json([{ id: 1, name: 'Default', isDefault: true }]),
   ),
+
+  // --- Onboarding variants + native sign-in (tests/mocks/onboarding-fixtures.ts).
+  // Any host, so https://srv-sso, https://srv-new etc. resolve here; the
+  // https://srv handshake above wins for the plain host.
+  http.get('*/api/mobile/handshake', ({ request }) => {
+    const r = handshakeReply(request.url);
+    if (r === 'tls') return HttpResponse.error();
+    if (r.body === null) return HttpResponse.text('<html>not bookkeeprr</html>');
+    return HttpResponse.json(r.body as object, { status: r.status });
+  }),
+  http.get('*/api/auth/oidc/info', ({ request }) => asJson(oidcInfoReply(request.url))),
+  http.post('*/api/mobile/exchange', () =>
+    HttpResponse.json({
+      token: 'tok-test',
+      refresh_token: 'ref-test',
+      expires_at: '2026-08-25T00:00:00Z',
+    }),
+  ),
+  http.post('*/api/mobile/auth/login', async ({ request }) =>
+    asJson(loginReply(request.url, (await request.json()) as { username?: string })),
+  ),
+  http.post('*/api/mobile/auth/login/totp', async ({ request }) =>
+    asJson(totpReply((await request.json()) as { code?: string })),
+  ),
+  http.post('*/api/mobile/auth/change-password', async ({ request }) =>
+    asJson(changePasswordReply((await request.json()) as { newPassword?: string })),
+  ),
+  http.post('*/api/mobile/auth/register-first-admin', ({ request }) =>
+    asJson(registerFirstAdminReply(request.url)),
+  ),
+  // Once the admin exists (the wizard creates it first) the server requires
+  // the admin's credentials on these routes: mirror that so an anonymous call
+  // fails here as it would on a real server.
+  http.get('*/api/first-run/check-paths', ({ request }) =>
+    bearerOf(request)
+      ? asJson(checkPathsReply(new URL(request.url).searchParams.get('mediaRoot')))
+      : unauthorized(),
+  ),
+  http.post('*/api/first-run/media-root', ({ request }) =>
+    bearerOf(request) ? HttpResponse.json({ status: 'writable' }) : unauthorized(),
+  ),
+  http.post('*/api/first-run/complete', ({ request }) =>
+    bearerOf(request) ? HttpResponse.json({ ok: true }) : unauthorized(),
+  ),
+  http.post('*/api/torrent-client/test', () =>
+    HttpResponse.json({ ok: true, version: 'qBittorrent v5.0.2' }),
+  ),
+  http.get('*/api/settings/torrent-client', () =>
+    HttpResponse.json({
+      kind: null,
+      qbittorrent: { host: '', port: 8080, username: '', password: '', useHttps: false },
+      rtorrent: { url: '', username: '', password: '' },
+      downloadDir: '',
+      pathMappings: [],
+      leftoverCount: 0,
+    }),
+  ),
+  http.put('*/api/settings/torrent-client', () =>
+    HttpResponse.json({ ok: true, cleared: 0, clearErrors: [] }),
+  ),
+  http.get('*/api/settings/suwayomi', () => HttpResponse.json(suwayomiSettingsFixture)),
+  http.post('*/api/settings/suwayomi/test', () => HttpResponse.json(suwayomiTestFixture)),
+  http.put('*/api/settings/suwayomi', () => HttpResponse.json({ ok: true })),
 ];
+
+function bearerOf(request: Request): boolean {
+  return /^Bearer \S+/.test(request.headers.get('authorization') ?? '');
+}
+
+function unauthorized() {
+  return HttpResponse.json({ message: 'Unauthorized' }, { status: 401 });
+}
+
+function asJson(r: MockReply) {
+  return HttpResponse.json(r.body as object, { status: r.status, headers: r.headers });
+}

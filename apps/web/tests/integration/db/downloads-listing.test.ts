@@ -31,11 +31,11 @@ describe('downloads listing helpers', () => {
       sizeBytes: 0,
       publishedAt: new Date(),
     });
-    await insertDownload({ releaseId, qbtHash: 'h1', status: 'queued' });
-    await insertDownload({ releaseId, qbtHash: 'h2', status: 'imported' });
-    await insertDownload({ releaseId, qbtHash: 'h3', status: 'failed' });
+    await insertDownload({ releaseId, client: 'qbittorrent', clientRef: 'h1', status: 'queued' });
+    await insertDownload({ releaseId, client: 'qbittorrent', clientRef: 'h2', status: 'imported' });
+    await insertDownload({ releaseId, client: 'qbittorrent', clientRef: 'h3', status: 'failed' });
     const pending = await listPendingDownloads();
-    expect(pending.map((d) => d.qbtHash).sort()).toEqual(['h1']);
+    expect(pending.map((d) => d.clientRef).sort()).toEqual(['h1']);
   });
 
   it('listDownloadsByRelease returns all for that release', async () => {
@@ -51,8 +51,8 @@ describe('downloads listing helpers', () => {
       sizeBytes: 0,
       publishedAt: new Date(),
     });
-    await insertDownload({ releaseId, qbtHash: 'h1' });
-    await insertDownload({ releaseId, qbtHash: 'h2' });
+    await insertDownload({ releaseId, client: 'qbittorrent', clientRef: 'h1' });
+    await insertDownload({ releaseId, client: 'qbittorrent', clientRef: 'h2' });
     const list = await listDownloadsByRelease(releaseId);
     expect(list).toHaveLength(2);
   });

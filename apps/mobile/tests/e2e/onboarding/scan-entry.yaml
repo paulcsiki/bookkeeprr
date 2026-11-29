@@ -1,0 +1,27 @@
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+---
+# Camera scanning cannot be driven on a device, so this asserts chrome only:
+# the Welcome fork, the scanner screen and its "Where's the code?" sheet.
+- launchApp: { clearState: true, permissions: { all: 'allow' } }
+- assertVisible: { id: 'btn-scan-qr' }
+- assertVisible: { id: 'btn-get-started' }
+- tapOn: { id: 'btn-scan-qr' }
+# The full-bleed camera view hides the screen root from iOS accessibility;
+# assert its chrome instead.
+- assertVisible: { id: 'btn-scanner-help' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: onb-19-scanner
+- tapOn: { id: 'btn-scanner-help' }
+- extendedWaitUntil:
+    visible: 'Find the code on the web'
+    timeout: 10000
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: onb-20-scanner-help
+- tapOn: { id: 'btn-scanner-help-done' }
+- tapOn: { id: 'btn-scanner-back' }
+- assertVisible: { id: 'screen-welcome' }
+- tapOn: { id: 'btn-scan-qr' }
+- tapOn: { id: 'btn-scanner-manual' }
+- assertVisible: { id: 'screen-server-url' }

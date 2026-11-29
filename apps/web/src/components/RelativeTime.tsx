@@ -37,19 +37,25 @@ type Props = {
   /** ISO string, epoch ms, or Date. */
   date: string | number | Date;
   className?: string;
+  /** Formats the exact time for the tooltip; keep it stable (module scope). Defaults to the locale format. */
+  formatExact?: (d: Date) => string;
 };
 
-export function RelativeTime({ date, className }: Props): React.JSX.Element {
+export function RelativeTime({ date, className, formatExact }: Props): React.JSX.Element {
   const iso = new Date(date).toISOString();
   const [text, setText] = useState<{ rel: string; exact: string }>({ rel: '', exact: iso });
 
   useEffect(() => {
     const d = new Date(date);
-    const update = (): void => setText({ rel: relativeLabel(d, new Date()), exact: d.toLocaleString() });
+    const update = (): void =>
+      setText({
+        rel: relativeLabel(d, new Date()),
+        exact: formatExact ? formatExact(d) : d.toLocaleString(),
+      });
     update();
     const id = setInterval(update, 60_000);
     return () => clearInterval(id);
-  }, [date]);
+  }, [date, formatExact]);
 
   return (
     <time dateTime={iso} title={text.exact} className={className} suppressHydrationWarning>

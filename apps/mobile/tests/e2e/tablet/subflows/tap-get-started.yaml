@@ -1,0 +1,17 @@
+appId: com.bookkeeprr.app
+# Welcome -> server address. The first tap after a cold Metro bundle can land
+# before the screen handles presses: tap again while the screen did not move.
+---
+- tapOn: { id: 'btn-get-started' }
+- extendedWaitUntil:
+    visible: { id: 'screen-server-url' }
+    timeout: 5000
+    optional: true
+- runFlow:
+    when:
+      visible: { id: 'btn-get-started' }
+    commands:
+      - tapOn: { id: 'btn-get-started' }
+- extendedWaitUntil:
+    visible: { id: 'screen-server-url' }
+    timeout: 10000

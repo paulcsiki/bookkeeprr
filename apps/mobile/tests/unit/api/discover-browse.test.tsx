@@ -94,9 +94,7 @@ const MOCK_BROWSE_RESPONSE = {
 describe('useDiscoverBrowse', () => {
   beforeEach(() => {
     server.use(
-      http.get('https://srv/api/discover/browse', () =>
-        HttpResponse.json(MOCK_BROWSE_RESPONSE),
-      ),
+      http.get('https://srv/api/discover/browse', () => HttpResponse.json(MOCK_BROWSE_RESPONSE)),
     );
   });
 
@@ -132,5 +130,30 @@ describe('useDiscoverBrowse', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     const trendingRow = result.current.data?.rows.find((r) => r.id === 'trending');
     expect(trendingRow?.items[0]?.coverUrl).toBe('https://example.com/cover.jpg');
+  });
+
+  it('defaults providerErrors to [] on servers that omit them', async () => {
+    const { result } = await renderHook(() => useDiscoverBrowse(), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data?.providerErrors).toEqual([]);
+  });
+
+  it('sends the provider filter and parses providerErrors', async () => {
+    let seen = '';
+    server.use(
+      http.get('https://srv/api/discover/browse', ({ request }) => {
+        seen = new URL(request.url).search;
+        return HttpResponse.json({
+          rows: [],
+          providerErrors: [{ provider: 'anilist', contentType: 'manga', message: '429' }],
+        });
+      }),
+    );
+    const { result } = await renderHook(() => useDiscoverBrowse('novel', 'anilist'), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(seen).toBe('?contentType=light_novel&provider=anilist');
+    expect(result.current.data?.providerErrors).toEqual([
+      { provider: 'anilist', contentType: 'manga', message: '429' },
+    ]);
   });
 });

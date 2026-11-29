@@ -40,7 +40,12 @@ beforeEach(async () => {
   // status 'importing' (not 'imported') so the idempotency early-return does NOT
   // fire — this reproduces the duplicate-job path where import.ts already
   // clobbered the status to 'importing' before importDownload ran.
-  downloadId = await insertDownload({ releaseId, qbtHash: 'gonehash', status: 'importing' });
+  downloadId = await insertDownload({
+    releaseId,
+    client: 'qbittorrent',
+    clientRef: 'gonehash',
+    status: 'importing',
+  });
   await qbtConnectionSetting.set({
     host: 'x',
     port: 1,
@@ -106,6 +111,6 @@ describe('importDownload — torrent already gone', () => {
 
   it('throws when the torrent is gone and nothing was ever imported', async () => {
     mockQbtTorrentGone();
-    await expect(importDownload(downloadId)).rejects.toThrow(/not found in qbt/);
+    await expect(importDownload(downloadId)).rejects.toThrow(/not found in qBittorrent/);
   });
 });

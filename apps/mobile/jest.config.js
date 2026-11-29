@@ -9,7 +9,21 @@
 // RNTL_SKIP_DEPS_CHECK bypasses the strict version check; functionality
 // is unaffected.
 process.env.RNTL_SKIP_DEPS_CHECK = '1';
+const path = require('path');
+
+// @react-native/jest-preset maps `^react-native($|/.*)` to
+// `require.resolve('react-native')` evaluated from ITS OWN folder. It does not
+// declare react-native as a dependency, so under pnpm that lookup falls through
+// to the hidden hoist (node_modules/.pnpm/node_modules/react-native). The
+// workspace has two react-native instances (ours with react 19.2.3, and the one
+// apps/web's @stoplight/elements pulls in with react 19.3.1), and which one the
+// hoist points at depends on install history. When it picks the web copy, every
+// RN component renders with a second React ("Cannot read properties of null
+// (reading 'useRef')"). Resolve react-native from this package instead, so the
+// mapping always targets the copy apps/mobile depends on.
+const reactNativeDir = path.dirname(require.resolve('react-native/package.json'));
 const sharedModuleNameMapper = {
+  '^react-native($|/.*)': `${reactNativeDir}/$1`,
   '^@/(.*)$': '<rootDir>/src/$1',
 };
 
@@ -35,6 +49,13 @@ const extraTransform = {
   '\\.m?[jt]sx?$': babelJestEntry,
 };
 
+// Keep Jest's transform cache in the project (not /tmp) so GitLab CI can carry
+// it between runs (see the test:mobile cache in .gitlab/ci/). The
+// transformIgnorePatterns above send most of node_modules/.pnpm through Babel,
+// so a cold cache made the first test in some suites blow its timeout on the
+// slower CI runners.
+const cacheDirectory = '<rootDir>/.jest-cache';
+
 const moduleFileExtensions = [
   ...(rnPreset.moduleFileExtensions ?? ['js', 'jsx', 'ts', 'tsx', 'json', 'node']),
   'mjs',
@@ -43,6 +64,7 @@ const moduleFileExtensions = [
 
 module.exports = {
   preset: 'react-native',
+  cacheDirectory,
   projects: [
     {
       preset: 'react-native',
@@ -54,6 +76,7 @@ module.exports = {
       transformIgnorePatterns,
       transform: extraTransform,
       moduleFileExtensions,
+      cacheDirectory,
     },
     {
       preset: 'react-native',
@@ -65,6 +88,7 @@ module.exports = {
       transformIgnorePatterns,
       transform: extraTransform,
       moduleFileExtensions,
+      cacheDirectory,
     },
   ],
   collectCoverageFrom: ['src/**/*.{ts,tsx}', '!src/**/*.d.ts'],

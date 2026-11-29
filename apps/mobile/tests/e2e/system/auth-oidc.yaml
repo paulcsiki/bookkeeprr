@@ -14,14 +14,30 @@ env:
 ---
 - runFlow: { file: ../onboarding/connected-real-server.yaml }
 # connected-real-server lands on the library grid; jump to Settings.
-- tapOn: { text: 'Settings' }
+- tapOn: { id: 'tab-settings' }
 - assertVisible: { id: 'screen-settings' }
 - scrollUntilVisible:
     element: { id: 'row-auth' }
     centerElement: true
 - tapOn: { id: 'row-auth' }
-- assertVisible: { id: 'oidc-issuer' }
+- assertVisible: { id: 'screen-auth' }
+# The OpenID Connect fields only show while it is switched on.
+- runFlow:
+    when:
+      notVisible: { id: 'oidc-issuer' }
+    commands:
+      - scrollUntilVisible:
+          element: { id: 'oidc-enabled' }
+          centerElement: true
+      - tapOn: { id: 'oidc-enabled' }
+- scrollUntilVisible:
+    element: { id: 'oidc-issuer' }
+    centerElement: true
 - tapOn: { id: 'oidc-issuer' }
 - inputText: 'https://auth.example.com/'
-- tapOn: { id: 'oidc-save' }
-- assertVisible: { id: 'oidc-saved' }
+- hideKeyboard
+# One floating save bar saves every card that changed.
+- assertVisible: { id: 'save-bar' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'save-bar-save' }
+- assertVisible: 'Sign-in settings saved'

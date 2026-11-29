@@ -22,7 +22,9 @@ jest.mock('@/auth/token-store', () => ({
 }));
 
 function wrapper({ children }: { children: ReactNode }) {
-  const qc = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } });
+  const qc = new QueryClient({
+    defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
+  });
   return (
     <AuthProvider>
       <QueryClientProvider client={qc}>{children}</QueryClientProvider>

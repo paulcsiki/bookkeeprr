@@ -1,12 +1,11 @@
 import {
-  UserCircle,
-  Lock,
+  UserRound,
   ShieldCheck,
   MonitorSmartphone,
   KeyRound,
+  Bot,
+  Palette,
   Bell,
-  Sun,
-  AlertOctagon,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -16,16 +15,15 @@ export type AccountNavItem = {
   icon: LucideIcon;
 };
 
-/** Flat left-rail nav for the account shell. Order = display order. */
+/** Left-rail nav for the account pages. Order = display order. */
 export const ACCOUNT_NAV: AccountNavItem[] = [
-  { href: '/account/profile', label: 'Profile', icon: UserCircle },
-  { href: '/account/security', label: 'Security', icon: Lock },
-  { href: '/account/two-factor', label: 'Two-Factor', icon: ShieldCheck },
-  { href: '/account/sessions', label: 'Sessions', icon: MonitorSmartphone },
-  { href: '/account/api-keys', label: 'API Keys', icon: KeyRound },
+  { href: '/account/profile', label: 'Profile', icon: UserRound },
+  { href: '/account/security', label: 'Sign-in & security', icon: ShieldCheck },
+  { href: '/account/devices', label: 'Devices', icon: MonitorSmartphone },
   { href: '/account/notifications', label: 'Notifications', icon: Bell },
-  { href: '/account/appearance', label: 'Appearance', icon: Sun },
-  { href: '/account/danger', label: 'Danger Zone', icon: AlertOctagon },
+  { href: '/account/api-keys', label: 'API keys', icon: KeyRound },
+  { href: '/account/ai-agents', label: 'AI agents', icon: Bot },
+  { href: '/account/appearance', label: 'Appearance', icon: Palette },
 ];
 
 /** Flat href → label lookup for breadcrumbs / titles. */

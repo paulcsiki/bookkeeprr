@@ -45,7 +45,14 @@ const WAIT_OPTS = { timeout: 5000 } as const;
 
 describe('useGroupMutations', () => {
   it('createGroup({name:"Foo", parentId:null}) sends body with NO parentId key', async () => {
-    const fetchMock = mockFetch({ id: 1, name: 'Foo', parentId: null, path: 'Foo', seriesCount: 0, subgroupCount: 0 });
+    const fetchMock = mockFetch({
+      id: 1,
+      name: 'Foo',
+      parentId: null,
+      path: 'Foo',
+      seriesCount: 0,
+      subgroupCount: 0,
+    });
 
     const { result } = await renderHook(() => useGroupMutations(), { wrapper });
     await waitFor(() => expect(result.current.createGroup).toBeDefined(), WAIT_OPTS);
@@ -62,7 +69,14 @@ describe('useGroupMutations', () => {
   });
 
   it('createGroup({name:"Sub", parentId:3}) sends body with parentId: 3', async () => {
-    const fetchMock = mockFetch({ id: 2, name: 'Sub', parentId: 3, path: 'Root / Sub', seriesCount: 0, subgroupCount: 0 });
+    const fetchMock = mockFetch({
+      id: 2,
+      name: 'Sub',
+      parentId: 3,
+      path: 'Root / Sub',
+      seriesCount: 0,
+      subgroupCount: 0,
+    });
 
     const { result } = await renderHook(() => useGroupMutations(), { wrapper });
     await waitFor(() => expect(result.current.createGroup).toBeDefined(), WAIT_OPTS);

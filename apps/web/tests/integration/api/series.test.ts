@@ -13,9 +13,10 @@ import {
   PATCH as singlePatch,
   DELETE as singleDel,
 } from '@/app/api/series/[id]/route.js';
-import { enqueueJob } from '@/server/db/jobs.js';
+import { enqueueJob, listJobsByKind } from '@/server/db/jobs.js';
 import { expectShape } from '../../helpers/assert-spec';
 import {
+  SeriesConflictResponse,
   SeriesCreateResponse,
   SeriesDetailResponse,
   SeriesListResponse,
@@ -24,15 +25,27 @@ import {
 } from '@/server/openapi/schemas/series';
 import { ErrorResponse } from '@/server/openapi/schemas/common';
 import { createGroup } from '@/server/db/library-groups';
+import { insertUser } from '@/server/db/users';
+import { createSession } from '@/server/db/sessions';
 
 let tmp: string;
 let qpId: number;
+/** PATCH / DELETE /api/series/{id} are admin-only. */
+let adminCookie: string;
 
 beforeEach(async () => {
   tmp = mkdtempSync(join(tmpdir(), 'bk-api-'));
   process.env.BOOKKEEPRR_DB_PATH = join(tmp, 'test.db');
   migrate(getDb(), { migrationsFolder: './drizzle' });
   qpId = await seedDefaultQualityProfile();
+  const admin = await insertUser({
+    username: 'admin',
+    passwordHash: 'x',
+    role: 'admin',
+    mustChangePassword: false,
+  });
+  const session = await createSession({ userId: admin.id, userAgent: null, ipAddress: null });
+  adminCookie = `bookkeeprr_session=${session.token}`;
 });
 afterEach(() => {
   closeDb();
@@ -50,9 +63,11 @@ function reqJson(method: string, body?: unknown): Request {
 function reqIdJson(id: number, method: string, body?: unknown): NextRequest {
   // NextRequest (not bare Request) so the GET handler's requireUserId() can read
   // cookies. Unauthenticated here → userId null → empty read states.
+  // PATCH / DELETE are admin-only, so those carry an admin session.
+  const auth: Record<string, string> = method === 'GET' ? {} : { cookie: adminCookie };
   return new NextRequest(`http://localhost/api/series/${id}`, {
     method,
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...auth },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
@@ -110,7 +125,12 @@ describe('/api/series', () => {
 
   it('GET /[id] returns each volume cover proxied through /api/img', async () => {
     const create = await listPost(
-      reqJson('POST', { anilistId: 3, status: 'releasing', rootPath: '/x', qualityProfileId: qpId }),
+      reqJson('POST', {
+        anilistId: 3,
+        status: 'releasing',
+        rootPath: '/x',
+        qualityProfileId: qpId,
+      }),
     );
     const { id } = await create.json();
     const { insertVolume } = await import('@/server/db/volumes.js');
@@ -160,6 +180,93 @@ describe('/api/series', () => {
     expect((await res.json()).monitoring).toBe('missing');
   });
 
+  it('PATCH coerces missing -> all and future -> none for single books', async () => {
+    const create = await listPost(
+      reqJson('POST', {
+        contentType: 'audiobook',
+        title: 'Single',
+        author: 'A',
+        qualityProfileId: qpId,
+      }),
+    );
+    const { id } = (await create.json()) as { id: number };
+    const p = (monitoring: string) =>
+      singlePatch(reqIdJson(id, 'PATCH', { monitoring }), {
+        params: Promise.resolve({ id: String(id) }),
+      });
+    expect((await (await p('future')).json()).monitoring).toBe('none');
+    expect((await (await p('missing')).json()).monitoring).toBe('all');
+  });
+
+  it('PATCH monitoring clears an automatic monitoring switch', async () => {
+    const id = await insertSeries({
+      contentType: 'manga',
+      titleEnglish: 'Auto',
+      status: 'finished',
+      rootPath: '/m/auto',
+      qualityProfileId: qpId,
+      monitoring: 'none',
+    });
+    getDb()
+      .$client.prepare('UPDATE series SET monitoring_auto_disabled_at = ? WHERE id = ?')
+      .run(Date.now(), id);
+    const res = await singlePatch(reqIdJson(id, 'PATCH', { monitoring: 'all' }), {
+      params: Promise.resolve({ id: String(id) }),
+    });
+    const body = await expectShape(SeriesRow, res, 'PATCH /api/series/{id}');
+    expect(body.monitoringAutoDisabledAt).toBeNull();
+  });
+
+  describe('PATCH monitoring change queues the release search', () => {
+    async function seed(monitoring: 'future' | 'all' | 'none'): Promise<number> {
+      const create = await listPost(
+        reqJson('POST', {
+          anilistId: 70,
+          status: 'releasing',
+          rootPath: '/x',
+          qualityProfileId: qpId,
+        }),
+      );
+      const { id } = await create.json();
+      await singlePatch(reqIdJson(id, 'PATCH', { monitoring }), {
+        params: Promise.resolve({ id: String(id) }),
+      });
+      // Start from a clean queue so only the PATCH under test counts.
+      getDb().$client.prepare(`DELETE FROM jobs WHERE kind = 'series_release_search'`).run();
+      return id;
+    }
+    const patch = (id: number, body: unknown) =>
+      singlePatch(reqIdJson(id, 'PATCH', body), { params: Promise.resolve({ id: String(id) }) });
+    const searches = async () => (await listJobsByKind('series_release_search')).length;
+
+    it('future -> all enqueues exactly one search (and dedupes a repeat)', async () => {
+      const id = await seed('future');
+      expect((await patch(id, { monitoring: 'all' })).status).toBe(200);
+      expect(await searches()).toBe(1);
+      await patch(id, { monitoring: 'future' });
+      await patch(id, { monitoring: 'all' });
+      expect(await searches()).toBe(1);
+    });
+
+    it('a title-only PATCH enqueues nothing', async () => {
+      const id = await seed('all');
+      await patch(id, { titleEnglish: 'Renamed' });
+      expect(await searches()).toBe(0);
+    });
+
+    it('a PATCH that keeps the same monitoring enqueues nothing', async () => {
+      const id = await seed('all');
+      await patch(id, { monitoring: 'all' });
+      expect(await searches()).toBe(0);
+    });
+
+    it('a change to none enqueues nothing', async () => {
+      const id = await seed('all');
+      await patch(id, { monitoring: 'none' });
+      expect(await searches()).toBe(0);
+    });
+  });
+
   it('PATCH rejects immutable fields', async () => {
     const create = await listPost(
       reqJson('POST', {
@@ -195,7 +302,93 @@ describe('/api/series', () => {
       }),
     );
     expect(res.status).toBe(409);
-    await expectShape(ErrorResponse, res, 'POST /api/series');
+    await expectShape(SeriesConflictResponse, res, 'POST /api/series');
+  });
+
+  it('POST 409 names the existing series id', async () => {
+    const first = await listPost(
+      reqJson('POST', {
+        contentType: 'audiobook',
+        asin: 'B0DUPE0001',
+        title: 'Dupe',
+        author: 'A',
+        qualityProfileId: qpId,
+      }),
+    );
+    const { id } = (await first.json()) as { id: number };
+    const res = await listPost(
+      reqJson('POST', {
+        contentType: 'audiobook',
+        asin: 'B0DUPE0001',
+        title: 'Dupe again',
+        author: 'A',
+        qualityProfileId: qpId,
+      }),
+    );
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { error: string; id?: number };
+    expect(body.error).toBe('series already exists');
+    expect(body.id).toBe(id);
+  });
+
+  describe('POST 409 for identities without a unique index', () => {
+    async function twice(body: Record<string, unknown>, second?: Record<string, unknown>) {
+      const first = await listPost(reqJson('POST', { qualityProfileId: qpId, ...body }));
+      expect(first.status).toBe(201);
+      const { id } = (await first.json()) as { id: number };
+      const res = await listPost(reqJson('POST', { qualityProfileId: qpId, ...(second ?? body) }));
+      return { id, res };
+    }
+
+    it('MangaDex-only manga', async () => {
+      const { id, res } = await twice({
+        contentType: 'manga',
+        mangadexId: 'md-dupe',
+        titleEnglish: 'Md',
+        status: 'releasing',
+      });
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { id: number }).id).toBe(id);
+    });
+
+    it('NovelUpdates-only light novel', async () => {
+      // Different AniList ids, same NovelUpdates slug (an AniList id avoids the
+      // create-time NovelUpdates scrape).
+      const { id, res } = await twice(
+        {
+          contentType: 'light_novel',
+          anilistId: 801,
+          novelUpdatesSlug: 'nu-dupe',
+          titleEnglish: 'N',
+        },
+        {
+          contentType: 'light_novel',
+          anilistId: 802,
+          novelUpdatesSlug: 'nu-dupe',
+          titleEnglish: 'N',
+        },
+      );
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { id: number }).id).toBe(id);
+    });
+
+    it('audiobook without ASIN by title + author (case-insensitive)', async () => {
+      const { id, res } = await twice(
+        { contentType: 'audiobook', title: 'Quiet Book', author: 'Jane Doe' },
+        { contentType: 'audiobook', title: 'quiet book ', author: 'JANE DOE' },
+      );
+      expect(res.status).toBe(409);
+      await expectShape(SeriesConflictResponse, res, 'POST /api/series');
+      void id;
+    });
+
+    it('allows a same-title audiobook by another author', async () => {
+      const { res } = await twice(
+        { contentType: 'audiobook', title: 'Shared Title', author: 'A' },
+        { contentType: 'audiobook', title: 'Shared Title', author: 'B' },
+      );
+      expect(res.status).toBe(201);
+    });
   });
 
   it('POST 422 on bad qualityProfileId', async () => {
@@ -337,7 +530,12 @@ describe('/api/series — library groups', () => {
   it('PATCH {groupId} moves the series into the group', async () => {
     const { leafId } = await seedNestedGroup();
     const create = await listPost(
-      reqJson('POST', { anilistId: 103, status: 'releasing', rootPath: '/x', qualityProfileId: qpId }),
+      reqJson('POST', {
+        anilistId: 103,
+        status: 'releasing',
+        rootPath: '/x',
+        qualityProfileId: qpId,
+      }),
     );
     const { id } = await create.json();
     const res = await singlePatch(reqIdJson(id, 'PATCH', { groupId: leafId }), {
@@ -376,7 +574,12 @@ describe('/api/series — library groups', () => {
 
   it('PATCH with unknown groupId → 422 (no fields applied)', async () => {
     const create = await listPost(
-      reqJson('POST', { anilistId: 105, status: 'releasing', rootPath: '/x', qualityProfileId: qpId }),
+      reqJson('POST', {
+        anilistId: 105,
+        status: 'releasing',
+        rootPath: '/x',
+        qualityProfileId: qpId,
+      }),
     );
     const { id } = await create.json();
     const res = await singlePatch(reqIdJson(id, 'PATCH', { groupId: 9999 }), {
@@ -472,6 +675,51 @@ describe('POST /api/series — content-type', () => {
     expect(res.status).toBeLessThan(400);
   });
 
+  it('derives an ebook root path under the configured media root', async () => {
+    const prev = process.env.BOOKKEEPRR_MEDIA_ROOT;
+    process.env.BOOKKEEPRR_MEDIA_ROOT = '/data';
+    try {
+      const res = await listPost(
+        reqJson('POST', {
+          contentType: 'ebook',
+          flow: 'single',
+          olid: 'OL123W',
+          title: 'Dune',
+          author: 'Frank Herbert',
+          qualityProfileId: qpId,
+        }),
+      );
+      expect(res.status).toBe(201);
+      const body = (await res.json()) as { id: number };
+      const row = await getSeries(body.id);
+      expect(row?.rootPath).toBe('/data/books/Frank Herbert/Dune');
+    } finally {
+      if (prev === undefined) delete process.env.BOOKKEEPRR_MEDIA_ROOT;
+      else process.env.BOOKKEEPRR_MEDIA_ROOT = prev;
+    }
+  });
+
+  it('derives a manga root under the per-type library root when none is sent', async () => {
+    const { contentTypePathsSetting } = await import('@/server/db/settings/library');
+    const current = await contentTypePathsSetting.get();
+    await contentTypePathsSetting.set({
+      ...current,
+      manga: { libraryRoot: '/mnt/manga', qbtCategory: '' },
+    });
+    const res = await listPost(
+      reqJson('POST', {
+        contentType: 'manga',
+        anilistId: 9911,
+        titleEnglish: 'Berserk',
+        status: 'releasing',
+        qualityProfileId: qpId,
+      }),
+    );
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { rootPath: string };
+    expect(body.rootPath).toBe('/mnt/manga/Berserk');
+  });
+
   it('rejects unknown contentType with 400', async () => {
     const res = await listPost(
       reqJson('POST', {
@@ -483,5 +731,80 @@ describe('POST /api/series — content-type', () => {
       }),
     );
     expect(res.status).toBe(400);
+  });
+});
+
+describe('members manage the series they added', () => {
+  async function member(name: string): Promise<string> {
+    const u = await insertUser({
+      username: name,
+      passwordHash: 'x',
+      role: 'user',
+      mustChangePassword: false,
+    });
+    const s = await createSession({ userId: u.id, userAgent: null, ipAddress: null });
+    return `bookkeeprr_session=${s.token}`;
+  }
+  function withCookie(url: string, method: string, cookie: string, body?: unknown): NextRequest {
+    return new NextRequest(url, {
+      method,
+      headers: { 'content-type': 'application/json', cookie },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  }
+  const p = (id: number) => ({ params: Promise.resolve({ id: String(id) }) });
+
+  it('the adder may PATCH, refresh and DELETE; another member gets 403', async () => {
+    const alice = await member('alice');
+    const bob = await member('bob');
+    const create = await listPost(
+      withCookie('http://localhost/api/series', 'POST', alice, {
+        contentType: 'audiobook',
+        title: 'Alice Book',
+        author: 'A',
+        qualityProfileId: qpId,
+      }),
+    );
+    expect(create.status).toBe(201);
+    const row = (await create.json()) as { id: number; addedByUserId: number | null };
+    expect(row.addedByUserId).toBeTypeOf('number');
+    const url = `http://localhost/api/series/${row.id}`;
+
+    const bobPatch = await singlePatch(
+      withCookie(url, 'PATCH', bob, { monitoring: 'none' }),
+      p(row.id),
+    );
+    expect(bobPatch.status).toBe(403);
+
+    const alicePatch = await singlePatch(
+      withCookie(url, 'PATCH', alice, { monitoring: 'none' }),
+      p(row.id),
+    );
+    expect(alicePatch.status).toBe(200);
+
+    const { POST: refresh } = await import('@/app/api/series/[id]/refresh-metadata/route');
+    const r = await refresh(withCookie(`${url}/refresh-metadata`, 'POST', alice), p(row.id));
+    expect(r.status).toBe(202);
+
+    const bobDel = await singleDel(withCookie(url, 'DELETE', bob), p(row.id));
+    expect(bobDel.status).toBe(403);
+    const aliceDel = await singleDel(withCookie(url, 'DELETE', alice), p(row.id));
+    expect(aliceDel.status).toBeLessThan(300);
+  });
+
+  it('a series without an adder stays admin only', async () => {
+    const carol = await member('carol');
+    const id = await insertSeries({
+      contentType: 'manga',
+      titleEnglish: 'Legacy',
+      status: 'releasing',
+      rootPath: '/m/legacy',
+      qualityProfileId: qpId,
+    });
+    const res = await singlePatch(
+      withCookie(`http://localhost/api/series/${id}`, 'PATCH', carol, { monitoring: 'none' }),
+      p(id),
+    );
+    expect(res.status).toBe(403);
   });
 });

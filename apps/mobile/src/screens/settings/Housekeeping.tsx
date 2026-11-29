@@ -1,238 +1,246 @@
-import { useState } from 'react';
-import { View, Text, ScrollView, Pressable } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
-import { ArrowLeft } from 'lucide-react-native';
-import { ScreenContainer } from '@/components/ScreenContainer';
-import { Button } from '@/components/Button';
-import { TextField } from '@/components/TextField';
-import { InlineAlert } from '@/components/InlineAlert';
-import { useTokens } from '@/theme/ThemeProvider';
-import { text } from '@/theme/typography';
-import {
-  useMe,
-  useHousekeeping,
-  useSaveHousekeeping,
-  type HousekeepingSection,
-  type SectionBody,
-} from '@/api/hooks';
+import { useEffect } from 'react';
+import { View } from 'react-native';
+import { Play } from 'lucide-react-native';
+import { Button, Card, Lead, NumberStepper, SaveBar, toast, useDirty } from '@/components/kit';
+import { apiErrorMessage } from '@/api/error-message';
+import { useHousekeeping, useRunHousekeeping, useSaveHousekeeping } from '@/api/hooks';
 import type { HousekeepingOverview } from '@/api/schemas';
-import { parseIntInRange } from '@/lib/parse-int-range';
+import { LibraryPage } from '@/features/settings/library/LibraryPage';
+import { SettingsQueryState } from '@/features/settings/SettingsQueryState';
 import { useIsOnline, useOnlineGate } from '@/features/system/online';
-import { SettingsOfflineState } from '@/features/settings/SettingsOfflineState';
 
-// ── Section descriptors ───────────────────────────────────────────────────────
-// Each section maps to a per-section PATCH route and two numeric fields with
-// server-validated ranges (mirrors the web housekeeping route schemas).
-interface FieldDef {
-  key: string;
-  label: string;
-  min: number;
-  max: number;
-}
-interface SectionDef {
-  section: HousekeepingSection;
-  title: string;
-  fields: [FieldDef, FieldDef];
+interface Draft {
+  daily: number;
+  monthly: number;
+  done: number;
+  failed: number;
+  audit: number;
+  logs: number;
+  best: number;
+  forget: number;
 }
 
-const SECTIONS: SectionDef[] = [
-  {
-    section: 'jobs',
-    title: 'Job retention',
-    fields: [
-      { key: 'terminalDays', label: 'Completed/cancelled job days', min: 1, max: 3650 },
-      { key: 'errorDays', label: 'Failed job days', min: 1, max: 3650 },
-    ],
-  },
-  {
-    section: 'backups',
-    title: 'Backup retention',
-    fields: [
-      { key: 'daily', label: 'Daily backups kept', min: 0, max: 365 },
-      { key: 'monthlyDay1', label: 'Monthly (1st) backups kept', min: 0, max: 365 },
-    ],
-  },
-  {
-    section: 'visibility',
-    title: 'Audit & log retention',
-    fields: [
-      { key: 'auditRetentionDays', label: 'Audit event days', min: 1, max: 3650 },
-      { key: 'logRetentionDays', label: 'Log file days', min: 1, max: 365 },
-    ],
-  },
-  {
-    section: 'releases',
-    title: 'Release retention',
-    fields: [
-      { key: 'keepPerSeries', label: 'Releases kept per series', min: 0, max: 10000 },
-      { key: 'olderThanDays', label: 'Prune releases older than (days)', min: 1, max: 3650 },
-    ],
-  },
-];
-
-function SectionTitle({ children }: { children: string }) {
-  const t = useTokens();
-  return (
-    <Text style={[text.displaySm, { color: t.text, marginTop: 22, marginBottom: 10 }]}>
-      {children}
-    </Text>
-  );
-}
-
-// A single section: two numeric fields, per-field validation, per-section dirty
-// tracking, and a Save that PATCHes only this section.
-function HousekeepingSectionForm({
-  def,
-  initial,
-}: {
-  def: SectionDef;
-  initial: HousekeepingOverview[HousekeepingSection];
-}) {
-  const save = useSaveHousekeeping(def.section);
-  const { gate, disabledProps } = useOnlineGate();
-
-  // `initial` is a typed section object (e.g. JobRetention); we read it via a
-  // string key because `def.fields[].key` is a runtime string that maps exactly
-  // to the section's two fields.  The cast to Record<string, number> is safe:
-  // all section types have exclusively numeric values.
-  const initialMap = initial as Record<string, number>;
-
-  const seed = (): Record<string, string> => {
-    const out: Record<string, string> = {};
-    for (const f of def.fields) out[f.key] = String(initialMap[f.key] ?? '');
-    return out;
-  };
-  const [draft, setDraft] = useState<Record<string, string>>(seed);
-
-  // Per-field parse results.
-  const parsed = def.fields.map((f) => ({
-    field: f,
-    result: parseIntInRange(draft[f.key] ?? '', f.min, f.max),
-  }));
-
-  const hasError = parsed.some((p) => !p.result.ok);
-  const dirty = def.fields.some((f) => draft[f.key] !== String(initialMap[f.key] ?? ''));
-
-  const onSave = () => {
-    // Re-validate; bail if any field is invalid (defensive — button is disabled too).
-    const body: Record<string, number> = {};
-    for (const p of parsed) {
-      if (!p.result.ok) return;
-      body[p.field.key] = p.result.value;
-    }
-    // The body keys are the section's two fields exactly; the shape satisfies
-    // SectionBody[S] but cannot be proven without overhauling HousekeepingSectionForm
-    // to a fully generic component keyed on S — narrowing to the union is the
-    // minimal safe cast.
-    save.mutate(body as SectionBody[HousekeepingSection]);
-  };
-
-  return (
-    <View style={{ gap: 12 }}>
-      <SectionTitle>{def.title}</SectionTitle>
-      {def.fields.map((f) => {
-        const r = parseIntInRange(draft[f.key] ?? '', f.min, f.max);
-        return (
-          <TextField
-            key={f.key}
-            testID={`hk-${def.section}-${f.key}`}
-            label={f.label}
-            value={draft[f.key] ?? ''}
-            onChangeText={(next) => setDraft((d) => ({ ...d, [f.key]: next }))}
-            keyboardType="number-pad"
-            {...(r.ok ? { helper: `Range ${f.min}–${f.max}` } : { error: r.error })}
-          />
-        );
-      })}
-      {save.isError ? (
-        <InlineAlert
-          tone="err"
-          body="Couldn't save this section."
-          testID={`hk-${def.section}-save-error`}
-        />
-      ) : null}
-      <Button
-        testID={`hk-${def.section}-save`}
-        label={save.isPending ? 'Saving…' : 'Save'}
-        onPress={gate(onSave)}
-        disabled={!dirty || hasError || save.isPending || disabledProps.disabled}
-      />
-    </View>
-  );
-}
-
-function HousekeepingAdminView() {
-  const t = useTokens();
-  const q = useHousekeeping();
-  const data = q.data;
-  const online = useIsOnline();
-
-  if (!online && q.data === undefined) return <SettingsOfflineState />;
-  if (q.isLoading || data === undefined) {
-    return (
-      <Text style={[text.bodySm, { color: t.textMuted, padding: 24, textAlign: 'center' }]}>
-        Loading…
-      </Text>
-    );
-  }
-  if (q.isError) {
-    return (
-      <View style={{ paddingTop: 8 }}>
-        <InlineAlert
-          tone="err"
-          body="Couldn't load housekeeping settings."
-          testID="housekeeping-load-error"
-        />
-      </View>
-    );
-  }
-
-  return (
-    <ScrollView contentContainerStyle={{ paddingBottom: 48, paddingHorizontal: 4 }}>
-      {SECTIONS.map((def) => (
-        <HousekeepingSectionForm
-          key={def.section}
-          def={def}
-          initial={data[def.section]}
-        />
-      ))}
-    </ScrollView>
-  );
-}
+const seed = (h: HousekeepingOverview): Draft => ({
+  daily: h.backups.daily,
+  monthly: h.backups.monthlyDay1,
+  done: h.jobs.terminalDays,
+  failed: h.jobs.errorDays,
+  audit: h.visibility.auditRetentionDays,
+  logs: h.visibility.logRetentionDays,
+  best: h.releases.keepPerSeries,
+  forget: h.releases.olderThanDays,
+});
 
 export default function Housekeeping() {
-  const t = useTokens();
-  const navigation = useNavigation();
-  const me = useMe();
-  const isAdmin = me.data?.role === 'admin';
+  const online = useIsOnline();
+  const { gate } = useOnlineGate();
+  const q = useHousekeeping();
+  const run = useRunHousekeeping();
+  const saveJobs = useSaveHousekeeping('jobs');
+  const saveBackups = useSaveHousekeeping('backups');
+  const saveVisibility = useSaveHousekeeping('visibility');
+  const saveReleases = useSaveHousekeeping('releases');
+  const saved = q.data ? seed(q.data) : null;
+  const form = useDirty<Draft>(
+    saved ?? {
+      daily: 14,
+      monthly: 12,
+      done: 30,
+      failed: 90,
+      audit: 30,
+      logs: 7,
+      best: 30,
+      forget: 90,
+    },
+  );
+  const { dirty, rebase } = form;
+  const seedKey = saved ? JSON.stringify(saved) : '';
+  useEffect(() => {
+    if (saved && !dirty) rebase(saved);
+    // Re-seed from the server only while the form is clean.
+  }, [seedKey]);
+  const d = form.v;
+  const saving =
+    saveJobs.isPending ||
+    saveBackups.isPending ||
+    saveVisibility.isPending ||
+    saveReleases.isPending;
+
+  const onSave = gate(async () => {
+    if (!saved) return;
+    const changed = (...keys: (keyof Draft)[]) => keys.some((k) => d[k] !== saved[k]);
+    try {
+      // One PATCH per server section; only the sections that changed.
+      if (changed('daily', 'monthly')) {
+        await saveBackups.mutateAsync({ daily: d.daily, monthlyDay1: d.monthly });
+      }
+      if (changed('done', 'failed')) {
+        await saveJobs.mutateAsync({ terminalDays: d.done, errorDays: d.failed });
+      }
+      if (changed('audit', 'logs')) {
+        await saveVisibility.mutateAsync({ auditRetentionDays: d.audit, logRetentionDays: d.logs });
+      }
+      if (changed('best', 'forget')) {
+        await saveReleases.mutateAsync({ keepPerSeries: d.best, olderThanDays: d.forget });
+      }
+      form.commit();
+      toast({ message: 'Housekeeping saved. Applies on the next run.', tone: 'ok' });
+    } catch (e) {
+      toast({ message: apiErrorMessage(e, "Couldn't save housekeeping."), tone: 'err' });
+    }
+  });
+
+  const onRun = gate(async () => {
+    try {
+      await run.mutateAsync();
+      toast({ message: 'Housekeeping finished', tone: 'ok' });
+    } catch (e) {
+      toast({ message: apiErrorMessage(e, 'Housekeeping failed.'), tone: 'err' });
+    }
+  });
+
+  const step = (key: keyof Draft) => (v: number) => form.set({ [key]: Math.round(v) });
 
   return (
-    <ScreenContainer testID="screen-housekeeping">
-      <View
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          paddingTop: 16,
-          paddingBottom: 12,
-          gap: 10,
-        }}
-      >
-        <Pressable testID="btn-back-housekeeping" onPress={() => navigation.goBack()} hitSlop={8}>
-          <ArrowLeft size={22} color={t.text} strokeWidth={1.75} />
-        </Pressable>
-        <Text style={[text.displayMd, { flex: 1, color: t.text }]}>Housekeeping</Text>
-      </View>
-      {me.data !== undefined && !isAdmin ? (
-        <View style={{ paddingHorizontal: 4, paddingTop: 8 }}>
-          <InlineAlert
-            tone="info"
-            body="Housekeeping settings require an administrator account."
-            testID="housekeeping-readonly-note"
+    <LibraryPage
+      title="Housekeeping"
+      testID="screen-housekeeping"
+      readonlyTestID="housekeeping-readonly-note"
+      offlineMessage="Housekeeping settings load again when you reconnect."
+      floating={
+        dirty ? (
+          <SaveBar
+            dirty
+            error={online ? null : 'Reconnect to save'}
+            saving={saving}
+            onDiscard={form.discard}
+            onSave={() => void onSave()}
           />
+        ) : undefined
+      }
+    >
+      <Lead>Takes a database backup and prunes old rows every day at 03:00.</Lead>
+      <View style={{ marginTop: 16 }}>
+        <Button
+          testID="housekeeping-run"
+          label={run.isPending ? 'Running...' : 'Run now'}
+          icon={Play}
+          variant="secondary"
+          size="lg"
+          loading={run.isPending}
+          disabled={!online}
+          onPress={() => void onRun()}
+        />
+      </View>
+      <SettingsQueryState
+        testID="housekeeping"
+        online={online}
+        isLoading={q.isLoading}
+        isError={q.isError}
+        hasData={q.data !== undefined}
+        onRetry={() => void q.refetch()}
+        errorTitle="Couldn't load housekeeping settings"
+        skeletonHeight={300}
+      >
+        <View style={{ gap: 20, marginTop: 20 }}>
+          <Card
+            title="Database backups"
+            desc="Daily snapshots in the config folder. Snapshots from the 1st of each month are kept separately."
+            testID="hk-backups"
+          >
+            <NumberStepper
+              testID="hk-backups-daily"
+              label="Daily backups to keep"
+              unit="days"
+              hint="0 turns daily backups off."
+              value={d.daily}
+              onChange={step('daily')}
+              min={0}
+              max={365}
+            />
+            <NumberStepper
+              testID="hk-backups-monthlyDay1"
+              label="Monthly backups to keep"
+              unit="mo"
+              hint="0 turns them off."
+              value={d.monthly}
+              onChange={step('monthly')}
+              min={0}
+              max={365}
+            />
+          </Card>
+
+          <Card
+            title="History to keep"
+            desc="Older rows and rotated log files are deleted on the next run."
+            testID="hk-history"
+          >
+            <NumberStepper
+              testID="hk-jobs-terminalDays"
+              label="Finished tasks"
+              unit="days"
+              value={d.done}
+              onChange={step('done')}
+              min={1}
+              max={3650}
+            />
+            <NumberStepper
+              testID="hk-jobs-errorDays"
+              label="Failed tasks"
+              unit="days"
+              hint="Kept longer so you can look into problems."
+              value={d.failed}
+              onChange={step('failed')}
+              min={1}
+              max={3650}
+            />
+            <NumberStepper
+              testID="hk-visibility-auditRetentionDays"
+              label="Audit log"
+              unit="days"
+              value={d.audit}
+              onChange={step('audit')}
+              min={1}
+              max={3650}
+            />
+            <NumberStepper
+              testID="hk-visibility-logRetentionDays"
+              label="Log files"
+              unit="days"
+              value={d.logs}
+              onChange={step('logs')}
+              min={1}
+              max={365}
+            />
+          </Card>
+
+          <Card
+            title="Cached releases"
+            desc="Search results bookkeeprr remembers. Releases linked to a download are always kept."
+            testID="hk-releases"
+          >
+            <NumberStepper
+              testID="hk-releases-keepPerSeries"
+              label="Always keep the best"
+              unit="/series"
+              hint="Highest-scored releases per series, whatever their age."
+              value={d.best}
+              onChange={step('best')}
+              min={0}
+              max={10000}
+            />
+            <NumberStepper
+              testID="hk-releases-olderThanDays"
+              label="Forget the rest after"
+              unit="days"
+              value={d.forget}
+              onChange={step('forget')}
+              min={1}
+              max={3650}
+            />
+          </Card>
         </View>
-      ) : isAdmin ? (
-        <HousekeepingAdminView />
-      ) : null}
-    </ScreenContainer>
+      </SettingsQueryState>
+    </LibraryPage>
   );
 }

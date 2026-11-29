@@ -11,7 +11,9 @@ fi
 node /app/apps/web/dist/worker.cjs &
 WORKER_PID=$!
 
-node server.js &
+# server-wrapper.mjs runs server.js after making every request carry the real
+# TCP peer address (x-bookkeeprr-peer); never start server.js directly.
+node server-wrapper.mjs &
 WEB_PID=$!
 
 cleanup() {

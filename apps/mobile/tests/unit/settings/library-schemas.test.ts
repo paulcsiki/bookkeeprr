@@ -161,7 +161,14 @@ describe('JobStatus', () => {
   });
 
   it('accepts all valid status values', () => {
-    const statuses = ['pending', 'running', 'completed', 'failed', 'interrupted', 'cancelled'] as const;
+    const statuses = [
+      'pending',
+      'running',
+      'completed',
+      'failed',
+      'interrupted',
+      'cancelled',
+    ] as const;
     for (const status of statuses) {
       const result = JobStatus.parse({ id: 1, status, error: null });
       expect(result.status).toBe(status);

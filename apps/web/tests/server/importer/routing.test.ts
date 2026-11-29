@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { routeFiles } from '@/server/importer/routing';
-import type { QbtFile } from '@/server/integrations/qbittorrent';
+import type { PayloadFile } from '@/server/download-clients/types';
 import type { ReleaseRow } from '@/server/db/schema';
 
 function release(over: Partial<ReleaseRow>): ReleaseRow {
@@ -25,7 +25,7 @@ function release(over: Partial<ReleaseRow>): ReleaseRow {
   } as ReleaseRow;
 }
 
-const f = (name: string, size = 1_000_000): QbtFile => ({ name, size, progress: 1 });
+const f = (name: string, size = 1_000_000): PayloadFile => ({ name, size });
 
 describe('routeFiles — single target', () => {
   it('routes all archive files to the single target', () => {
@@ -48,6 +48,30 @@ describe('routeFiles — single target', () => {
     const result = routeFiles(r, 'chapter', [f('Series c042 [G].cbz')]);
     expect(result.routed).toHaveLength(1);
     expect(result.routed[0]).toMatchObject({ targetKind: 'chapter', targetNumber: 42 });
+  });
+
+  it('a chapter release into a volume series routes as a chapter, not volume N', () => {
+    const r = release({ targetKind: 'chapter', targetLow: 22, targetHigh: 22 });
+    const result = routeFiles(r, 'volume', [f('Series - Ch. 22.cbz')]);
+    expect(result.routed).toHaveLength(1);
+    expect(result.routed[0]).toMatchObject({ targetKind: 'chapter', targetNumber: 22 });
+  });
+
+  it('a volume release into a volume series still routes as a volume', () => {
+    const r = release({ targetKind: 'volume', targetLow: 3, targetHigh: 3 });
+    const result = routeFiles(r, 'volume', [f('Series v03.cbz')]);
+    expect(result.routed[0]).toMatchObject({ targetKind: 'volume', targetNumber: 3 });
+  });
+});
+
+describe('routeFiles — chapter ranges in a volume series', () => {
+  it('a multi-chapter chapter release routes each file by its parsed chapter', () => {
+    const r = release({ targetKind: 'chapter', targetLow: 21, targetHigh: 22 });
+    const result = routeFiles(r, 'volume', [f('Series c021.cbz'), f('Series c022.cbz')]);
+    expect(result.routed.map((x) => [x.targetKind, x.targetNumber])).toEqual([
+      ['chapter', 21],
+      ['chapter', 22],
+    ]);
   });
 });
 

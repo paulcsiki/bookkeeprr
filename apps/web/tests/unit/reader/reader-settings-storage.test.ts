@@ -115,10 +115,18 @@ describe('corrupt payloads', () => {
     expect(loadReaderSettings('text')).toEqual({});
   });
 
+  it('accepts every font key including book and keeps fit in the text bundle', () => {
+    for (const font of ['book', 'serif', 'sans', 'mono', 'dys']) {
+      expect(sanitizeReaderSettings({ font })).toEqual({ font });
+    }
+    expect(sanitizeReaderSettings({ font: 'dyslexic' })).toEqual({});
+    expect(sanitizeReaderSettings({ fit: 'width' })).toEqual({ fit: 'width' });
+  });
+
   it('drops NaN / Infinity numerics', () => {
-    expect(
-      sanitizeReaderSettings({ brightness: NaN, warmth: Infinity, rate: -Infinity }),
-    ).toEqual({});
+    expect(sanitizeReaderSettings({ brightness: NaN, warmth: Infinity, rate: -Infinity })).toEqual(
+      {},
+    );
   });
 
   it('keeps valid fields next to invalid ones', () => {

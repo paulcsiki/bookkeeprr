@@ -1,5 +1,5 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { readerSecretSetting } from '@/server/db/settings/reader';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { signingKey } from '@/server/auth/signing-secret';
 
 /**
  * Short-lived, scoped auth tokens for EPUB sub-resource requests.
@@ -16,7 +16,8 @@ import { readerSecretSetting } from '@/server/db/settings/reader';
  *
  * The crypto is pure and testable with an injected secret (`signEpubToken` /
  * `verifyEpubTokenWithSecret`); the async wrappers (`mintEpubToken` /
- * `verifyEpubToken`) fetch the persistent secret from settings.
+ * `verifyEpubToken`) use the epub-resource key derived from the app signing
+ * secret (see `@/server/auth/signing-secret`).
  */
 
 /** 1 hour. */
@@ -100,30 +101,16 @@ export function verifyEpubTokenWithSecret(
   return payload.u;
 }
 
-/**
- * Get-or-create the persistent 32-byte HMAC secret. Reads settings key
- * `reader.epub_token_secret`; if absent, generates 32 random bytes, persists
- * them (base64url), and returns the Buffer.
- */
+/** The epub-resource key derived from the app signing secret. */
 export async function getEpubTokenSecret(): Promise<Buffer> {
-  const cfg = await readerSecretSetting.get();
-  if (cfg.epubTokenSecret !== null && cfg.epubTokenSecret.length > 0) {
-    return Buffer.from(cfg.epubTokenSecret, 'base64url');
-  }
-  const secret = randomBytes(32);
-  await readerSecretSetting.set({ epubTokenSecret: secret.toString('base64url') });
-  return secret;
+  return Buffer.from(await signingKey('epub-resource'));
 }
 
 /**
  * Mint a token scoped to `{fileId, userId}`, expiring `EPUB_TOKEN_TTL_MS` after
  * `now`. Async because it fetches the persistent secret.
  */
-export async function mintEpubToken(
-  fileId: number,
-  userId: number,
-  now: number,
-): Promise<string> {
+export async function mintEpubToken(fileId: number, userId: number, now: number): Promise<string> {
   const secret = await getEpubTokenSecret();
   return signEpubToken({ f: fileId, u: userId, e: now + EPUB_TOKEN_TTL_MS }, secret);
 }

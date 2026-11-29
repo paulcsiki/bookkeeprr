@@ -179,6 +179,11 @@ export const IndexerRow = z.object({
     .describe(
       'JSON-encoded per-kind config object. Secrets within (filelist `passkey`, torznab `apiKey`, mam `mamId`) are masked to "".',
     ),
+  secretStored: z
+    .boolean()
+    .describe(
+      "Whether the kind's secret (filelist `passkey`, torznab `apiKey`, mam `mamId`) is stored. Always false for nyaa.",
+    ),
   lastRssAt: z.string().nullable(),
   lastSearchAt: z.string().nullable(),
 });

@@ -55,7 +55,9 @@ describe('matchVolumeEdition', () => {
 
   it('rejects a hit whose title contains CJK characters', () => {
     const hits = [hit({ title: 'うさぎドロップ Vol. 7', coverUrl: 'https://c/7.jpg' })];
-    expect(matchVolumeEdition(hits, { seriesTitles: ['うさぎドロップ'], volumeNumber: 7 })).toBeNull();
+    expect(
+      matchVolumeEdition(hits, { seriesTitles: ['うさぎドロップ'], volumeNumber: 7 }),
+    ).toBeNull();
   });
 
   it('rejects a hit whose title does not contain the series title', () => {
@@ -87,9 +89,14 @@ describe('matchVolumeEdition', () => {
   it('rejects an omnibus / range edition for a single volume', () => {
     const omnibus = [
       hit({ title: 'Bunny Drop Vol. 1-3 Omnibus', coverUrl: 'https://c/omni.jpg' }),
-      hit({ title: 'Fruits Basket Collector’s Edition, Vol. 1 (3-in-1)', coverUrl: 'https://c/3in1.jpg' }),
+      hit({
+        title: 'Fruits Basket Collector’s Edition, Vol. 1 (3-in-1)',
+        coverUrl: 'https://c/3in1.jpg',
+      }),
     ];
-    expect(matchVolumeEdition([omnibus[0]!], { seriesTitles: ['Bunny Drop'], volumeNumber: 1 })).toBeNull();
+    expect(
+      matchVolumeEdition([omnibus[0]!], { seriesTitles: ['Bunny Drop'], volumeNumber: 1 }),
+    ).toBeNull();
     expect(
       matchVolumeEdition([omnibus[1]!], { seriesTitles: ['Fruits Basket'], volumeNumber: 1 }),
     ).toBeNull();

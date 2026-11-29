@@ -1,0 +1,34 @@
+appId: com.bookkeeprr.app
+# Device check (iOS simulator), real server, run by hand: upload a HEIC photo
+# through PHPicker and remove it. Add the photo first:
+#   xcrun simctl addmedia booted photo.heic
+# PHPicker runs out of process; its newest photo is tapped by position.
+---
+- runFlow: { file: subflows/sign-in.yaml }
+- tapOn: { id: 'tab-settings' }
+- tapOn: { id: 'settings-profile-card' }
+- extendedWaitUntil:
+    visible: { id: 'btn-change-photo' }
+    timeout: 15000
+- tapOn: { id: 'btn-change-photo' }
+- extendedWaitUntil:
+    visible: { id: 'never-present' }
+    timeout: 4000
+    optional: true
+- takeScreenshot: avatar-ios-01-picker
+- tapOn: { point: '${typeof BK_TILE !== "undefined" ? BK_TILE : "17%,28%"}' }
+- extendedWaitUntil:
+    visible: { id: 'never-present' }
+    timeout: 3000
+    optional: true
+- takeScreenshot: avatar-ios-02-after-pick
+# The 3 s toast can be gone by now: wait for the photo state instead.
+- extendedWaitUntil:
+    visible: { id: 'btn-remove-photo' }
+    timeout: 30000
+- assertVisible: { id: 'btn-remove-photo' }
+- takeScreenshot: avatar-ios-03-uploaded
+- tapOn: { id: 'btn-remove-photo' }
+- extendedWaitUntil:
+    notVisible: { id: 'btn-remove-photo' }
+    timeout: 20000

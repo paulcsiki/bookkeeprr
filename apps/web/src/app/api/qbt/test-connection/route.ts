@@ -1,9 +1,16 @@
 import { NextResponse } from 'next/server';
+import { zodErrorMessage } from '@/server/util/zod-error';
+import { requireAdmin } from '@/server/auth/require-admin';
 import { QbtTestConnectionBody } from '@/server/openapi/schemas/settings';
 import { qbtConnectionSetting } from '@/server/db/settings/qbt';
-import { testConnection, QbittorrentError } from '@/server/integrations/qbittorrent';
+import { resolveSecret, sameQbtEndpoint } from '@/server/torrent-clients/secrets';
+import { torrentClientSetting } from '@/server/db/settings/torrent-client';
+import { createTorrentClient } from '@/server/torrent-clients';
 
 export async function POST(req: Request): Promise<Response> {
+  const ctx = await requireAdmin(req);
+  if ('status' in ctx) return NextResponse.json({ message: ctx.message }, { status: ctx.status });
+
   let body: unknown;
   try {
     body = await req.json();
@@ -14,19 +21,33 @@ export async function POST(req: Request): Promise<Response> {
   // sends a blank password on a Test when the user didn't re-type it. Fall back
   // to the stored password when blank, but keep the other submitted fields.
   const parsed = QbtTestConnectionBody.safeParse(body);
-  if (!parsed.success) return NextResponse.json({ error: parsed.error.message }, { status: 400 });
+  if (!parsed.success)
+    return NextResponse.json({ error: zodErrorMessage(parsed.error) }, { status: 400 });
 
-  // Fall back to the stored password when the field was left blank. An empty
-  // password is still allowed — qBittorrent can run passwordless (or with auth
-  // bypassed for local subnets) — so we don't reject an empty result.
-  const submitted = parsed.data.password ?? '';
-  const password = submitted.length > 0 ? submitted : (await qbtConnectionSetting.get()).password;
+  // Blank/masked password reuses the stored one only for the stored endpoint.
+  const stored = await qbtConnectionSetting.get();
+  const r = resolveSecret(
+    parsed.data.password,
+    stored.password,
+    sameQbtEndpoint({ ...parsed.data, password: '' }, stored),
+  );
+  if ('reuseRefused' in r) {
+    return NextResponse.json(
+      { error: 'Supply the credential to test a different host' },
+      { status: 400 },
+    );
+  }
+  const password = r.password;
 
+  // Deprecated alias: delegates to the qBittorrent TorrentClient's test.
+  const settings = await torrentClientSetting.get();
   try {
-    await testConnection({ ...parsed.data, password });
+    await createTorrentClient(
+      { ...settings, qbittorrent: { ...parsed.data, password } },
+      'qbittorrent',
+    ).test();
     return NextResponse.json({ ok: true });
   } catch (err) {
-    const message = err instanceof QbittorrentError ? err.message : (err as Error).message;
-    return NextResponse.json({ ok: false, error: message }, { status: 502 });
+    return NextResponse.json({ ok: false, error: (err as Error).message }, { status: 502 });
   }
 }

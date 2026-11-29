@@ -11,10 +11,7 @@ type Props = { current: number; total: number; testID?: string };
 export function StepDots({ current, total, testID }: Props) {
   const t = useTokens();
   return (
-    <View
-      testID={testID}
-      style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}
-    >
+    <View testID={testID} style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
       {Array.from({ length: total }).map((_, i) => {
         const active = i + 1 === current;
         return (

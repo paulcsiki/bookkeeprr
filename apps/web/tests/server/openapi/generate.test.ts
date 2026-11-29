@@ -161,8 +161,7 @@ describe('generateOpenApiDoc — fixture-driven', () => {
     expect(pageSchema).toMatchObject({ minimum: 1 });
     expect(pageSchema).not.toHaveProperty('maximum');
 
-    const props =
-      intOperation.responses['200']!.content['application/json']!.schema.properties;
+    const props = intOperation.responses['200']!.content['application/json']!.schema.properties;
     // total: bare int() loses both synthetic bounds.
     expect(props.total).not.toHaveProperty('minimum');
     expect(props.total).not.toHaveProperty('maximum');
@@ -203,10 +202,7 @@ describe('generateOpenApiDoc — fixture-driven', () => {
       responses: { 200: z.object({ ok: z.boolean() }) },
     };
     const bearerDoc = generateOpenApiDoc([bearerOp]) as Record<string, unknown>;
-    const bearerPaths = bearerDoc.paths as Record<
-      string,
-      Record<string, Record<string, unknown>>
-    >;
+    const bearerPaths = bearerDoc.paths as Record<string, Record<string, Record<string, unknown>>>;
     expect(bearerPaths['/api/widgets/summary']?.['get']?.['security']).toEqual([
       { bearerAuth: [] },
     ]);

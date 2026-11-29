@@ -2,10 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
 import { expectShape } from '../../helpers/assert-spec';
 import { ErrorResponse, MessageResponse } from '@/server/openapi/schemas/common';
-import {
-  AutoGrabConfigResponse,
-  AutoGrabPatchResponse,
-} from '@/server/openapi/schemas/settings';
+import { AutoGrabConfigResponse, AutoGrabPatchResponse } from '@/server/openapi/schemas/settings';
 import { GET, PATCH } from '@/app/api/settings/auto-grab/route';
 import { autoGrabSetting } from '@/server/db/settings/auto-grab';
 import { queryAuditEvents } from '@/server/db/audit';
@@ -74,8 +71,9 @@ describe('GET /api/settings/auto-grab', () => {
     const res = await GET(getReq(await adminCookie()));
     expect(res.status).toBe(200);
     await expectShape(AutoGrabConfigResponse, res, 'GET /api/settings/auto-grab');
-    const body = (await res.json()) as { dryRun: boolean };
+    const body = (await res.json()) as { dryRun: boolean; stallTimeoutMinutes: number };
     expect(body.dryRun).toBe(false);
+    expect(body.stallTimeoutMinutes).toBe(30);
   });
 });
 
@@ -111,5 +109,14 @@ describe('PATCH /api/settings/auto-grab', () => {
     expect(row).toBeDefined();
     const meta = JSON.parse(row!.metadataJson!);
     expect(meta.changedFields).toEqual(['dryRun']);
+  });
+
+  it('stores the stall timeout and rejects values under 5 minutes', async () => {
+    const cookie = await adminCookie();
+    const ok = await PATCH(patchReq(cookie, { stallTimeoutMinutes: 45 }));
+    expect(ok.status).toBe(200);
+    expect((await autoGrabSetting.get()).stallTimeoutMinutes).toBe(45);
+    const bad = await PATCH(patchReq(cookie, { stallTimeoutMinutes: 2 }));
+    expect(bad.status).toBe(422);
   });
 });

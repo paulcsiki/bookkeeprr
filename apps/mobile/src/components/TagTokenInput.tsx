@@ -68,6 +68,7 @@ export function TagTokenInput({ label, value, onChange, placeholder, helper, tes
           </Pressable>
         ))}
         <TextInput
+          disableFullscreenUI
           testID={testID ? `${testID}-input` : undefined}
           value={draft}
           onChangeText={onChangeText}

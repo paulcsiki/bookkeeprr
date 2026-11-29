@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
+import { requestWith, sessionCookie } from '../helpers/sessions';
 import { expectShape } from '../../helpers/assert-spec';
-import { ErrorResponse } from '@/server/openapi/schemas/common';
+import { ErrorResponse, MessageResponse } from '@/server/openapi/schemas/common';
 import {
   ConnectionTestFailureResponse,
   SettingsOkResponse,
@@ -14,13 +15,38 @@ import {
 import { qbtConnectionSetting } from '@/server/db/settings/qbt';
 
 let h: SeedHandle;
+let admin: string;
 beforeEach(async () => {
   h = await seedDb();
+  admin = await sessionCookie('admin');
   __resetQbtForTests();
 });
 afterEach(() => h.cleanup());
 
 describe('POST /api/qbt/test-connection', () => {
+  it('401 without a session', async () => {
+    const res = await POST(
+      requestWith(null, {
+        method: 'POST',
+        body: { host: 'h', port: 1, username: 'u', password: 'p', useHttps: false },
+      }),
+    );
+    expect(res.status).toBe(401);
+    await expectShape(MessageResponse, res, 'POST /api/qbt/test-connection (401)');
+  });
+
+  it('403 for a member', async () => {
+    const member = await sessionCookie('user');
+    const res = await POST(
+      requestWith(member, {
+        method: 'POST',
+        body: { host: 'h', port: 1, username: 'u', password: 'p', useHttps: false },
+      }),
+    );
+    expect(res.status).toBe(403);
+    await expectShape(MessageResponse, res, 'POST /api/qbt/test-connection (403)');
+  });
+
   it('200 on success', async () => {
     __setQbtFetcherForTests(async (url) => {
       if (url.endsWith('/api/v2/auth/login')) {
@@ -36,7 +62,7 @@ describe('POST /api/qbt/test-connection', () => {
     const res = await POST(
       new Request('http://t', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { cookie: admin, 'content-type': 'application/json' },
         body: JSON.stringify({ host: 'h', port: 1, username: 'u', password: 'p', useHttps: false }),
       }),
     );
@@ -56,7 +82,7 @@ describe('POST /api/qbt/test-connection', () => {
     const res = await POST(
       new Request('http://t', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { cookie: admin, 'content-type': 'application/json' },
         body: JSON.stringify({
           host: 'h',
           port: 1,
@@ -74,7 +100,7 @@ describe('POST /api/qbt/test-connection', () => {
     const res = await POST(
       new Request('http://t', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { cookie: admin, 'content-type': 'application/json' },
         body: JSON.stringify({ host: 42 }),
       }),
     );
@@ -106,13 +132,13 @@ describe('POST /api/qbt/test-connection', () => {
     const res = await POST(
       new Request('http://t', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { cookie: admin, 'content-type': 'application/json' },
         body: JSON.stringify({
-          host: 'newhost',
-          port: 1,
+          host: 'old',
+          port: 9999,
           username: 'newuser',
           password: '',
-          useHttps: false,
+          useHttps: true,
         }),
       }),
     );
@@ -127,14 +153,19 @@ describe('POST /api/qbt/test-connection', () => {
     __setQbtFetcherForTests(async (url, init) => {
       if (url.endsWith('/api/v2/auth/login')) {
         loginBody = String((init as { body?: unknown } | undefined)?.body ?? '');
-        return { ok: true, status: 200, headers: { 'set-cookie': 'SID=abc' }, text: async () => 'Ok.' };
+        return {
+          ok: true,
+          status: 200,
+          headers: { 'set-cookie': 'SID=abc' },
+          text: async () => 'Ok.',
+        };
       }
       return { ok: true, status: 200, headers: {}, text: async () => '[]' };
     });
     const res = await POST(
       new Request('http://t', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { cookie: admin, 'content-type': 'application/json' },
         body: JSON.stringify({ host: 'h', port: 1, username: 'u', password: '', useHttps: false }),
       }),
     );

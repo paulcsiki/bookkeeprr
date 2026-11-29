@@ -50,7 +50,7 @@ test.describe('Downloads control endpoints', () => {
     expect(body.ok).toBe(true);
   });
 
-  test('POST /api/downloads/[hash]/pause returns 502 when qBt is not configured', async ({
+  test('POST /api/downloads/[hash]/pause returns 502 when no torrent client is configured', async ({
     page,
   }) => {
     await signIn(page, ADMIN.username, ADMIN.password);
@@ -58,18 +58,16 @@ test.describe('Downloads control endpoints', () => {
     const res = await page.request.post('/api/downloads/deadbeefdeadbeef/pause');
     expect(res.status()).toBe(502);
     const body = (await res.json()) as { message: string };
-    expect(body.message).toMatch(/qBittorrent not configured/i);
+    expect(body.message).toMatch(/no torrent client configured/i);
   });
 
-  test('POST /api/downloads/pause-all returns 502 when qBt is not configured', async ({
-    page,
-  }) => {
+  test('POST /api/downloads/pause-all returns 502 when no torrent client is configured', async ({ page }) => {
     await signIn(page, ADMIN.username, ADMIN.password);
 
     const res = await page.request.post('/api/downloads/pause-all');
     expect(res.status()).toBe(502);
     const body = (await res.json()) as { message: string };
-    expect(body.message).toMatch(/qBittorrent not configured/i);
+    expect(body.message).toMatch(/no torrent client configured/i);
   });
 
   test('DELETE /api/downloads/[hash] + pause-all return ok when qBt is configured', async ({

@@ -8,6 +8,10 @@ export type AutoGrabInput = {
   activeDownloadReleaseIds: Set<number>;
   importedReleaseIds?: Set<number>;
   totalKnownChapters?: number[]; // numberSort values, chapter granularity only
+  /** `future` monitoring floor; defaults to `series.futureFloor` when omitted. */
+  futureFloor?: number | null;
+  /** Volume row numbers of a volume series (they extend the wanted set). */
+  volumeNumbers?: number[];
 };
 
 export type GrabDecision = {
@@ -21,16 +25,38 @@ export function rangeCovers(release: ReleaseRow, target: number): boolean {
   return target >= release.targetLow && target <= release.targetHigh;
 }
 
-function unownedVolumeSet(series: SeriesRow, owned: Set<number>): Set<number> | null {
-  if (
-    series.totalVolumes === null ||
-    series.totalVolumes === undefined ||
-    series.totalVolumes <= 0
-  ) {
-    return null;
+const SINGLE_BOOK_TYPES = new Set(['ebook', 'audiobook', 'light_novel']);
+
+/**
+ * Highest volume a volume series wants: the provider total, the highest volume
+ * row, or the highest volume a stored single-volume release covers, whichever
+ * is larger. Providers often have no total for an ongoing series while volume
+ * rows (covers) and releases already show newer volumes. Batch ranges do not
+ * extend it (a pack can be cross-type or synthetic). A single book (book types
+ * with at most one volume) never widens past its one book.
+ */
+export function wantedVolumeMax(
+  series: Pick<SeriesRow, 'totalVolumes' | 'contentType'>,
+  volumeNumbers: Iterable<number>,
+  releases: Pick<ReleaseRow, 'targetKind' | 'targetLow' | 'targetHigh' | 'rejectedAt'>[],
+): number {
+  const total = series.totalVolumes ?? 0;
+  if (SINGLE_BOOK_TYPES.has(series.contentType) && total <= 1) return total;
+  let max = total;
+  for (const n of volumeNumbers) if (Number.isInteger(n) && n > max) max = n;
+  for (const r of releases) {
+    if (r.targetKind !== 'volume' || r.rejectedAt != null) continue;
+    if (r.targetHigh != null && Number.isInteger(r.targetHigh) && r.targetHigh > max) {
+      max = r.targetHigh;
+    }
   }
+  return max;
+}
+
+function unownedVolumeSet(max: number, owned: Set<number>): Set<number> | null {
+  if (max <= 0) return null;
   const out = new Set<number>();
-  for (let n = 1; n <= series.totalVolumes; n++) {
+  for (let n = 1; n <= max; n++) {
     if (!owned.has(n)) out.add(n);
   }
   return out;
@@ -113,21 +139,46 @@ export function eligibleReleasesFor(series: SeriesRow, releases: ReleaseRow[]): 
   );
 }
 
+/**
+ * Under `future` monitoring a release is eligible only when its whole range is
+ * above the floor (a batch straddling the floor would grab backlog). Other
+ * monitoring modes pass through. A null floor under `future` yields nothing.
+ */
+export function futureEligibleReleases(
+  series: SeriesRow,
+  releases: ReleaseRow[],
+  floor: number | null | undefined,
+): ReleaseRow[] {
+  if (series.monitoring !== 'future') return releases;
+  if (floor === null || floor === undefined) return [];
+  return releases.filter((r) => r.targetLow !== null && r.targetLow > floor);
+}
+
 export function decideGrabs(input: AutoGrabInput): GrabDecision[] {
   const { series, ownedVolumes, ownedChapters, activeDownloadReleaseIds, totalKnownChapters } =
     input;
   const importedReleaseIds = input.importedReleaseIds ?? new Set<number>();
 
+  const floor = input.futureFloor !== undefined ? input.futureFloor : series.futureFloor;
+  if (series.monitoring === 'future' && (floor === null || floor === undefined)) return [];
+
   const unowned =
     series.granularity === 'volume'
-      ? unownedVolumeSet(series, ownedVolumes)
+      ? unownedVolumeSet(
+          wantedVolumeMax(series, input.volumeNumbers ?? [], input.releases),
+          ownedVolumes,
+        )
       : unownedChapterSet(totalKnownChapters, ownedChapters);
-  if (unowned === null || unowned.size === 0) return [];
+  if (unowned === null) return [];
+  if (series.monitoring === 'future') {
+    for (const n of [...unowned]) if (n <= floor!) unowned.delete(n);
+  }
+  if (unowned.size === 0) return [];
 
   // Sort releases by score DESC so highest-scored is always tried first, then
   // apply the single-book guard via the shared eligibleReleasesFor helper.
   const sorted = [...input.releases].sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
-  const releases = eligibleReleasesFor(series, sorted);
+  const releases = futureEligibleReleases(series, eligibleReleasesFor(series, sorted), floor);
 
   // Batch sweep: collect all covering releases, then sort by
   // [withinTotal desc, score desc] for volume series with a known totalVolumes.
@@ -136,9 +187,7 @@ export function decideGrabs(input: AutoGrabInput): GrabDecision[] {
   // avoiding a higher-scored cross-type pack from winning. When totalVolumes is
   // unknown or the series is chapter-granularity, sort by score only.
   const hasKnownTotal =
-    series.granularity === 'volume' &&
-    series.totalVolumes != null &&
-    series.totalVolumes > 0;
+    series.granularity === 'volume' && series.totalVolumes != null && series.totalVolumes > 0;
   const withinTotal = (r: ReleaseRow): boolean =>
     hasKnownTotal && r.targetHigh != null && r.targetHigh <= series.totalVolumes!;
 

@@ -1,3 +1,5 @@
+import { tokenize } from './tokens';
+
 export type ParsedRelease = {
   cleanTitle: string;
   targetKind: 'volume' | 'chapter' | 'batch';
@@ -9,6 +11,8 @@ export type ParsedRelease = {
   confidence: number;
   contentTypeHint: 'comic' | 'prose' | 'audio' | null;
   debug: { matched: string | null; stripped: string };
+  /** The title as given (brackets and parens kept). */
+  rawTitle?: string;
 };
 
 const LEADING_GROUP_RE = /^\s*\[([^\]]+)\]\s*/;
@@ -197,6 +201,7 @@ export function parseReleaseTitle(title: string): ParsedRelease {
     confidence,
     contentTypeHint,
     debug: { matched, stripped: cleanTitle },
+    rawTitle: title,
   };
 }
 
@@ -212,20 +217,130 @@ export function parseReleaseTitle(title: string): ParsedRelease {
  *
  * Only the default fallback (`debug.matched === null`) is touched; a release
  * with a concretely parsed unit keeps exactly what the parser decoded. The
- * batch carries no range (the title has none), so auto-grab still ignores it —
- * `decideGrabs` only acts on releases with a concrete range — and it surfaces
- * as a force-grabbable batch in interactive search.
+ * batch carries no range unless the series total is known and the title is a
+ * plain title-only pack, so auto-grab ignores it otherwise - `decideGrabs`
+ * only acts on releases with a concrete range - and it surfaces as a
+ * force-grabbable batch in interactive search.
  */
+// Comic scene naming: "Batman 125 (2022) (Digital)" -> clean "Batman 125".
+const TRAILING_ISSUE_RE = /\s(\d{1,4}(?:\.\d+)?)$/;
+// Chapter uploads: "[Group] Title - 080 [1080p]" -> clean "Title - 080".
+const DASH_CHAPTER_RE = /\s-\s(\d{1,4}(?:\.\d+)?)$/;
+
+function seriesTitleTokens(series: {
+  titleEnglish?: string | null;
+  titleRomaji?: string | null;
+  titleNative?: string | null;
+}): Set<string> {
+  return new Set(
+    [series.titleEnglish, series.titleRomaji, series.titleNative].flatMap((t) =>
+      t ? tokenize(t) : [],
+    ),
+  );
+}
+
+function single(parsed: ParsedRelease, n: number, matched: string): ParsedRelease {
+  return {
+    ...parsed,
+    targetKind: 'chapter',
+    targetLow: n,
+    targetHigh: n,
+    isBatch: false,
+    confidence: parsed.group ? 0.9 : 0.8,
+    debug: { ...parsed.debug, matched },
+  };
+}
+
+/**
+ * Content-type aware numbers the series-agnostic parse cannot read:
+ * - comics: `#N` wins over `Vol. N` (the volume is a run, the issue is the
+ *   unit), and a bare trailing number (before the year/parens) is the issue;
+ * - chapter-granularity manga: a trailing ` - NNN` is the chapter.
+ * A number that is part of the series title never counts.
+ */
+function refineBareNumber(
+  parsed: ParsedRelease,
+  series: {
+    granularity: 'volume' | 'chapter';
+    contentType?: string;
+    titleEnglish?: string | null;
+    titleRomaji?: string | null;
+    titleNative?: string | null;
+  },
+): ParsedRelease | null {
+  const m = parsed.debug.matched;
+  if (series.contentType === 'comic') {
+    if (m === 'vol-single' || m === 'vol-range') {
+      const r = parsed.cleanTitle.match(ISSUE_RANGE_RE);
+      if (r && r[1] && r[2]) {
+        const low = parseFloat(r[1]);
+        const high = parseFloat(r[2]);
+        return {
+          ...single(parsed, low, 'issue-range'),
+          targetHigh: high,
+          isBatch: high - low >= 1,
+        };
+      }
+      const i = parsed.cleanTitle.match(ISSUE_SINGLE_RE);
+      if (i && i[1]) return single(parsed, parseFloat(i[1]), 'issue-single');
+      return null;
+    }
+    if (m === null) {
+      const t = parsed.cleanTitle.match(TRAILING_ISSUE_RE);
+      if (t && t[1] && !seriesTitleTokens(series).has(t[1].toLowerCase())) {
+        return single(parsed, parseFloat(t[1]), 'issue-bare');
+      }
+    }
+    return null;
+  }
+  if (series.contentType === 'manga' && series.granularity === 'chapter' && m === null) {
+    const d = parsed.cleanTitle.match(DASH_CHAPTER_RE);
+    if (d && d[1] && !seriesTitleTokens(series).has(d[1].toLowerCase())) {
+      return single(parsed, parseFloat(d[1]), 'ch-dash');
+    }
+  }
+  return null;
+}
+
+/** True when the clean title holds a number that is not part of a series title. */
+function hasStrayNumber(
+  parsed: ParsedRelease,
+  series: {
+    titleEnglish?: string | null;
+    titleRomaji?: string | null;
+    titleNative?: string | null;
+  },
+): boolean {
+  const titleTokens = new Set(
+    [series.titleEnglish, series.titleRomaji, series.titleNative].flatMap((t) =>
+      t ? tokenize(t) : [],
+    ),
+  );
+  return tokenize(parsed.cleanTitle).some((t) => /\d/.test(t) && !titleTokens.has(t));
+}
+
 export function refineForSeries(
   parsed: ParsedRelease,
-  series: { granularity: 'volume' | 'chapter'; totalVolumes: number | null },
+  series: {
+    granularity: 'volume' | 'chapter';
+    totalVolumes: number | null;
+    titleEnglish?: string | null;
+    titleRomaji?: string | null;
+    titleNative?: string | null;
+    contentType?: string;
+  },
 ): ParsedRelease {
+  const bare = refineBareNumber(parsed, series);
+  if (bare) return bare;
   if (parsed.debug.matched !== null) return parsed;
   if (series.granularity !== 'volume') return parsed;
-  // Whole-series volume grab. When we know the published count, give it a
-  // concrete 1..N range so auto-grab can treat it as covering the series;
-  // otherwise leave it range-less (force-grab only).
-  const hasCount = series.totalVolumes != null && series.totalVolumes > 0;
+  // Whole-series volume grab. When we know the published count and the title
+  // is a plain title-only pack, give it a concrete 1..N range so auto-grab can
+  // treat it as covering the series. A title carrying a number the parser
+  // could not read ("Title 080", "Title 01-03", "Title Book 3") is some part
+  // of the series, not all of it, so it stays range-less (force-grab only).
+  const hasCount =
+    series.totalVolumes != null && series.totalVolumes > 0 && !hasStrayNumber(parsed, series);
   return {
     ...parsed,
     targetKind: 'batch',

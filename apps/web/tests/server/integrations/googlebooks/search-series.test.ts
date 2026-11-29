@@ -9,7 +9,11 @@ import {
 afterEach(() => __resetGoogleBooksForTests());
 
 function resp(body: unknown) {
-  return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) });
+  return Promise.resolve({
+    ok: true,
+    status: 200,
+    text: () => Promise.resolve(JSON.stringify(body)),
+  });
 }
 
 describe('searchSeriesVolumes', () => {
@@ -30,7 +34,9 @@ describe('searchSeriesVolumes', () => {
                 description: 'd',
                 pageCount: 350,
                 language: 'en',
-                imageLinks: { thumbnail: 'http://books.google.com/c?id=GEiHEAAAQBAJ&zoom=1&edge=curl' },
+                imageLinks: {
+                  thumbnail: 'http://books.google.com/c?id=GEiHEAAAQBAJ&zoom=1&edge=curl',
+                },
               },
               accessInfo: { viewability: 'PARTIAL' },
             },
@@ -63,8 +69,16 @@ describe('searchSeriesVolumes', () => {
         return resp({
           totalItems: 80,
           items: [
-            { id: 'id1', volumeInfo: { title: 'T', language: 'en' }, accessInfo: { viewability: 'NO_PAGES' } },
-            { id: 'id2', volumeInfo: { title: 'T2', language: 'en' }, accessInfo: { viewability: 'PARTIAL' } },
+            {
+              id: 'id1',
+              volumeInfo: { title: 'T', language: 'en' },
+              accessInfo: { viewability: 'NO_PAGES' },
+            },
+            {
+              id: 'id2',
+              volumeInfo: { title: 'T2', language: 'en' },
+              accessInfo: { viewability: 'PARTIAL' },
+            },
           ],
         });
       }
@@ -73,7 +87,11 @@ describe('searchSeriesVolumes', () => {
           totalItems: 80,
           items: [
             // id1 duplicate — should be deduped
-            { id: 'id1', volumeInfo: { title: 'T', language: 'en' }, accessInfo: { viewability: 'NO_PAGES' } },
+            {
+              id: 'id1',
+              volumeInfo: { title: 'T', language: 'en' },
+              accessInfo: { viewability: 'NO_PAGES' },
+            },
             { id: 'id3', volumeInfo: { title: 'T3', language: 'en' }, accessInfo: {} },
           ],
         });
@@ -121,7 +139,11 @@ describe('searchSeriesVolumes', () => {
 
   it('throws GoogleBooksError when the server returns a non-OK status', async () => {
     __setGoogleBooksFetcherForTests(() =>
-      Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve('Internal Server Error') }),
+      Promise.resolve({
+        ok: false,
+        status: 500,
+        text: () => Promise.resolve('Internal Server Error'),
+      }),
     );
     await expect(searchSeriesVolumes('Solo Leveling')).rejects.toBeInstanceOf(GoogleBooksError);
   });

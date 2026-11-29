@@ -6,13 +6,13 @@ End-to-end user guide. Assumes the app is already running - for getting there se
 
 bookkeeprr is a **series-level monitor**. You tell it about a series once (via metadata search); it then watches indexers for matching releases, grabs the good ones through qBittorrent, and imports the resulting files into a content-type-aware library layout.
 
-| Content type | Subdir         | Metadata provider                   | Indexer matching                  |
-| ------------ | -------------- | ----------------------------------- | --------------------------------- |
-| Manga        | `/comics/`     | AniList                             | Nyaa.si (cat 3_1 / 3_3)           |
-| Comic        | `/comics/`     | ComicVine                           | Nyaa.si                           |
-| Light novel  | `/comics/`     | AniList (LN format)                 | Nyaa.si                           |
-| Ebook        | `/books/`      | OpenLibrary + Google Books fallback | configured indexers               |
-| Audiobook    | `/audiobooks/` | Audnex (Audible scrape)             | configured indexers               |
+| Content type | Subdir         | Metadata provider                   | Indexer matching        |
+| ------------ | -------------- | ----------------------------------- | ----------------------- |
+| Manga        | `/comics/`     | AniList                             | Nyaa.si (cat 3_1 / 3_3) |
+| Comic        | `/comics/`     | ComicVine                           | Nyaa.si                 |
+| Light novel  | `/comics/`     | AniList (LN format)                 | Nyaa.si                 |
+| Ebook        | `/books/`      | OpenLibrary + Google Books fallback | configured indexers     |
+| Audiobook    | `/audiobooks/` | Audnex (Audible scrape)             | configured indexers     |
 
 Files land under `${BOOKKEEPRR_MEDIA_ROOT}/{subdir}/{naming-template-output}`. The naming template is per-content-type and per-key (series_folder, volume, chapter, batch) - see Settings → Naming Templates.
 
@@ -21,7 +21,7 @@ Files land under `${BOOKKEEPRR_MEDIA_ROOT}/{subdir}/{naming-template-output}`. T
 The first time you load `/` after a fresh install, you'll be redirected to `/first-run`. Four steps to complete:
 
 1. **Create the admin account** - username + password. This account can create other users from Settings → Users. The first admin cannot be deleted while it's the only admin.
-2. **Default quality profile** - used when adding new series. Specifies preferred languages, scanlation groups (manga), size bounds, and originals-vs-translations preference. You can edit it later under Settings → Quality Profiles.
+2. **Default quality profile** - used when adding new series. Specifies preferred languages, preferred release groups, size bounds and whether complete batches are preferred. You can edit it, and add more profiles, later under Settings → Quality profiles.
 3. **Media root sanity check** - bookkeeprr verifies the configured `BOOKKEEPRR_MEDIA_ROOT` is writable and has the expected subdirs. It auto-creates `comics/`, `books/`, `audiobooks/` if missing.
 4. **qBittorrent connection** (optional during wizard, can be filled later).
 
@@ -34,49 +34,62 @@ bookkeeprr supports multiple user accounts sharing a single library. The first-r
 **Roles:**
 
 - **Admin** - full access including user management.
-- **User** - full library access, no user-management permissions.
+- **User** - can browse, read and add series. A user can change, refresh and delete the series they added themselves; other series' settings are admin only. No user-management permissions.
 
 There is no `/signup` page. New accounts are admin-created. When an admin creates a user, they set an initial password and (by default) require the user to change it on first login.
 
-**Forgot your password?** Ask an admin to reset it from **Settings → Users → Reset password**. The admin sets a temporary password; you change it on next login.
+**Forgot your password?** Ask an admin to reset it from **Settings → Users → Reset password**. The admin sets a temporary password; you change it on next login. A reset signs the user out everywhere: browser sessions, the mobile app and connected AI agents. Changing your own password signs out your other devices but keeps the one you changed it on.
+
+**Lost your authenticator and recovery codes?** Ask an admin to use **Settings → Users → Reset two-factor**. It turns two-factor off for your account; sign in with your password and set it up again under **Account → Security**.
+
+**Too many attempts.** After 5 wrong passwords for an account (or 20 from one network address), sign-in is paused for 30 seconds, then longer with each further miss, up to an hour. After a pause, the misses are remembered for a day (a correct sign-in clears them), so each further miss pauses sign-in again. Signing in from a device you used before, or an admin's **Unlock sign-in**, gets you in during a pause. The sign-in page and the mobile app say how long to wait. Two-factor sign-in allows 5 wrong codes before you have to enter your password again. A server admin can tune these limits with the `BOOKKEEPRR_SIGNIN_*` environment variables ([deploy.md → Sign-in rate limits](./deploy.md#sign-in-rate-limits)).
 
 **Locked out as the only admin?** See [maintain.md → Resetting a forgotten admin password](./maintain.md#resetting-a-forgotten-admin-password).
 
 **Sessions** are valid for 30 days (rolling - activity resets the clock). Log out from the user menu or via `POST /api/auth/logout`.
 
+## AI agents
+
+You can hand bookkeeprr to an AI agent (Claude Code, claude.ai, Codex, OpenClaw, Hermes or any other MCP client) by giving it `https://<your-server>/api/mcp`. The agent signs in through your browser, and you choose how long it may act for you (7, 30 or 90 days) and whether it gets Full or Read-only access. It acts as you, with your permissions. Changing your password or logging out everywhere disconnects every agent. **Account, AI agents** shows the setup steps for each client with your MCP URL filled in, lists the agents you have connected (with a Revoke button for each) and lets you create a token for an agent that runs without a browser; the token is shown only once. Full setup notes for each client, headless tokens and reverse-proxy notes are in [mcp.md](./mcp.md).
+
+## Discover
+
+Discover (`/discover`) searches and browses every metadata provider at once and lets you add a title straight to your library. The **Provider** picker next to the search box narrows both the browse rows and the search results to one provider; **All providers** is the default, and your choice is remembered.
+
+When an admin has set up [Suwayomi](#configuring-suwayomi-optional), **Suwayomi** appears last in the Provider picker (admins only). Picking it adds a **Suwayomi source** picker: choose one installed source to browse its Popular and Latest lists (Latest only when the source supports it) and to search just that source, with a Load more button for further pages, or leave it on **All sources** to search your preferred sources together, grouped by source. Results show the source's own cover, author and status; opening one loads its details and chapter count from the source, which can take a moment.
+
+To add a Suwayomi title, open it and press **Add**. The next step asks which metadata match the new series should be built from (AniList, MAL and MangaDex for manga, ComicVine for comics). Pick a match, or for manga choose **No match - use the source's details** to build the series from what the source itself provides. A title that is already in your library offers to link that series instead of adding a duplicate. The configure sheet that follows is the same as for any other add; once you confirm, the series is created and linked to that Suwayomi manga, and you can review or change the link from the Suwayomi card on the series page.
+
 ## Adding a series
 
-Pick the content type from the picker at `/add`. Each type has its own search UI shaped to the provider:
+Find the title on **Discover** (or open the **Add** dialog from anywhere in the app, which searches every content type at once and has type chips to narrow the list). Each result has two ways in:
 
-### Manga (AniList)
+- **Add** - one click. Uses your default quality profile. A finished or cancelled series starts on "All" monitoring (everything is grabbed); a series that is still releasing, or whose status is unknown, starts on "Future only" (new volumes from now on). If a "Future only" series later turns out to be finished or a single book, bookkeeprr switches it to "None" and says so in the series settings. Audiobook tiles from the bestseller and free rows are matched to Audible first when the same book exists there.
+- **Add & configure** - opens a sheet shaped to the content type, where you pick the monitoring mode (All / None for ebooks and audiobooks), the quality profile and, for manga, volume or chapter granularity. The sheet shows where the files will go (the content type's library folder, set under Settings -> Library); it is not chosen per series.
 
-1. Type the title - debounced search hits AniList's GraphQL.
-2. Click a result. The sheet pre-fills English/Romaji/Japanese titles, status, cover, total volumes.
-3. Pick a quality profile + monitoring mode + granularity (volume vs chapter).
-4. **Save.** A `metadata_hydrate` job enqueues to fetch MangaDex chapter list in the background.
+If the title is already in your library you get "already in your library" with a **View series** link instead of a duplicate. After an add, metadata, covers and volume/chapter/issue rows fill in within a minute, and a release search starts right away for monitored series.
+
+### Manga
+
+Searches AniList, MyAnimeList and MangaDex (whichever are enabled under Settings -> Metadata sources). Series fields come from AniList or MyAnimeList; MangaDex supplies chapters and per-volume covers and dates. A manga found only on MangaDex gets its volumes, chapters and covers from MangaDex. Pick volume or chapter granularity on the configure sheet.
 
 ### Comic (ComicVine)
 
-Same flow as manga but the search hits ComicVine. Requires the user to set a ComicVine API key under Settings → ComicVine - bookkeeprr cannot ship a key (terms of use forbid sharing).
+Searches ComicVine. Requires a ComicVine API key under Settings -> Metadata sources - bookkeeprr cannot ship a key (terms of use forbid sharing). Each ComicVine issue becomes an issue row on the series.
 
-Comics use the issue-numbered naming convention by default (`{series_title} #{chapter:000}`). Configure under Settings → Naming Templates → comic.
+Comics use the issue-numbered naming convention by default (`{series_title} #{chapter:000}`). Configure under Settings -> Naming -> comic.
 
-### Light novel (AniList)
+### Light novel
 
-AniList's `MANGA` type also covers light novels (via the `LIGHT_NOVEL` format filter). The search UI filters AniList results to `format=LIGHT_NOVEL` and surfaces the author from the Staff edges (extracted via the `Story`-role regex).
+Searches AniList (light-novel format) and NovelUpdates. A novel that only NovelUpdates knows is added from its NovelUpdates page; linked novels also get their chapter list from NovelUpdates. Google Books fills in per-volume details. NovelUpdates sits behind Cloudflare, so configure FlareSolverr for reliable results.
 
-### Ebook (OpenLibrary + Google Books)
+### Ebook
 
-Two tabs at `/add/ebook`:
+Searches Open Library and Google Books. An ebook is added as a single book. Open Library is the primary source (free, no key, ISBN-rich); when a field is missing (cover art, description, page count), Google Books fills it in keyed by ISBN. Ebooks that belong to a known book series are grouped into a collection automatically.
 
-- **Single book** - picks a one-volume entry. Best for standalone novels.
-- **Book series** - picks the canonical seed book; user enters the total volume count manually.
+### Audiobook
 
-OpenLibrary is the primary source (free, no key, ISBN-rich). When a metadata field is missing on OL (cover art, description, page count), the composer falls back to Google Books keyed by ISBN.
-
-### Audiobook (Audnex)
-
-Single-flow only (multi-volume audiobook series are rare; add each as its own series). Audnex is the community-maintained Audible metadata API; bookkeeprr targets the hosted instance at `api.audnex.us`. ASIN is the canonical id; narrator metadata is surfaced distinctly from author.
+Searches Audible through Audnex (the community Audible metadata API) and Apple Books; the Discover page also shows bestseller (NYT) and free (LibriVox) rows. ASIN is the canonical id; an audiobook Audible does not carry is added by its title. Narrator metadata is shown separately from the author. Each audiobook is its own series; books of one series are grouped into a collection automatically.
 
 ## Configuring indexers
 
@@ -107,7 +120,22 @@ Settings → qBittorrent. The qBT web UI must be running and reachable from the 
 bookkeeprr never installs qBT for you. It expects a running instance with a category-aware download client. After the connection works, each grab will:
 
 - Set qBT category to `bookkeeprr-{contentType}` (e.g., `bookkeeprr-manga`).
-- Save to `{BOOKKEEPRR_MEDIA_ROOT}/downloads/incomplete/` until done, then hand off to the importer.
+- Save into the optional **Download directory** when one is set; when it is blank (the default for new installs), qBittorrent's own default save path and category rules decide. Installs upgraded from older versions keep `{BOOKKEEPRR_MEDIA_ROOT}/downloads/incomplete/`.
+- Hand the finished files to the importer. bookkeeprr must be able to read them: share the download folder with the bookkeeprr container at the same path, or add a path mapping (client path -> bookkeeprr path).
+
+## Configuring Suwayomi (optional)
+
+Suwayomi-Server is a second download client for manga and comics, useful when a series has few or no torrent seeders. It downloads chapters from the sources installed in your Suwayomi instance. Suwayomi is an addition to qBittorrent, not a replacement; a Suwayomi-only install (no qBittorrent) also works.
+
+- **Version.** Suwayomi `v2.4.2366` or newer is required. The connection test fails on older servers.
+- **Authentication.** No auth, HTTP Basic auth, and Suwayomi's UI login are supported. The "simple login" page mode is not.
+- **Sources live in Suwayomi.** Install sources and extensions in Suwayomi itself; bookkeeprr only picks from what is installed there. Turn on Suwayomi's "download as CBZ" setting if the connection test warns about it.
+- **Preferred sources.** You choose an ordered list of installed sources; earlier ones are tried first.
+- **Links.** Each manga or comic series links to one Suwayomi manga. bookkeeprr proposes a link by searching your preferred sources with the series titles and keeping the closest match by chapter count. A proposal does nothing until you confirm it; you can also reject it or pick a manga by hand.
+- **Torrents first.** A Suwayomi chapter is only grabbed when no eligible torrent release covers the same target. Grabs are rate limited per cycle and run a few at a time. A chapter whose download fails is retried later, with a growing wait between attempts.
+- **Checking for new chapters.** Each linked series is checked for new chapters every few hours (each check loads the series from its source), and right after a link is confirmed or changed. Chapters already known are fetched on every poll cycle, a few at a time, so a backlog keeps moving between checks. Releases from a manga the series was linked to before are never downloaded.
+- **Volume series.** Chapters downloaded through Suwayomi that belong to a volume are bundled into a single volume CBZ once every chapter of that volume is on disk, and your reading position moves to the matching page of the volume. Chapter files you added yourself, or that came from torrents, are never repacked or deleted. If a series has no chapter-to-volume mapping, it must be switched to chapter granularity before it can use Suwayomi; you can say up to which chapter your existing volumes cover so those are not fetched again.
+- **Configuration.** Admins set everything up under Settings → Sources → Suwayomi: the server URL, authentication, the ordered list of preferred sources, and the download limits, with a Test connection button. The first-run wizard's Download clients step can set it up too. Settings → Sources → Suwayomi → Review series links lists proposed and broken links to confirm, reject or fix. Each manga or comic series also has a Suwayomi card on its page showing the current link and letting you search for a manga by hand, relink or unlink. Suwayomi releases appear in the series Releases tab and in Activity. The same settings are available through the API (`/api/settings/suwayomi`, see the API reference).
 
 ## Naming templates
 
@@ -187,13 +215,12 @@ After an import lands, bookkeeprr fires `POST /api/libraries/{id}/scan` (AB) and
 
 ### Quality profile
 
-Edit at Settings → Quality Profiles. Four levers:
+Admins manage profiles at Settings → Quality profiles: create one with **New profile**, edit it in place, **Make default** (new series get the default), or delete it (the default profile, and a profile series still use, cannot be deleted). Each series uses one profile, picked when it is added. The levers:
 
-- **Preferred groups** - `LH`, `WSJ`, `Glorith-HD`, etc. Releases from preferred groups score higher.
-- **Preferred languages** - typically `["en"]` for English readers.
-- **Min/max size** - releases outside bounds are rejected entirely.
-- **Prefer originals** - for manga, prefer Japanese-source releases over fan-translated.
-- **Prefer complete batches** - batch torrents score higher than per-chapter when totalVolumes is known.
+- **Preferred release groups** - in preference order; releases from preferred groups score higher.
+- **Languages** - English and/or Japanese (raw); releases in another language are rejected.
+- **Min/max size** - in MiB; releases outside the bounds are rejected entirely. Empty means no limit.
+- **Prefer complete batches** - a batch covering every missing volume gets the batch bonus.
 
 ### Interactive search
 
@@ -212,13 +239,16 @@ On the series detail page, each owned file shows a **Re-route** button. Opens a 
 
 Useful when the parser routed a file to the wrong series, or when you renamed a series and want files to follow.
 
-### Library pagination
+### Library view
 
-`/library?page=2` works. Default page size is 20. Order is most-recently-added first; sort options coming in a future polish pass.
+`/library` shows every series at once (no pages). Pick grid or list, sort by Recently added (default), Oldest, Title A-Z, Title Z-A or Media type, filter by content type (`/library?type=manga` preselects one), narrow with the reading, monitoring and health facets, or search. Your view and sort choice are remembered in this browser. See [Library view and groups](features/library/library-view-and-groups.md).
 
-### Themes
+### Appearance: mode and themes
 
-Top-right of the topbar - 7 swatches. Click to retint the whole app's primary color. Choice persists in localStorage as `bookkeeprr-theme`. The names follow a Japanese vocabulary (Tsundoku = the practice of accumulating unread books; Kohaku = amber stone; Sakura = cherry blossom; Asagi = pale teal; Sora = sky; Moegi = fresh green; Shiro = white).
+Open your account menu (top right) and pick **Appearance**.
+
+- **Mode:** Light, Dark or System (follows your device). Saved in this browser as `bookkeeprr-mode`.
+- **Theme:** 8 accent themes retint the app's primary color: Tsundoku (violet, the default), Kohaku (amber), Sakura (rose), Asagi (teal), Sora (sky), Moegi (lime), Shiro (white) and Sumi (ink). Saved in this browser as `bookkeeprr-theme`. Shiro is for dark mode only and Sumi for light mode only; when the mode changes (including a System switch) and the chosen theme does not fit it, the app falls back to Tsundoku. The names follow a Japanese vocabulary (Tsundoku = the practice of accumulating unread books; Kohaku = amber stone; Sakura = cherry blossom; Asagi = pale teal; Sora = sky; Moegi = fresh green; Shiro = white; Sumi = black ink).
 
 Content-type colors and status colors are fixed across themes - learning a content type's color works regardless of which accent the user picks.
 
@@ -260,6 +290,10 @@ bookkeeprr supports a single OIDC provider alongside local username/password aut
 
 **Local + OIDC coexistence.** Both login paths work simultaneously. Local users keep their password; OIDC users have `password_hash = NULL`. A local user cannot be auto-converted to an OIDC user - if you want them to authenticate via OIDC, the admin must delete the local row first, then the user can sign in via OIDC (which provisions a fresh row).
 
+**SSO only.** Once OIDC works, you can turn password sign-in off in **Settings → Authentication** so everyone signs in through your identity provider. The sign-in page then shows only the single sign-on button, and the server refuses username/password sign-ins. Already signed-in sessions, phones paired by QR code, mobile app tokens, API keys and forward-auth keep working. The switch can only be turned on while OIDC is fully configured, and disabling OIDC turns it back off.
+
+If your identity provider breaks and you are locked out, set `BOOKKEEPRR_ALLOW_LOCAL_LOGIN=1` on the container and restart: password sign-in works again regardless of the setting. Remove the variable once SSO is fixed.
+
 **What OIDC does not do:**
 
 - No RP-initiated logout - logging out clears the bookkeeprr session cookie but leaves the IdP session intact.
@@ -274,15 +308,16 @@ If you already run a reverse-proxy SSO solution (Authelia, Authentik, oauth2-pro
 **Required from your reverse proxy:**
 
 - Identity headers on every request: `Remote-User` (required), `Remote-Email`, `Remote-Groups` (optional but recommended). Other conventions like `X-Forwarded-User` are supported - just change the header names in the settings.
-- Each forwarded request must include `X-Forwarded-For` whose RIGHTMOST entry is the IP of the reverse proxy itself (this is what bookkeeprr matches against your trusted-proxy CIDR list).
-- The reverse proxy MUST strip incoming `X-Forwarded-For` from the client before re-setting it - otherwise a client can spoof the trusted-proxy IP. Standard hygiene that every well-configured reverse proxy already does.
+- The **Trusted proxies** list must contain your reverse proxy's own address: the address it connects to bookkeeprr from (for example its container IP on the Docker network, or `127.0.0.1` when it runs on the same host). bookkeeprr checks the address of the TCP connection itself, never `X-Forwarded-For`, so a client cannot claim to be the proxy. Do not add your clients' ranges (your LAN, `0.0.0.0/0`): anyone who can reach bookkeeprr from a trusted address can sign in as any user by sending the headers.
+- The proxy must overwrite (or strip) the identity headers on every request, so a client cannot pass its own `Remote-User` through it.
+- **Shared secret (recommended when clients can reach bookkeeprr's port directly or share a network with the proxy).** Under the header names, set a secret header name (for example `X-Proxy-Secret`) and a long random value, and have the proxy add that header to every request it forwards. Identity headers are then accepted only when the request comes from a trusted proxy address AND carries the secret. The value is stored on the server and never shown again; leave the field blank to keep it, or clear it to stop requiring it.
 
 **Group-driven authorization:**
 
 - **Allowed groups** - leave empty to accept any user the proxy authenticates; populate to restrict to a specific group. Empty is the trusted-IdP mode.
 - **Admin groups** - members are made admin on every login. Recomputed each request. Last-admin guard prevents demoting the only remaining admin.
 
-**Enabling forward-auth safely.** The settings UI requires you to click "Validate connection" first - bookkeeprr inspects the request you're currently making and confirms it carries the configured user header AND comes from a trusted CIDR. Only after validation passes can you flip the enable toggle. This prevents you from accidentally locking yourself out by enabling forward-auth when you're not actually behind the proxy.
+**Enabling forward-auth safely.** The settings UI requires you to click "Validate connection" first - bookkeeprr inspects the request you're currently making and shows the **peer address** it came from. Open the settings page through your proxy: the peer address must be the proxy's own address and fall inside a trusted range, the configured user header must be present, and the shared secret must match when you set one. Only after validation passes can you flip the enable toggle. This prevents you from accidentally locking yourself out by enabling forward-auth when you're not actually behind the proxy. If the peer address shown is your own device's address, you are not going through the proxy (or the proxy is on the same network as you): do not add that address; fix the route or set a shared secret.
 
 **Local + forward-auth coexistence.** Forms login at `/login` always works. If a forward-auth request is missing (proxy down, direct LAN access, header stripped), the middleware falls through to the session-cookie path. Local accounts and OIDC accounts remain usable.
 

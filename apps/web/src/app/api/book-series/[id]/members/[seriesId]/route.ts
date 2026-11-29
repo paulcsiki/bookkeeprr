@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/server/auth/require-admin';
 import { recordAuditEvent } from '@/server/audit/record';
 import { auditContext } from '@/server/audit/request';
-import { removeMember } from '@/server/db/book-series';
+import { removeMemberByUser } from '@/server/db/book-series';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +18,12 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string; seriesId: string }> },
 ): Promise<NextResponse> {
   const ctx = await requireAdmin(req);
-  if ('status' in ctx) return NextResponse.json({ message: ctx.message }, { status: ctx.status });
+  if ('status' in ctx) {
+    return NextResponse.json(
+      { message: ctx.message, ...(ctx.status === 403 ? { code: 'forbidden' } : {}) },
+      { status: ctx.status },
+    );
+  }
 
   const { id: idStr, seriesId: seriesIdStr } = await params;
   const id = parseInt(idStr, 10);
@@ -27,7 +32,7 @@ export async function DELETE(
     return NextResponse.json({ error: 'Invalid id' }, { status: 400 });
   }
 
-  await removeMember(id, seriesId);
+  await removeMemberByUser(id, seriesId);
 
   await recordAuditEvent({
     actor: { kind: 'user', userId: ctx.user.id, username: ctx.user.username },

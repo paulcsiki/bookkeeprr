@@ -6,12 +6,12 @@ Contributor guide. If you're running the app rather than working on it, see [dep
 
 | Tool        | Version    | Notes                                                                       |
 | ----------- | ---------- | --------------------------------------------------------------------------- |
-| Node.js     | ≥ 22       | `package.json` `engines.node`. Container uses `node:22-bookworm-slim`.      |
-| pnpm        | 9.15.0     | Pinned via `packageManager`. **Never use `npm` or `yarn`** - see below.     |
+| Node.js     | ≥ 26       | `package.json` `engines.node`. Container uses `node:26-bookworm-slim`.      |
+| pnpm        | 12.18.0    | Pinned via `packageManager`. **Never use `npm` or `yarn`** - see below.     |
 | p7zip-full  | any modern | Only needed if you run the importer locally. CI installs it; container too. |
 | sqlite3 CLI | optional   | Convenient for inspecting `bookkeeprr.dev.db` while developing.             |
 
-> **pnpm is mandatory.** The Dockerfile and GitHub CI both use pnpm. Mixing package managers will corrupt the lockfile. If `pnpm` isn't on your PATH, enable corepack: `corepack enable && corepack prepare pnpm@9.15.0 --activate`.
+> **pnpm is mandatory.** The Dockerfile and GitHub CI both use pnpm. Mixing package managers will corrupt the lockfile. If `pnpm` isn't on your PATH, install it once with `npm install -g pnpm`; pnpm then switches itself to the version pinned in `packageManager`. Node 25+ no longer bundles corepack. pnpm settings (store location, overrides, allowed build scripts) live in `pnpm-workspace.yaml`.
 
 ## Getting started
 
@@ -38,7 +38,7 @@ The first request to a page will trigger Drizzle migrations against `./bookkeepr
 | `pnpm dev:worker`       | Worker only (TSX watch mode).                                                               |
 | `pnpm build`            | `next build` then `pnpm build:worker`. Produces `.next/standalone/` + `dist/worker.cjs`.    |
 | `pnpm build:worker`     | esbuild the worker to a single CJS bundle. Excludes `better-sqlite3` (resolved at runtime). |
-| `pnpm start`            | Production web server (`next start`). Needs `pnpm build` first.                             |
+| `pnpm start`            | Local check only (`next start`). Production runs `node server-wrapper.mjs` (entrypoint.sh). |
 | `pnpm start:worker`     | Production worker (`node dist/worker.cjs`).                                                 |
 | `pnpm test`             | Full vitest suite (unit + integration). 690+ tests.                                         |
 | `pnpm test:unit`        | Unit project only.                                                                          |

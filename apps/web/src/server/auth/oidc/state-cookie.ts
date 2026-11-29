@@ -1,6 +1,6 @@
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { z } from 'zod';
-import { defineSetting } from '@/server/db/settings';
+import { safeEqual, signingKey } from '@/server/auth/signing-secret';
 
 const OidcPendingPayloadSchema = z.object({
   codeVerifier: z.string().min(1),
@@ -9,30 +9,18 @@ const OidcPendingPayloadSchema = z.object({
   issuer: z.string().min(1),
   next: z.string().nullable().optional(),
   returnTo: z.string().nullable().optional(),
+  /** "Keep me signed in"; absent means true. */
+  remember: z.boolean().optional(),
 });
 
 export type OidcPendingPayload = z.infer<typeof OidcPendingPayloadSchema>;
 
-const oidcCookieSecretSetting = defineSetting(
-  'oidc-cookie-secret',
-  z.object({ secret: z.string() }),
-  { secret: '' },
-);
-
-async function getOrCreateSecret(): Promise<string> {
-  const current = await oidcCookieSecretSetting.get();
-  if (current.secret.length > 0) return current.secret;
-  const generated = randomBytes(32).toString('base64url');
-  await oidcCookieSecretSetting.set({ secret: generated });
-  return generated;
-}
-
-function hmac(secret: string, message: string): string {
+function hmac(secret: Uint8Array, message: string): string {
   return createHmac('sha256', secret).update(message).digest('base64url');
 }
 
 export async function signOidcPendingCookie(payload: OidcPendingPayload): Promise<string> {
-  const secret = await getOrCreateSecret();
+  const secret = await signingKey('oidc-state');
   const json = JSON.stringify(payload);
   const body = Buffer.from(json, 'utf8').toString('base64url');
   const sig = hmac(secret, body);
@@ -43,9 +31,9 @@ export async function parseOidcPendingCookie(raw: string): Promise<OidcPendingPa
   if (raw.length === 0 || !raw.includes('.')) return null;
   const [body, sig] = raw.split('.', 2);
   if (body === undefined || sig === undefined) return null;
-  const secret = await getOrCreateSecret();
+  const secret = await signingKey('oidc-state');
   const expected = hmac(secret, body);
-  if (expected !== sig) return null;
+  if (!safeEqual(expected, sig)) return null;
   try {
     const json = Buffer.from(body, 'base64url').toString('utf8');
     const parsed = OidcPendingPayloadSchema.safeParse(JSON.parse(json));

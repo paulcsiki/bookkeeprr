@@ -3,6 +3,7 @@ import { grabRelease } from '@/server/grabber';
 import { recordAuditEvent } from '@/server/audit/record';
 import { auditActor, auditContext } from '@/server/audit/request';
 import { mapGrabErrorToHttp } from '@/app/api/_grab-helpers';
+import { ReleaseGrabBody } from '@/server/openapi/schemas/releases';
 
 export async function POST(
   req: Request,
@@ -13,7 +14,10 @@ export async function POST(
     return NextResponse.json({ error: 'invalid id' }, { status: 400 });
   }
   const releaseId = Number(id);
-  const result = await grabRelease(releaseId);
+  // The body is optional ({ force }); an empty or unreadable one means a plain grab.
+  const body = ReleaseGrabBody.safeParse(await req.json().catch(() => ({})));
+  const force = body.success && body.data.force === true;
+  const result = await grabRelease(releaseId, undefined, { force });
   if (result.ok) {
     const actor = await auditActor(req);
     await recordAuditEvent({

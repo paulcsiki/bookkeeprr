@@ -39,9 +39,12 @@ function mkUser(overrides: Partial<UserRow> = {}): UserRow {
     lastLoginAt: null,
     lastSeenChangelogVersion: null,
     avatarPath: null,
+    avatarUpdatedAt: null,
     totpSecretEncrypted: null,
     totpEnabledAt: null,
     totpRecoveryCodesHashed: null,
+    totpLastStep: null,
+    credentialEpoch: 0,
     ...overrides,
   };
 }
@@ -125,6 +128,32 @@ describe('provisionExternalUser()', () => {
         activeAdminCount: 1,
       });
       expect(r).toEqual({ kind: 'login_existing', userId: 1, newRole: 'user', roleChanged: false });
+    });
+
+    it('denies an existing user who is no longer in an allowed group', () => {
+      const r = provisionExternalUser(
+        { ...baseClaims, groups: ['some-other-group'] },
+        {
+          policy: basePolicy,
+          existingUser: mkUser({ role: 'user' }),
+          usernameCollision: null,
+          activeAdminCount: 1,
+        },
+      );
+      expect(r).toEqual({ kind: 'denied', reason: 'no_allowed_group' });
+    });
+
+    it('lets an existing user in when allowedGroups is empty', () => {
+      const r = provisionExternalUser(
+        { ...baseClaims, groups: [] },
+        {
+          policy: { ...basePolicy, allowedGroups: [] },
+          existingUser: mkUser({ role: 'user' }),
+          usernameCollision: null,
+          activeAdminCount: 1,
+        },
+      );
+      expect(r.kind).toBe('login_existing');
     });
 
     it('recomputes role user → admin', () => {

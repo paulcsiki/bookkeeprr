@@ -1,0 +1,94 @@
+appId: com.bookkeeprr.app
+# Harness real-server flow: plain http is allowed for home-network
+# servers only.
+#
+#   1. Public http addresses (a public IP, a public name) are refused on the
+#      Server address screen with "Use https for servers outside your home
+#      network" and the https guide link.
+#   2. A home-network http server signs in, with the "Unencrypted connection"
+#      note on the Server address screen, on sign-in and in Settings.
+#
+# The home-network server is BK_HOME_URL when given (for a device check with
+# a LAN, 100.x or .local address), else the harness server
+# (BOOKKEEPRR_E2E_SERVER_URL, http://localhost:<port>, a loopback address).
+# Sign-in steps mirror ../onboarding/connected-real-server.yaml (the
+# harness's real-server marker).
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- launchApp: { clearState: true }
+- assertVisible: { id: 'screen-welcome' }
+- tapOn: { id: 'btn-get-started' }
+- assertVisible: { id: 'screen-server-url' }
+
+# ── 1. Public http is refused. ──
+- tapOn: { id: 'input-server-url' }
+- inputText: 'http://8.8.8.8:13120'
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: { id: 'err-insecure' }
+    timeout: 10000
+- assertVisible: '.*Use https for servers outside your home network.*'
+- assertVisible: { id: 'btn-https-guide' }
+- assertNotVisible: { id: 'unencrypted-note' }
+- assertVisible: { id: 'input-server-url' }
+- takeScreenshot: plain-http-01-public-ip
+- tapOn: { id: 'btn-clear-url' }
+- tapOn: { id: 'input-server-url' }
+- inputText: 'http://bookkeeprr.example.com'
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: { id: 'err-insecure' }
+    timeout: 10000
+- assertVisible: { id: 'input-server-url' }
+- takeScreenshot: plain-http-02-public-name
+- tapOn: { id: 'btn-clear-url' }
+
+# ── 2. A home-network http server is allowed, with the note. ──
+- tapOn: { id: 'input-server-url' }
+- inputText: '${typeof BK_HOME_URL !== "undefined" ? BK_HOME_URL : BOOKKEEPRR_E2E_SERVER_URL}'
+- extendedWaitUntil:
+    visible: { id: 'unencrypted-note' }
+    timeout: 5000
+- takeScreenshot: plain-http-03-home-note
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: { id: 'screen-sign-in' }
+    timeout: 20000
+- assertVisible: { id: 'unencrypted-note' }
+- takeScreenshot: plain-http-04-sign-in-note
+- tapOn: { id: 'input-email' }
+- inputText: 'e2e'
+- pressKey: Enter
+- inputText: 'e2e-password-1234'
+- pressKey: Enter
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 4000
+          optional: true
+      - tapOn: { point: '32%,63%' }
+- extendedWaitUntil:
+    visible: { id: 'screen-connected' }
+    timeout: 20000
+- tapOn: { id: 'btn-go-library' }
+- extendedWaitUntil:
+    visible: { id: 'screen-library-grid' }
+    timeout: 15000
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'settings-unencrypted-note' }
+    visibilityPercentage: 50
+    timeout: 30000
+- takeScreenshot: plain-http-05-settings-note

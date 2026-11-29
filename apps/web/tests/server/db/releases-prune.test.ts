@@ -77,7 +77,7 @@ describe('pruneReleases', () => {
       .insert(downloads)
       .values({
         releaseId: oldId,
-        qbtHash: 'a'.repeat(40),
+        clientRef: 'a'.repeat(40),
         status: 'imported',
       });
     // keepPerSeries:0 isolates the downloads-protection rule: rank rule

@@ -7,7 +7,17 @@ env:
 - launchApp: { clearState: true }
 - runFlow: { file: ../onboarding/connected.yaml }
 - tapOn: { id: 'btn-go-library' }
-- assertVisible: { id: 'update-banner' }
+# The "Update available" row sits at the top of Home, in the content flow.
+- tapOn:
+    id: 'tab-home'
+    repeat: 2
+- extendedWaitUntil:
+    visible: { id: 'update-banner' }
+    timeout: 10000
 - assertVisible: { text: 'Update available' }
+# The mock reports app_latest 99.0.0: the row shows the store build, not the
+# server version.
+- assertVisible: '.*v99\.0\.0.*'
+- assertVisible: { id: 'btn-update-install' }
 - tapOn: { id: 'btn-update-changelog' }
 - assertVisible: { id: 'screen-version-history' }

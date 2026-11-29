@@ -9,6 +9,9 @@ import { hashPassword } from '@/server/auth/password';
 import { expectShape } from '../../helpers/assert-spec';
 import { ErrorResponse } from '@/server/openapi/schemas/common';
 import { MessageResponse, OkResponse } from '@/server/openapi/schemas/indexers';
+import { upsertReleaseByGuid } from '@/server/db/releases';
+import { insertDownload } from '@/server/db/downloads';
+import { ignoredClientRefs } from '@/server/downloads/adopt-ignore';
 
 let h: SeedHandle;
 
@@ -109,5 +112,34 @@ describe('DELETE /api/indexers/[id]', () => {
     const meta = JSON.parse(row!.metadataJson!);
     expect(meta.kind).toBe('nyaa');
     expect(meta.name).toBe('target');
+  });
+
+  it('keeps adopt from re-importing torrents of its settled downloads', async () => {
+    const id = await mkIndexer();
+    const mk = async (guid: string, status: 'imported' | 'failed' | 'downloading') => {
+      const releaseId = await upsertReleaseByGuid({
+        indexerId: id,
+        indexerGuid: guid,
+        title: guid,
+        link: `magnet:?xt=urn:btih:${guid}`,
+        targetKind: 'volume',
+        targetLow: 1,
+        targetHigh: 1,
+        sizeBytes: 1,
+        publishedAt: new Date(),
+      });
+      await insertDownload({ releaseId, client: 'qbittorrent', clientRef: guid, status });
+    };
+    await mk('imp', 'imported');
+    await mk('fail', 'failed');
+    await mk('live', 'downloading');
+
+    const res = await DELETE(req(await adminCookie()), {
+      params: Promise.resolve({ id: String(id) }),
+    });
+    expect(res.status).toBe(200);
+    // Settled rows are ignored by adopt; an in-flight torrent stays adoptable
+    // so it still gets imported (as a Manual release).
+    expect([...(await ignoredClientRefs('qbittorrent'))].sort()).toEqual(['fail', 'imp']);
   });
 });

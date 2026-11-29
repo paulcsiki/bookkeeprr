@@ -19,7 +19,7 @@ export async function Footer(): Promise<React.JSX.Element> {
           <h4>Product</h4>
           <Link href="/#features">Features</Link>
           <Link href="/#demo">Live demo</Link>
-          <Link href="/#start">Get started</Link>
+          <Link href="/#self-host">Self-host</Link>
           <Link href="/#faq">FAQ</Link>
         </div>
         <div className="col">

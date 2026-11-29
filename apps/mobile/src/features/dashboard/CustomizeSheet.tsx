@@ -1,89 +1,232 @@
-import { Modal, View, Text, Pressable, ScrollView, Switch } from 'react-native';
-import { X } from 'lucide-react-native';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { ArrowDown, ArrowUp, RotateCcw, UserRound, Users } from 'lucide-react-native';
 import { useTokens } from '@/theme/ThemeProvider';
-import { fonts } from '@/theme/typography';
-import { withAlpha } from '@/theme/color';
-import { useDashboardPrefs, useSetDashboardPrefs } from '@/api/hooks/useDashboardPrefs';
-import type { WidgetId } from '@/api/schemas';
-
-// The widgets the mobile Home renders (feed is web-only). Order here is just the
-// customize-list order; the dashboard renders them in its own fixed order.
-const MOBILE_WIDGETS: { id: WidgetId; label: string; desc: string }[] = [
-  { id: 'continue', label: 'Continue reading', desc: 'Pick up where you left off' },
-  { id: 'personal', label: 'Your reading stats', desc: 'Time, units, books & streak' },
-  { id: 'goals', label: 'Reading goals', desc: 'Yearly & weekly progress rings' },
-  { id: 'format', label: 'By format', desc: 'Breakdown by media type' },
-  { id: 'leaderboard', label: 'Household leaderboard', desc: 'Friendly ranking of members' },
-  { id: 'releases', label: 'Upcoming releases', desc: 'New volumes on the way' },
-  { id: 'recent', label: 'Recently added', desc: 'Latest additions' },
-  { id: 'server', label: 'Server totals', desc: 'Combined stats across members' },
-];
+import { fonts, text } from '@/theme/typography';
+import { AdaptiveSheet, Eyebrow, Toggle } from '@/components/kit';
+import { useLayout } from '@/responsive/useLayout';
+import type { DashboardPrefs, WidgetId } from '@/api/schemas';
+import {
+  DEFAULT_ORDER,
+  SOCIAL_ORDER,
+  WIDGET_ICON,
+  WIDGET_META,
+  defaultPrefs,
+  moveWidget,
+  presetPrefs,
+} from './model';
 
 /**
- * Toggle which dashboard widgets are enabled. Shares the same per-user prefs as
- * the web (PUT /api/dashboard/prefs validates the full order + enabled map, so we
- * always send the complete prefs with just the toggled flag changed).
+ * Customize home (mock `CustomizeSheet`): presets, the widget list with up /
+ * down arrows and a toggle each, and Reset to default. Changes are a local
+ * draft; Done hands the complete prefs to `onSave` (the same per-user prefs
+ * the web dashboard uses), closing without Done discards them.
+ * testIDs: `home-customize-sheet`, `customize-preset-personal` /
+ * `-household`, `customize-<id>` (toggle), `customize-up-<id>` /
+ * `customize-down-<id>`, `customize-reset`, `sheet-done`.
  */
-export function CustomizeSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function CustomizeSheet({
+  open,
+  prefs,
+  onClose,
+  onSave,
+}: {
+  open: boolean;
+  prefs: DashboardPrefs;
+  onClose: () => void;
+  onSave: (next: DashboardPrefs) => void;
+}) {
   const t = useTokens();
-  const prefs = useDashboardPrefs();
-  const setPrefs = useSetDashboardPrefs();
-  const enabled = prefs.data?.enabled ?? {};
+  const tablet = useLayout().isTablet;
+  const [draft, setDraft] = useState<DashboardPrefs>(prefs);
+  // Start from the saved prefs each time the sheet opens.
+  useEffect(() => {
+    if (open) setDraft(prefs);
+  }, [open]);
 
-  const toggle = (id: WidgetId, value: boolean): void => {
-    if (!prefs.data) return;
-    setPrefs.mutate({ ...prefs.data, enabled: { ...prefs.data.enabled, [id]: value } });
+  const order = draft.order as WidgetId[];
+  const card = {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: t.border,
+    backgroundColor: t.elevated,
   };
+  const preset = (
+    o: readonly WidgetId[],
+    label: string,
+    sub: string,
+    Icon: typeof Users,
+    id: string,
+  ) => (
+    <Pressable
+      testID={`customize-preset-${id}`}
+      accessibilityRole="button"
+      accessibilityLabel={`Start from ${label}`}
+      onPress={() => setDraft(presetPrefs(o))}
+      style={({ pressed }) => [
+        card,
+        { flex: 1, padding: 12 },
+        pressed && { backgroundColor: t.hover },
+      ]}
+    >
+      <Icon size={16} color={t.primary} />
+      <Text style={{ marginTop: 6, fontFamily: fonts.sans.semibold, fontSize: 14, color: t.text }}>
+        {label}
+      </Text>
+      <Text style={[text.rowSub, { color: t.textMuted }]}>{sub}</Text>
+    </Pressable>
+  );
 
   return (
-    <Modal visible={open} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: withAlpha(t.coverBase, 0.6) }}>
-        <View
+    <AdaptiveSheet
+      selfScrolling
+      open={open}
+      onClose={onClose}
+      label="Customize home"
+      title="Customize home"
+      tall
+      testID="home-customize-sheet"
+      onDone={() => {
+        onSave(draft);
+        onClose();
+      }}
+    >
+      <Body tablet={tablet} paddingBottom={24}>
+        <Eyebrow>Start from</Eyebrow>
+        <View style={{ marginTop: 8, flexDirection: 'row', gap: 8 }}>
+          {preset(DEFAULT_ORDER, 'Personal', 'Your reading first', UserRound, 'personal')}
+          {preset(SOCIAL_ORDER, 'Household', 'Leaderboard and feed first', Users, 'household')}
+        </View>
+        <View style={{ marginTop: 20, marginBottom: 8 }}>
+          <Eyebrow>Sections · use arrows to reorder</Eyebrow>
+        </View>
+        <View style={[card, { overflow: 'hidden' }]}>
+          {order.map((id, i) => {
+            const Icon = WIDGET_ICON[id];
+            const on = draft.enabled[id] !== false;
+            const meta = WIDGET_META[id];
+            return (
+              <View
+                key={id}
+                testID={`customize-row-${id}`}
+                style={{
+                  minHeight: 60,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                  paddingLeft: 10,
+                  paddingRight: 12,
+                  borderTopWidth: i === 0 ? 0 : 1,
+                  borderTopColor: t.border,
+                }}
+              >
+                <View
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 8,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: on ? t.primary : t.surface,
+                  }}
+                >
+                  <Icon size={16} color={on ? t.primaryFg : t.textMuted} />
+                </View>
+                <View style={{ flex: 1, minWidth: 0, paddingLeft: 4, opacity: on ? 1 : 0.6 }}>
+                  <Text
+                    numberOfLines={1}
+                    style={{ fontFamily: fonts.sans.medium, fontSize: 14.5, color: t.text }}
+                  >
+                    {meta.label}
+                  </Text>
+                  <Text numberOfLines={1} style={[text.rowSub, { color: t.textMuted }]}>
+                    {meta.desc}
+                  </Text>
+                </View>
+                <View>
+                  {(
+                    [
+                      [-1, ArrowUp, 'up', i === 0],
+                      [1, ArrowDown, 'down', i === order.length - 1],
+                    ] as const
+                  ).map(([dir, Arrow, name, disabled]) => (
+                    <Pressable
+                      key={name}
+                      testID={`customize-${name}-${id}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Move ${meta.label} ${name}`}
+                      accessibilityState={{ disabled }}
+                      disabled={disabled}
+                      hitSlop={{ left: 6, right: 6 }}
+                      onPress={() => setDraft({ ...draft, order: moveWidget(order, i, dir) })}
+                      style={{
+                        width: 32,
+                        height: 24,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        opacity: disabled ? 0.25 : 1,
+                      }}
+                    >
+                      <Arrow size={14} color={t.textMuted} />
+                    </Pressable>
+                  ))}
+                </View>
+                <Toggle
+                  testID={`customize-${id}`}
+                  accessibilityLabel={`Show ${meta.label}`}
+                  on={on}
+                  onChange={(v) => setDraft({ ...draft, enabled: { ...draft.enabled, [id]: v } })}
+                />
+              </View>
+            );
+          })}
+        </View>
+        <Pressable
+          testID="customize-reset"
+          accessibilityRole="button"
+          onPress={() => setDraft(defaultPrefs())}
           style={{
-            backgroundColor: t.bg,
-            borderTopLeftRadius: 20,
-            borderTopRightRadius: 20,
-            borderWidth: 1,
-            borderColor: t.border,
-            maxHeight: '82%',
-            paddingTop: 18,
+            alignSelf: 'center',
+            marginTop: 16,
+            minHeight: 44,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+            paddingHorizontal: 12,
           }}
         >
-          <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingBottom: 14 }}>
-            <Text style={{ flex: 1, fontFamily: fonts.display.semibold, fontSize: 19, color: t.text }}>
-              Customize dashboard
-            </Text>
-            <Pressable onPress={onClose} accessibilityLabel="Close" testID="customize-close" hitSlop={10}>
-              <X size={22} color={t.textMuted} strokeWidth={2} />
-            </Pressable>
-          </View>
-          <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 32, gap: 4 }}>
-            {MOBILE_WIDGETS.map((w) => {
-              const on = enabled[w.id] !== false;
-              return (
-                <View
-                  key={w.id}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12 }}
-                >
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ fontFamily: fonts.sans.medium, fontSize: 14.5, color: t.text }}>{w.label}</Text>
-                    <Text style={{ fontFamily: fonts.sans.regular, fontSize: 12.5, color: t.textMuted, marginTop: 2 }}>
-                      {w.desc}
-                    </Text>
-                  </View>
-                  <Switch
-                    value={on}
-                    onValueChange={(v) => toggle(w.id, v)}
-                    disabled={!prefs.data || setPrefs.isPending}
-                    trackColor={{ false: t.border, true: t.primary }}
-                    testID={`customize-${w.id}`}
-                  />
-                </View>
-              );
-            })}
-          </ScrollView>
-        </View>
-      </View>
-    </Modal>
+          <RotateCcw size={16} color={t.textMuted} />
+          <Text style={{ fontFamily: fonts.sans.medium, fontSize: 14, color: t.textMuted }}>
+            Reset to default
+          </Text>
+        </Pressable>
+        <Text style={[text.rowSub, { textAlign: 'center', color: t.textMuted }]}>
+          Synced with the web dashboard.
+        </Text>
+      </Body>
+    </AdaptiveSheet>
+  );
+}
+
+/** The sheet body: its own scroll view on the phone, plain content in the tablet sheet (which scrolls). */
+export function Body({
+  tablet,
+  paddingBottom,
+  gap,
+  children,
+}: {
+  tablet: boolean;
+  paddingBottom: number;
+  gap?: number | undefined;
+  children: ReactNode;
+}) {
+  if (tablet) return <View style={gap ? { gap } : undefined}>{children}</View>;
+  return (
+    <ScrollView
+      contentContainerStyle={{ paddingHorizontal: 20, paddingBottom, ...(gap ? { gap } : null) }}
+      showsVerticalScrollIndicator={false}
+    >
+      {children}
+    </ScrollView>
   );
 }

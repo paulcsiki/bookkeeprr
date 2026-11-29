@@ -1,0 +1,458 @@
+appId: com.bookkeeprr.app
+# Harness-only (Android): the PDF, MOBI, audio and EPUB readers open a
+# downloaded book offline after a cold start.
+#
+#   1. Download the seeded PDF (series 4, file 3), MOBI (series 5, file 4),
+#      audiobook (series 6, volume 5 / file 5) and EPUB (series 1 'Seed
+#      Ebook', file 1, reached through book series 1) from each Download.
+#   2. Wait in Settings > Downloads until all four are openable.
+#   3. Airplane mode on, then a cold start (stopApp + launchApp, state kept).
+#   4. Open each from Downloads: the reader must render (no error screen;
+#      the MOBI and the EPUB show their first section's text, read from the
+#      file:// copy). The EPUB is turned to Chapter Two offline.
+#   5. Airplane mode off: the queued EPUB progress replays, so reopening the
+#      book online resumes at Chapter Two (the server's progress row).
+#
+# setAirplaneMode is Android-only; it flips the app's online state (NetInfo),
+# not the adb reverse tunnel. Seed: apps/web/scripts/e2e-seed-readables.ts.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+onFlowStart:
+  - runFlow:
+      when:
+        platform: Android
+      commands:
+        - setAirplaneMode: disabled
+onFlowComplete:
+  - runFlow:
+      when:
+        platform: Android
+      commands:
+        - setAirplaneMode: disabled
+---
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - runFlow: { file: ../onboarding/connected-real-server.yaml }
+      - tapOn:
+          id: 'btn-update-dismiss'
+          optional: true
+
+      # ── 1. Download the three books. ──
+      - scrollUntilVisible:
+          element: { id: 'grid-card-4' }
+          centerElement: true
+          timeout: 20000
+      - tapOn: { id: 'grid-card-4' }
+      - extendedWaitUntil:
+          visible: { id: 'btn-download-phone' }
+          timeout: 15000
+      - tapOn: { id: 'btn-download-phone' }
+      - extendedWaitUntil:
+          visible: { id: 'download-sheet' }
+          timeout: 10000
+      - tapOn: { id: 'download-choice-0' }
+      - extendedWaitUntil:
+          notVisible: { id: 'download-sheet' }
+          timeout: 10000
+      - back
+      - extendedWaitUntil:
+          visible: { id: 'screen-library-grid' }
+          timeout: 15000
+      - scrollUntilVisible:
+          element: { id: 'grid-card-5' }
+          centerElement: true
+          timeout: 20000
+      - tapOn: { id: 'grid-card-5' }
+      - extendedWaitUntil:
+          visible: { id: 'btn-download-phone' }
+          timeout: 15000
+      - tapOn: { id: 'btn-download-phone' }
+      - extendedWaitUntil:
+          visible: { id: 'download-sheet' }
+          timeout: 10000
+      - tapOn: { id: 'download-choice-0' }
+      - extendedWaitUntil:
+          notVisible: { id: 'download-sheet' }
+          timeout: 10000
+      - back
+      - extendedWaitUntil:
+          visible: { id: 'screen-library-grid' }
+          timeout: 15000
+      - scrollUntilVisible:
+          element: { id: 'grid-card-6' }
+          centerElement: true
+          timeout: 20000
+      - tapOn: { id: 'grid-card-6' }
+      - extendedWaitUntil:
+          visible: { id: 'btn-download-phone' }
+          timeout: 15000
+      - tapOn: { id: 'btn-download-phone' }
+      - extendedWaitUntil:
+          visible: { id: 'download-sheet' }
+          timeout: 10000
+      - tapOn: { id: 'download-choice-0' }
+      - extendedWaitUntil:
+          notVisible: { id: 'download-sheet' }
+          timeout: 10000
+      - back
+      - extendedWaitUntil:
+          visible: { id: 'screen-library-grid' }
+          timeout: 15000
+      # The EPUB: 'Seed Ebook' sits in book series 1 (no grid card).
+      - scrollUntilVisible:
+          element: { id: 'book-series-row-1' }
+          centerElement: true
+          timeout: 20000
+      - tapOn: { id: 'book-series-row-1' }
+      - scrollUntilVisible:
+          element: { id: 'owned-book-1' }
+          timeout: 15000
+          centerElement: true
+      - tapOn: { id: 'owned-book-1' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-series-overview' }
+          timeout: 15000
+      - scrollUntilVisible:
+          element: { id: 'btn-download-phone' }
+          centerElement: true
+          timeout: 10000
+      - tapOn: { id: 'btn-download-phone' }
+      - extendedWaitUntil:
+          visible: { id: 'download-sheet' }
+          timeout: 10000
+      - tapOn: { id: 'download-choice-0' }
+      - extendedWaitUntil:
+          notVisible: { id: 'download-sheet' }
+          timeout: 10000
+      # No "can't be saved offline" refusal any more.
+      - assertNotVisible: "EPUB books can't be saved offline yet"
+      - assertNotVisible: "Couldn't save this book offline"
+      - back
+      - back
+      - extendedWaitUntil:
+          visible: { id: 'screen-library-grid' }
+          timeout: 15000
+
+      # ── 2. All four openable. ──
+      - tapOn: { id: 'tab-settings' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-settings' }
+          timeout: 15000
+      - scrollUntilVisible:
+          element: { id: 'row-downloads' }
+          centerElement: true
+      - tapOn: { id: 'row-downloads' }
+      - scrollUntilVisible:
+          element: { id: 'download-group-s-4' }
+          centerElement: true
+          timeout: 20000
+      - scrollUntilVisible:
+          element: { id: 'download-group-toggle-s-4' }
+          centerElement: true
+          timeout: 15000
+      - tapOn: { id: 'download-group-toggle-s-4' }
+      - extendedWaitUntil:
+          visible: { id: 'download-unit-open-.*[_-]3' }
+          timeout: 90000
+      - scrollUntilVisible:
+          element: { id: 'download-group-toggle-s-4' }
+          centerElement: true
+          timeout: 15000
+      - tapOn: { id: 'download-group-toggle-s-4' }
+      - scrollUntilVisible:
+          element: { id: 'download-group-toggle-s-5' }
+          centerElement: true
+          timeout: 15000
+      - tapOn: { id: 'download-group-toggle-s-5' }
+      - extendedWaitUntil:
+          visible: { id: 'download-unit-open-.*[_-]4' }
+          timeout: 90000
+      - scrollUntilVisible:
+          element: { id: 'download-group-toggle-s-5' }
+          centerElement: true
+          timeout: 15000
+      - tapOn: { id: 'download-group-toggle-s-5' }
+      - scrollUntilVisible:
+          element: { id: 'download-group-s-6' }
+          centerElement: true
+      - scrollUntilVisible:
+          element: { id: 'download-group-toggle-s-6' }
+          centerElement: true
+          timeout: 15000
+      - tapOn: { id: 'download-group-toggle-s-6' }
+      - extendedWaitUntil:
+          visible: { id: 'download-unit-open-.*[_-]5' }
+          timeout: 90000
+      - scrollUntilVisible:
+          element: { id: 'download-group-toggle-s-6' }
+          centerElement: true
+          timeout: 15000
+      - tapOn: { id: 'download-group-toggle-s-6' }
+      # The EPUB was saved last, so it sorts first: above the scrolled list.
+      - scrollUntilVisible:
+          element: { id: 'download-group-s-1' }
+          direction: UP
+          centerElement: true
+      - scrollUntilVisible:
+          element: { id: 'download-group-toggle-s-1' }
+          direction: UP
+          centerElement: true
+          timeout: 15000
+      - tapOn: { id: 'download-group-toggle-s-1' }
+      - extendedWaitUntil:
+          visible: { id: 'download-unit-open-.*[_-]1' }
+          timeout: 90000
+      - takeScreenshot: offline-formats-01-downloaded
+
+      # ── 3. Cold start offline. ──
+      - setAirplaneMode: enabled
+      - stopApp
+      - launchApp: { clearState: false, stopApp: true }
+      - tapOn:
+          id: 'btn-update-dismiss'
+          optional: true
+      - extendedWaitUntil:
+          visible: { id: 'tab-settings' }
+          timeout: 20000
+
+      # ── 4a. PDF. ──
+      - tapOn: { id: 'tab-settings' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-settings' }
+          timeout: 15000
+      - scrollUntilVisible:
+          element: { id: 'row-downloads' }
+          centerElement: true
+      - tapOn: { id: 'row-downloads' }
+      - scrollUntilVisible:
+          element: { id: 'download-group-s-4' }
+          centerElement: true
+          timeout: 20000
+      - scrollUntilVisible:
+          element: { id: 'download-group-toggle-s-4' }
+          centerElement: true
+          timeout: 15000
+      - tapOn: { id: 'download-group-toggle-s-4' }
+      - scrollUntilVisible:
+          element: { id: 'download-unit-open-.*[_-]3' }
+          centerElement: true
+          timeout: 15000
+      - tapOn: { id: 'download-unit-open-.*[_-]3' }
+      - extendedWaitUntil:
+          visible: { id: 'reader-pdf' }
+          timeout: 30000
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 3000
+          optional: true
+      - assertNotVisible: { id: 'reader-error' }
+      - takeScreenshot: offline-formats-02-pdf
+      - runFlow:
+          when:
+            notVisible: { id: 'reader-back' }
+          commands:
+            - tapOn: { point: '50%,50%' }
+      - tapOn: { id: 'reader-back' }
+
+      # ── 4b. MOBI. ──
+      # Back may land on the offline Library: reopen Downloads either way.
+      - tapOn: { id: 'tab-settings' }
+      - waitForAnimationToEnd: { timeout: 3000 }
+      - runFlow:
+          when:
+            notVisible: { id: 'screen-downloads' }
+          commands:
+            - scrollUntilVisible:
+                element: { id: 'row-downloads' }
+                centerElement: true
+            - tapOn: { id: 'row-downloads' }
+      - scrollUntilVisible:
+          element: { id: 'download-group-s-4' }
+          centerElement: true
+          timeout: 15000
+      - runFlow:
+          when:
+            visible: { id: 'download-unit-open-.*[_-]3' }
+          commands:
+            - scrollUntilVisible:
+                element: { id: 'download-group-toggle-s-4' }
+                centerElement: true
+                timeout: 15000
+            - tapOn: { id: 'download-group-toggle-s-4' }
+      - scrollUntilVisible:
+          element: { id: 'download-group-toggle-s-5' }
+          centerElement: true
+          timeout: 15000
+      - tapOn: { id: 'download-group-toggle-s-5' }
+      - scrollUntilVisible:
+          element: { id: 'download-unit-open-.*[_-]4' }
+          centerElement: true
+          timeout: 15000
+      - tapOn: { id: 'download-unit-open-.*[_-]4' }
+      - extendedWaitUntil:
+          visible: { id: 'reader-mobi' }
+          timeout: 30000
+      - extendedWaitUntil:
+          visible: 'The first section of a tiny MOBI fixture.'
+          timeout: 30000
+      - assertNotVisible: { id: 'reader-mobi-error' }
+      - assertNotVisible: { id: 'reader-error' }
+      - takeScreenshot: offline-formats-03-mobi
+      - runFlow:
+          when:
+            notVisible: { id: 'reader-back' }
+          commands:
+            - tapOn: { point: '50%,50%' }
+      - tapOn: { id: 'reader-back' }
+
+      # ── 4c. Audiobook. ──
+      # Back may land on the offline Library: reopen Downloads either way.
+      - tapOn: { id: 'tab-settings' }
+      - waitForAnimationToEnd: { timeout: 3000 }
+      - runFlow:
+          when:
+            notVisible: { id: 'screen-downloads' }
+          commands:
+            - scrollUntilVisible:
+                element: { id: 'row-downloads' }
+                centerElement: true
+            - tapOn: { id: 'row-downloads' }
+      - scrollUntilVisible:
+          element: { id: 'download-group-s-4' }
+          centerElement: true
+          timeout: 15000
+      - runFlow:
+          when:
+            visible: { id: 'download-unit-open-.*[_-]4' }
+          commands:
+            - scrollUntilVisible:
+                element: { id: 'download-group-toggle-s-5' }
+                centerElement: true
+                timeout: 15000
+            - tapOn: { id: 'download-group-toggle-s-5' }
+      - scrollUntilVisible:
+          element: { id: 'download-group-s-6' }
+          centerElement: true
+      - scrollUntilVisible:
+          element: { id: 'download-group-toggle-s-6' }
+          centerElement: true
+          timeout: 15000
+      - tapOn: { id: 'download-group-toggle-s-6' }
+      - scrollUntilVisible:
+          element: { id: 'download-unit-open-.*[_-]5' }
+          centerElement: true
+          timeout: 15000
+      - tapOn: { id: 'download-unit-open-.*[_-]5' }
+      - extendedWaitUntil:
+          visible: { id: 'reader-audio' }
+          timeout: 30000
+      - assertNotVisible: { id: 'reader-error' }
+      - assertVisible: { id: 'reader-audio-playpause' }
+      # No play here: e2e builds skip the track-player playback service
+      # (index.js), so playback itself is not representative under Maestro.
+      - takeScreenshot: offline-formats-04-audio
+      - tapOn: { id: 'reader-back' }
+
+      # ── 4d. EPUB, from the file:// copy. ──
+      - tapOn: { id: 'tab-settings' }
+      - waitForAnimationToEnd: { timeout: 3000 }
+      - runFlow:
+          when:
+            notVisible: { id: 'screen-downloads' }
+          commands:
+            - scrollUntilVisible:
+                element: { id: 'row-downloads' }
+                centerElement: true
+            - tapOn: { id: 'row-downloads' }
+      - scrollUntilVisible:
+          element: { id: 'download-group-s-1' }
+          direction: UP
+          centerElement: true
+          timeout: 15000
+      - runFlow:
+          when:
+            notVisible: { id: 'download-unit-open-.*[_-]1' }
+          commands:
+            - scrollUntilVisible:
+                element: { id: 'download-group-toggle-s-1' }
+                direction: UP
+                centerElement: true
+                timeout: 15000
+            - tapOn: { id: 'download-group-toggle-s-1' }
+      - scrollUntilVisible:
+          element: { id: 'download-unit-open-.*[_-]1' }
+          direction: UP
+          centerElement: true
+          timeout: 15000
+      - tapOn: { id: 'download-unit-open-.*[_-]1' }
+      - extendedWaitUntil:
+          visible: { id: 'reader-epub' }
+          timeout: 30000
+      - extendedWaitUntil:
+          visible: '(The first page opened with a quiet promise of adventure|The second chapter drew the journey gently toward its close).'
+          timeout: 30000
+      - assertNotVisible: { id: 'reader-epub-crashed' }
+      - assertNotVisible: { id: 'reader-error' }
+      - takeScreenshot: offline-formats-05-epub
+      # Turn to Chapter Two offline (the progress write is queued).
+      - tapOn: { id: 'reader-epub', point: '90%,50%' }
+      - extendedWaitUntil:
+          visible: 'The second chapter drew the journey gently toward its close.'
+          timeout: 15000
+      - runFlow:
+          when:
+            notVisible: { id: 'reader-back' }
+          commands:
+            - tapOn: { id: 'reader-epub', point: '50%,50%' }
+      - assertVisible: { id: 'reader-subtitle', text: 'Chapter Two' }
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 4000
+          optional: true
+      - tapOn: { id: 'reader-back' }
+
+      # ── 5. Reconnect: the EPUB progress replays to the server. ──
+      - setAirplaneMode: disabled
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 15000
+          optional: true
+      - tapOn: { id: 'tab-library' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-library-grid' }
+          timeout: 20000
+      - scrollUntilVisible:
+          element: { id: 'book-series-row-1' }
+          centerElement: true
+          timeout: 20000
+      - tapOn: { id: 'book-series-row-1' }
+      - scrollUntilVisible:
+          element: { id: 'owned-book-1' }
+          timeout: 15000
+          centerElement: true
+      - tapOn: { id: 'owned-book-1' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-series-overview' }
+          timeout: 15000
+      - scrollUntilVisible:
+          element: { id: 'btn-primary-action' }
+          timeout: 10000
+          centerElement: true
+      - tapOn: { id: 'btn-primary-action' }
+      - extendedWaitUntil:
+          visible: { id: 'reader-epub' }
+          timeout: 30000
+      - extendedWaitUntil:
+          visible: 'The second chapter drew the journey gently toward its close.'
+          timeout: 30000
+      - takeScreenshot: offline-formats-06-epub-replayed
+      - runFlow:
+          when:
+            notVisible: { id: 'reader-back' }
+          commands:
+            - tapOn: { id: 'reader-epub', point: '50%,50%' }
+      - tapOn: { id: 'reader-back' }

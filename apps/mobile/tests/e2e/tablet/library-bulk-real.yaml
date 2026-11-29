@@ -1,0 +1,64 @@
+appId: com.bookkeeprr.app
+# Harness-only (--tablet, --flows; needs E2E_SEED_BULK=<n>): a quick pass of the
+# tablet Library on a large library, in portrait and landscape: pull to refresh
+# at the top settles with the same first cards, fast flings keep cells filled,
+# and a long-press opens the press-point menu (the tablet has no selection mode).
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- extendedWaitUntil:
+    visible: { id: 'grid-card-.*' }
+    timeout: 60000
+- takeScreenshot: ipad-bulk-01-before-refresh
+- evalScript: ${console.log('GFX-RESET-slow')}
+- extendedWaitUntil: { visible: { id: 'never-present' }, timeout: 2500, optional: true }
+- swipe: { start: '50%,28%', end: '50%,75%', duration: 700 }
+- takeScreenshot: ipad-bulk-02-refresh-indicator
+- waitForAnimationToEnd: { timeout: 10000 }
+- takeScreenshot: ipad-bulk-03-after-refresh
+- assertVisible: { id: 'grid-card-.*' }
+- swipe: { start: '50%,80%', end: '50%,20%', duration: 150 }
+- swipe: { start: '50%,80%', end: '50%,20%', duration: 150 }
+- swipe: { start: '50%,80%', end: '50%,20%', duration: 150 }
+- takeScreenshot: ipad-bulk-04-fling-immediate
+- assertVisible: { id: 'grid-card-.*' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: ipad-bulk-05-fling-settled
+- evalScript: ${console.log('GFX-DUMP-fling')}
+- extendedWaitUntil: { visible: { id: 'never-present' }, timeout: 2500, optional: true }
+- swipe: { start: '50%,20%', end: '50%,80%', duration: 150 }
+- swipe: { start: '50%,20%', end: '50%,80%', duration: 150 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- assertVisible: { id: 'grid-card-.*' }
+# The first cards in the hierarchy can sit half under the top bar after the fling
+# (the press then lands on the bar): press a card well past the first rows, which
+# is fully on screen at any grid size or orientation.
+- longPressOn: { id: 'grid-card-.*', index: 8 }
+- runFlow:
+    when:
+      notVisible: { id: 'ctx-menu' }
+    commands:
+      # Fallback: a point in the middle of the grid.
+      - longPressOn: { point: '38%,55%' }
+- extendedWaitUntil:
+    visible: { id: 'ctx-menu' }
+    timeout: 8000
+- takeScreenshot: ipad-bulk-06-long-press-menu
+# Tap a corner of the full-window backdrop: its centre can sit under the menu panel,
+# where the tap lands on a menu item (iOS 27.2 iPad: it opened the series instead).
+- tapOn: { id: 'ctx-menu-backdrop', point: '3%,3%' }
+- assertNotVisible: { id: 'ctx-menu' }
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- assertVisible: { id: 'grid-card-.*' }
+- swipe: { start: '60%,28%', end: '60%,75%', duration: 700 }
+- waitForAnimationToEnd: { timeout: 10000 }
+- takeScreenshot: ipad-bulk-07-landscape-refresh
+- assertVisible: { id: 'grid-card-.*' }
+- setOrientation: PORTRAIT

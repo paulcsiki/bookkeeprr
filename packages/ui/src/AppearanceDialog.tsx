@@ -16,14 +16,17 @@ export type AppearanceDialogProps = {
 const MODE_LABELS = { light: 'Light', dark: 'Dark', system: 'System' } as const;
 
 /**
- * In-app Appearance picker — see §08 Forms & dialogs (`appx-*` family) in
- * `docs/design/bookkeeprr-design-system.html`. Mode picker on top
+ * In-app Appearance picker (`appx-*` family). Mode picker on top
  * (Light / Dark / System), accent picker below (8 swatches with
  * mode-aware guards). As a modal it closes via Esc or click-outside via the
  * wrapping Dialog primitive. Pass `inline` to embed it as plain content
  * inside a settings section (the section supplies the heading).
  */
-export function AppearanceDialog({ open, onOpenChange, inline = false }: AppearanceDialogProps): React.JSX.Element | null {
+export function AppearanceDialog({
+  open,
+  onOpenChange,
+  inline = false,
+}: AppearanceDialogProps): React.JSX.Element | null {
   const { theme, setTheme } = useTheme();
   const { mode, effectiveMode, setMode } = useMode();
   if (!open) return null;
@@ -75,7 +78,11 @@ export function AppearanceDialog({ open, onOpenChange, inline = false }: Appeara
                 key={t}
                 type="button"
                 aria-label={THEME_LABELS[t]}
-                title={guarded ? `${THEME_LABELS[t]} — unavailable in ${effectiveMode} mode` : THEME_LABELS[t]}
+                title={
+                  guarded
+                    ? `${THEME_LABELS[t]} — unavailable in ${effectiveMode} mode`
+                    : THEME_LABELS[t]
+                }
                 disabled={guarded}
                 onClick={() => setTheme(t)}
                 style={{ background: THEME_HUES[t] }}

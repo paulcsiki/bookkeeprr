@@ -4,7 +4,7 @@ import { requireAdmin } from '@/server/auth/require-admin';
 import { scoringWeightsSetting, type ScoringWeights } from '@/server/db/settings/matcher';
 import { recordAuditEvent } from '@/server/audit/record';
 import { shallowDiff } from '@/server/audit/diff';
-import { extractProxyIp, extractClientIp } from '@/server/auth/forward-auth/peer';
+import { extractPeerIp, extractClientIp } from '@/server/auth/forward-auth/peer';
 import { maybeAutoEnqueueReplay } from '@/server/auto-grab/maybe-auto-replay';
 
 export const dynamic = 'force-dynamic';
@@ -44,7 +44,7 @@ export async function PATCH(req: Request): Promise<NextResponse> {
     target: { kind: 'settings', id: 'matcher-weights' },
     metadata: { changedFields },
     context: {
-      peerIp: extractProxyIp(req),
+      peerIp: extractPeerIp(req),
       clientIp: extractClientIp(req),
       userAgent: req.headers.get('user-agent'),
     },

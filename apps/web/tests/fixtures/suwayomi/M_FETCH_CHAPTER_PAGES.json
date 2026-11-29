@@ -1,0 +1,18 @@
+{
+  "data": {
+    "fetchChapterPages": {
+      "pages": [
+        "/api/v1/manga/1/chapter/3/page/0",
+        "/api/v1/manga/1/chapter/3/page/1",
+        "/api/v1/manga/1/chapter/3/page/2"
+      ],
+      "chapter": {
+        "id": 2,
+        "mangaId": 1,
+        "sourceOrder": 3,
+        "pageCount": 3,
+        "isDownloaded": false
+      }
+    }
+  }
+}

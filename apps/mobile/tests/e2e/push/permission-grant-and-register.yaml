@@ -8,7 +8,7 @@ env:
 - launchApp: { clearState: true }
 - runFlow: { file: ../onboarding/connected.yaml }
 - tapOn: { id: 'btn-go-library' }
-- tapOn: { text: 'Settings' }
+- tapOn: { id: 'tab-settings' }
 - scrollUntilVisible:
     element: { id: 'row-push-notifications' }
     centerElement: true

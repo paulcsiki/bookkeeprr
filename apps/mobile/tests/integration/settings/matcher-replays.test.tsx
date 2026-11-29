@@ -1,11 +1,13 @@
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import Matcher from '@/screens/settings/Matcher';
+import MatcherReplays from '@/screens/settings/MatcherReplays';
+import MatcherRun from '@/screens/settings/MatcherRun';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 import { AuthProvider } from '@/auth/AuthContext';
 import { server } from '../../mocks/server';
-import { fixtureReplayRuns, fixtureReplayDiffs } from '../../mocks/fixtures';
+import { fixtureReplayRuns } from '../../mocks/fixtures';
 import { http, HttpResponse } from 'msw';
+import { useToasts } from '@/state/toastStore';
 
 jest.mock('@/auth/token-store', () => ({
   tokenStore: {
@@ -21,143 +23,212 @@ jest.mock('@/auth/token-store', () => ({
   },
 }));
 
+const mockGoBack = jest.fn();
+const mockNavigate = jest.fn();
+jest.mock('@react-navigation/native', () => {
+  const actual = jest.requireActual('@react-navigation/native');
+  return {
+    ...actual,
+    useNavigation: () => ({
+      navigate: mockNavigate,
+      goBack: mockGoBack,
+      reset: jest.fn(),
+      replace: jest.fn(),
+      push: jest.fn(),
+      pop: jest.fn(),
+      setOptions: jest.fn(),
+      setParams: jest.fn(),
+      getParent: jest.fn(() => ({ navigate: jest.fn(), goBack: jest.fn(), reset: jest.fn() })),
+      addListener: jest.fn(() => () => undefined),
+      removeListener: jest.fn(),
+      isFocused: () => true,
+    }),
+    useRoute: () => ({ params: { runId: 12 }, key: 'mock-route', name: 'MockRoute' }),
+    useFocusEffect: (cb: () => void | (() => void)) => {
+      cb();
+    },
+    useNavigationState: () => undefined,
+    useIsFocused: () => true,
+  };
+});
+
 const adminMe = () =>
   http.get('https://srv/api/mobile/me', () =>
     HttpResponse.json({ id: 1, username: 'admin', email: null, displayName: null, role: 'admin' }),
   );
 
-const matcherGet = () =>
-  http.get('https://srv/api/settings/matcher', () =>
-    HttpResponse.json({
-      weights: {
-        groupTopWeight: 100,
-        groupStepDown: 10,
-        batchBonus: 50,
-        seederMultiplier: 5,
-        trustedBonus: 25,
-        remakePenalty: -30,
-      },
-      adultFilter: { enabled: false, blockedCategories: [] },
-    }),
-  );
-
-// The replay list + run detail default handlers (tests/mocks/handlers.ts)
-// already serve fixtureReplayRuns / fixtureReplayDiffs; tests that need an
-// empty or failing list override them via server.use().
-
-function renderScreen() {
+function renderScreen(ui: React.ReactElement) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <ThemeProvider>
       <AuthProvider>
-        <QueryClientProvider client={qc}>
-          <Matcher />
-        </QueryClientProvider>
+        <QueryClientProvider client={qc}>{ui}</QueryClientProvider>
       </AuthProvider>
     </ThemeProvider>,
   );
 }
 
-it('renders the replay history list from the fixture', async () => {
-  server.use(adminMe(), matcherGet());
-
+const press = async (id: string) => {
   await act(async () => {
-    renderScreen();
+    await fireEvent.press(screen.getByTestId(id));
   });
+};
 
-  await waitFor(() => expect(screen.getByTestId('replay-history-list')).toBeTruthy(), { timeout: 10_000 });
-
-  // Both fixture runs are listed, newest first, with run id, window, counts,
-  // and a status badge.
-  const completed = screen.getByTestId('replay-run-12');
-  expect(completed).toHaveTextContent(/Run #12 — last 90d/);
-  expect(completed).toHaveTextContent(/184 evaluated · 3 flipped · 21 rescored/);
-  expect(completed).toHaveTextContent(/COMPLETED/);
-
-  const failed = screen.getByTestId('replay-run-11');
-  expect(failed).toHaveTextContent(/Run #11 — all retained/);
-  expect(failed).toHaveTextContent(/FAILED/);
-  expect(failed).toHaveTextContent(/release history table locked/);
+beforeEach(() => {
+  mockNavigate.mockClear();
 });
 
-it('opens a run detail sheet with per-release outcomes', async () => {
-  server.use(adminMe(), matcherGet());
+describe('replay history', () => {
+  it('lists the runs newest first with window, counts and a status badge', async () => {
+    server.use(adminMe());
+    await act(async () => {
+      await renderScreen(<MatcherReplays />);
+    });
+    await waitFor(() => expect(screen.getByTestId('replay-history-list')).toBeTruthy());
 
-  await act(async () => {
-    renderScreen();
+    const completed = screen.getByTestId('replay-run-12');
+    expect(completed).toHaveTextContent(/Run #12/);
+    expect(completed).toHaveTextContent(/Last 90 days · 184 evaluated · 3 flipped · 21 rescored/);
+    expect(completed).toHaveTextContent(/COMPLETED/);
+
+    const failed = screen.getByTestId('replay-run-11');
+    expect(failed).toHaveTextContent(/All retained/);
+    expect(failed).toHaveTextContent(/FAILED/);
+    expect(failed).toHaveTextContent(/release history table locked/);
   });
 
-  await waitFor(() => expect(screen.getByTestId('replay-run-12')).toBeTruthy(), { timeout: 10_000 });
-  await act(async () => {
-    fireEvent.press(screen.getByTestId('replay-run-12'));
+  it('opens a run', async () => {
+    server.use(adminMe());
+    await act(async () => {
+      await renderScreen(<MatcherReplays />);
+    });
+    await waitFor(() => expect(screen.getByTestId('replay-run-12')).toBeTruthy());
+    await press('replay-run-12');
+    expect(mockNavigate).toHaveBeenCalledWith('MatcherRun', { runId: 12 });
   });
 
-  await waitFor(() => expect(screen.getByTestId('replay-detail')).toBeTruthy(), { timeout: 10_000 });
-  await waitFor(() => expect(screen.getByTestId('replay-detail-row-501')).toBeTruthy(), { timeout: 10_000 });
+  it('shows the empty state when nothing has run', async () => {
+    server.use(
+      adminMe(),
+      http.get('https://srv/api/settings/matcher/replays', () => HttpResponse.json({ runs: [] })),
+    );
+    await act(async () => {
+      await renderScreen(<MatcherReplays />);
+    });
+    await waitFor(() => expect(screen.getByTestId('replay-history-empty')).toBeTruthy());
+  });
 
-  // Flip into grabbing: old → new score plus the outcome label.
-  const flippedIn = screen.getByTestId('replay-detail-row-501');
-  expect(flippedIn).toHaveTextContent(/\[Ironworks\] Vinland Saga v05 \(2024\) \(Digital\)/);
-  expect(flippedIn).toHaveTextContent(/12 → 91/);
-  expect(flippedIn).toHaveTextContent(/now grabs/);
-
-  // Flip out of grabbing.
-  expect(screen.getByTestId('replay-detail-row-502')).toHaveTextContent(/no longer grabs/);
-
-  // Plain rescore.
-  expect(screen.getByTestId('replay-detail-row-503')).toHaveTextContent(/rescored/);
-
-  // Adopted decision whose release row is gone → falls back to release #id.
-  const adopted = screen.getByTestId('replay-detail-row-504');
-  expect(adopted).toHaveTextContent(/release #9004/);
-  expect(adopted).toHaveTextContent(/adopted/);
-
-  expect(fixtureReplayDiffs.filter((d) => d.replayRunId === 12)).toHaveLength(4);
+  it('shows an error state and recovers on retry', async () => {
+    server.use(
+      adminMe(),
+      http.get('https://srv/api/settings/matcher/replays', () =>
+        HttpResponse.json({ error: 'boom' }, { status: 500 }),
+      ),
+    );
+    await act(async () => {
+      await renderScreen(<MatcherReplays />);
+    });
+    await waitFor(() => expect(screen.getByTestId('replay-history-error')).toBeTruthy());
+    server.use(
+      http.get('https://srv/api/settings/matcher/replays', () =>
+        HttpResponse.json({ runs: fixtureReplayRuns }),
+      ),
+    );
+    await press('replay-history-retry');
+    await waitFor(() => expect(screen.getByTestId('replay-history-list')).toBeTruthy());
+  });
 });
 
-it('shows the empty state when no replays have run yet', async () => {
-  server.use(
-    adminMe(),
-    matcherGet(),
-    http.get('https://srv/api/settings/matcher/replays', () => HttpResponse.json({ runs: [] })),
-  );
+describe('replay run', () => {
+  async function mountRun() {
+    server.use(adminMe());
+    await act(async () => {
+      await renderScreen(<MatcherRun />);
+    });
+    await waitFor(() => expect(screen.getByTestId('replay-detail')).toBeTruthy());
+  }
 
-  await act(async () => {
-    renderScreen();
+  it('summarises the run and lists the flipped decisions with their outcome', async () => {
+    await mountRun();
+    expect(screen.getByTestId('replay-detail')).toHaveTextContent(/Last 90 days · 184 evaluated/);
+    expect(screen.getByTestId('replay-detail')).toHaveTextContent(/All series/);
+
+    const into = screen.getByTestId('replay-detail-row-501');
+    expect(into).toHaveTextContent(/\[Ironworks\] Vinland Saga v05 \(2024\) \(Digital\)/);
+    expect(into).toHaveTextContent(/Vinland Saga · 12 -> 91/);
+    expect(into).toHaveTextContent(/now grabs/);
+    expect(screen.getByTestId('replay-detail-row-502')).toHaveTextContent(/no longer grabs/);
+    // Adopted, with its release row gone.
+    const adopted = screen.getByTestId('replay-detail-row-504');
+    expect(adopted).toHaveTextContent(/release #9004/);
+    expect(adopted).toHaveTextContent(/adopted/);
+    // Only a decision that now grabs and was not adopted can be picked.
+    expect(screen.getByTestId('replay-pick-501')).toBeTruthy();
+    expect(screen.queryByTestId('replay-pick-502')).toBeNull();
+    expect(screen.queryByTestId('replay-pick-504')).toBeNull();
   });
 
-  await waitFor(() => expect(screen.getByText('No replays yet')).toBeTruthy(), { timeout: 10_000 });
-  expect(screen.queryByTestId('replay-history-list')).toBeNull();
-});
-
-it('shows an error state and recovers on retry', async () => {
-  server.use(
-    adminMe(),
-    matcherGet(),
-    http.get('https://srv/api/settings/matcher/replays', () =>
-      HttpResponse.json({ error: 'boom' }, { status: 500 }),
-    ),
-  );
-
-  await act(async () => {
-    renderScreen();
+  it('Rescored shows the other decisions', async () => {
+    await mountRun();
+    await press('replay-tabs-rescored');
+    expect(screen.getByTestId('replay-detail-row-503')).toHaveTextContent(/Dune Messiah/);
+    expect(screen.queryByTestId('replay-detail-row-501')).toBeNull();
   });
 
-  await waitFor(() => expect(screen.getByText("Couldn't load replay history")).toBeTruthy(), { timeout: 10_000 });
-  expect(screen.queryByTestId('replay-history-list')).toBeNull();
-
-  // Server recovers (most recent server.use wins) → Retry refetches the list.
-  server.use(
-    http.get('https://srv/api/settings/matcher/replays', () =>
-      HttpResponse.json({ runs: fixtureReplayRuns }),
-    ),
-  );
-  await act(async () => {
-    fireEvent.press(screen.getByText('Retry'));
+  it('Grab selected adopts the picked decisions', async () => {
+    const cap: { body: Record<string, unknown> | null; url: string | null } = {
+      body: null,
+      url: null,
+    };
+    server.use(
+      http.post('https://srv/api/settings/matcher/replays/12/adopt', async ({ request }) => {
+        cap.url = request.url;
+        cap.body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ adopted: 1, failed: [] });
+      }),
+    );
+    await mountRun();
+    expect(screen.getByTestId('replay-grab').props.accessibilityState.disabled).toBe(true);
+    await press('replay-pick-501');
+    expect(screen.getByTestId('replay-grab')).toHaveTextContent('Grab 1 selected');
+    await press('replay-grab');
+    await waitFor(() => expect(cap.body).toEqual({ replayIds: [501] }));
+    await waitFor(() =>
+      expect(useToasts.getState().toasts.some((x) => x.message === 'Grabbed 1 release')).toBe(true),
+    );
   });
 
-  await waitFor(() => expect(screen.getByTestId('replay-history-list')).toBeTruthy(), { timeout: 10_000 });
-  expect(screen.getByTestId('replay-run-12')).toBeTruthy();
+  it('reports adoptions that failed', async () => {
+    server.use(
+      http.post('https://srv/api/settings/matcher/replays/12/adopt', () =>
+        HttpResponse.json({
+          adopted: 0,
+          failed: [{ replayId: 501, error: 'qbt-add-failed: refused' }],
+        }),
+      ),
+    );
+    await mountRun();
+    await press('replay-pick-501');
+    await press('replay-grab');
+    await waitFor(() =>
+      expect(useToasts.getState().toasts.some((x) => x.message === 'Grabbed 0, 1 failed')).toBe(
+        true,
+      ),
+    );
+  });
+
+  it('shows an error state when the run cannot load', async () => {
+    server.use(
+      adminMe(),
+      http.get('https://srv/api/settings/matcher/replays/12', () =>
+        HttpResponse.json({ error: 'boom' }, { status: 500 }),
+      ),
+    );
+    await act(async () => {
+      await renderScreen(<MatcherRun />);
+    });
+    await waitFor(() => expect(screen.getByTestId('replay-detail-error')).toBeTruthy());
+  });
 });

@@ -14,12 +14,13 @@ describe('requireUserId', () => {
     mockAuth.mockResolvedValue({
       kind: 'authenticated',
       actor: { userId: 9, role: 'user' },
+      credential: 'session',
     });
     expect(await requireUserId(req)).toBe(9);
   });
 
   it('returns null for system actor', async () => {
-    mockAuth.mockResolvedValue({ kind: 'authenticated', actor: 'system' });
+    mockAuth.mockResolvedValue({ kind: 'authenticated', actor: 'system', credential: 'system' });
     expect(await requireUserId(req)).toBeNull();
   });
 

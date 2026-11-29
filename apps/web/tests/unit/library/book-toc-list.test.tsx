@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import React from 'react';
-import { BookTocList } from '@/app/(app)/library/[id]/tabs/ChaptersTab';
+import { BookTocList } from '@/app/(app)/library/[id]/tabs/OverviewTab';
 
 describe('BookTocList', () => {
   it('renders a jump link per epub/pdf entry pointing at the reader with ?loc=', () => {

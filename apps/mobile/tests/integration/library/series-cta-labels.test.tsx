@@ -25,6 +25,7 @@ jest.mock('@react-navigation/native', () => {
   const actual = jest.requireActual('@react-navigation/native');
   return {
     ...actual,
+    useIsFocused: () => true,
     useNavigation: () => ({ navigate: jest.fn(), goBack: jest.fn() }),
     useRoute: () => ({ params: { seriesId: mockRouteSeriesId } }),
   };
@@ -52,14 +53,14 @@ beforeEach(() => {
   mockRouteSeriesId = '1';
 });
 
-it('says "Listen now" for an audiobook series with no progress', async () => {
+it('says "Listen" for an audiobook series with no progress', async () => {
   // Series 6 (Project Hail Mary) is contentType audio with 1 owned volume.
   mockRouteSeriesId = '6';
   progressHandler([]);
   await renderScreen();
 
   await waitFor(() => expect(screen.getByTestId('btn-primary-action')).toBeTruthy());
-  expect(screen.getByText('Listen now')).toBeTruthy();
+  expect(screen.getByText('Listen')).toBeTruthy();
 });
 
 it('says "Continue listening" for an audiobook series with in-progress audio', async () => {
@@ -85,12 +86,25 @@ it('says "Continue listening" for an audiobook series with in-progress audio', a
   await waitFor(() => expect(screen.getByText('Continue listening')).toBeTruthy());
 });
 
-it('says "Read now" for a manga series with no progress', async () => {
+it('says "Read" for a manga series with no progress', async () => {
   // Series 1 (Vinland Saga) is manga with owned volumes.
   mockRouteSeriesId = '1';
   progressHandler([]);
   await renderScreen();
 
   await waitFor(() => expect(screen.getByTestId('btn-primary-action')).toBeTruthy());
-  expect(screen.getByText('Read now')).toBeTruthy();
+  expect(screen.getByText('Read')).toBeTruthy();
+});
+
+it('names the unit in the Read button label, not just "Read"', async () => {
+  // Screen readers (and iOS UI tests) get the button's label, not the detail
+  // line under it, so the label must say which volume opens.
+  mockRouteSeriesId = '1';
+  progressHandler([]);
+  await renderScreen();
+
+  await waitFor(() => expect(screen.getByTestId('btn-primary-action')).toBeTruthy());
+  expect(screen.getByTestId('btn-primary-action').props.accessibilityLabel).toMatch(
+    /^Read, Vol\. \d+$/,
+  );
 });

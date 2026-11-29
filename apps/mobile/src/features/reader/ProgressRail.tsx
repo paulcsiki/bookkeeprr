@@ -1,132 +1,73 @@
-import { useMemo, useRef, useState } from 'react';
-import { View, Text, PanResponder, type LayoutChangeEvent } from 'react-native';
+import { useState } from 'react';
+import { View, Text } from 'react-native';
 import { text } from '@/theme/typography';
 import { useReaderTheme } from './ReaderThemeContext';
 import { ScrubBubble, type ScrubPreview } from './ScrubBubble';
+import { ReaderSlider } from './ReaderSlider';
 
-/** Clamp a raw x offset within a track of `width` to a 0..1 position. */
-export function posFromGesture(x: number, width: number): number {
-  if (width <= 0) return 0;
-  const p = x / width;
-  return p < 0 ? 0 : p > 1 ? 1 : p;
-}
+export { posFromGesture } from './ReaderSlider';
 
 export interface ProgressRailProps {
   /** Current position, 0..1. */
   position: number;
-  /** Left context label (e.g. `Page 12` or a timecode). Facts → rendered mono. */
-  leftLabel?: string;
-  /** Right context label (e.g. `30% · 188 left`). */
-  rightLabel?: string;
-  /** Called with a 0..1 position while/after scrubbing. */
-  onScrub?: (pos: number) => void;
+  /** Left context label (e.g. `Page 12 of 200`). Facts, rendered mono. */
+  leftLabel?: string | undefined;
+  /** Right context label (e.g. `30% · 188 pages left`). */
+  rightLabel?: string | undefined;
+  /** Called with the 0..1 position the user lets go at. */
+  onScrub?: ((pos: number) => void) | undefined;
   /** When provided, shows a ScrubBubble preview above the thumb while dragging. */
-  scrubPreview?: (pos: number) => ScrubPreview;
+  scrubPreview?: ((pos: number) => ScrubPreview) | undefined;
+  /** Chapter starts as 0..1 positions, drawn as ticks on the track. */
+  ticks?: number[] | undefined;
+  /** Spoken position, e.g. "Page 12 of 200". */
+  accessibilityValueText?: string | undefined;
 }
 
 /**
- * Always-on thin progress rail with a draggable thumb. Drag is handled by a
- * `PanResponder` (simpler + more testable than gesture-handler for a 1-D
- * scrub); `posFromGesture` maps the touch x to a 0..1 position against the
- * measured track width. Themed from the reader palette; labels use mono.
+ * The reader's position rail (mock `Rail`): the styled slider with chapter
+ * ticks and two mono labels underneath. It sits inside the bottom chrome bar,
+ * so it has no surface of its own. Scrubbing previews in a bubble and commits
+ * on release, so a drag does not load every page it passes.
  */
-export function ProgressRail({ position, leftLabel, rightLabel, onScrub, scrubPreview }: ProgressRailProps) {
+export function ProgressRail({
+  position,
+  leftLabel,
+  rightLabel,
+  onScrub,
+  scrubPreview,
+  ticks,
+  accessibilityValueText,
+}: ProgressRailProps) {
   const { palette } = useReaderTheme();
-  const widthRef = useRef(0);
-  const [width, setWidth] = useState(0);
-  const [scrubbing, setScrubbing] = useState(false);
-  const [dragPos, setDragPos] = useState(position);
-
-  const onLayout = (e: LayoutChangeEvent) => {
-    widthRef.current = e.nativeEvent.layout.width;
-    setWidth(e.nativeEvent.layout.width);
-  };
-
-  const responder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderGrant: (e) => {
-          const p = posFromGesture(e.nativeEvent.locationX, widthRef.current);
-          setDragPos(p);
-          setScrubbing(true);
-          onScrub?.(p);
-        },
-        onPanResponderMove: (e) => {
-          const p = posFromGesture(e.nativeEvent.locationX, widthRef.current);
-          setDragPos(p);
-          onScrub?.(p);
-        },
-        onPanResponderRelease: () => {
-          setScrubbing(false);
-        },
-        onPanResponderTerminate: () => {
-          setScrubbing(false);
-        },
-      }),
-    [onScrub],
-  );
-
-  const pct = Math.max(0, Math.min(1, position));
-  const thumbLeft = width * pct;
-
+  const [dragPos, setDragPos] = useState<number | null>(null);
   return (
-    <View
-      style={{
-        paddingHorizontal: 22,
-        paddingTop: 10,
-        paddingBottom: 12,
-        backgroundColor: palette.chrome,
-        borderTopWidth: 1,
-        borderTopColor: palette.line,
-      }}
-    >
-      <View
+    <View testID="reader-rail-wrap">
+      <ReaderSlider
         testID="reader-rail"
-        onLayout={onLayout}
-        {...responder.panHandlers}
-        style={{ height: 18, justifyContent: 'center' }}
-      >
-        <View
-          style={{
-            position: 'absolute',
-            left: 0,
-            right: 0,
-            height: 3,
-            borderRadius: 99,
-            backgroundColor: palette.line2,
-          }}
-        />
-        <View
-          style={{
-            position: 'absolute',
-            left: 0,
-            width: `${pct * 100}%`,
-            height: 3,
-            borderRadius: 99,
-            backgroundColor: palette.accent,
-          }}
-        />
-        <View
-          testID="reader-rail-thumb"
-          style={{
-            position: 'absolute',
-            left: thumbLeft - 6.5,
-            width: 13,
-            height: 13,
-            borderRadius: 99,
-            backgroundColor: palette.accent,
-            transform: [{ scale: scrubbing ? 1.25 : 1 }],
-          }}
-        />
-        {scrubbing && scrubPreview ? (
-          <ScrubBubble preview={scrubPreview(dragPos)} position={dragPos} railWidth={width} />
-        ) : null}
-      </View>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 6 }}>
-        <Text style={[text.monoSm, { color: palette.inkSoft }]}>{leftLabel ?? ''}</Text>
-        <Text style={[text.monoSm, { color: palette.inkSoft }]}>{rightLabel ?? ''}</Text>
+        thumbTestID="reader-rail-thumb"
+        value={dragPos ?? position}
+        ticks={ticks}
+        accessibilityLabel="Position"
+        accessibilityValueText={accessibilityValueText ?? leftLabel}
+        onChange={onScrub ? (p) => setDragPos(p) : undefined}
+        onRelease={(p) => {
+          setDragPos(null);
+          onScrub?.(p);
+        }}
+        renderDragOverlay={
+          scrubPreview
+            ? (p, w) => <ScrubBubble preview={scrubPreview(p)} position={p} railWidth={w} />
+            : undefined
+        }
+      />
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+        <Text numberOfLines={1} style={[text.monoSm, { flexShrink: 1, color: palette.inkSoft }]}>
+          {leftLabel ?? ''}
+        </Text>
+        <Text numberOfLines={1} style={[text.monoSm, { flexShrink: 1, color: palette.inkSoft }]}>
+          {rightLabel ?? ''}
+        </Text>
       </View>
     </View>
   );

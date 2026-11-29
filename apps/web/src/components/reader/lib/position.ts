@@ -84,3 +84,68 @@ export function epubColumnPageCount(
   const count = Math.round((extent + gap) / step);
   return Math.max(1, count);
 }
+
+/** Where an EPUB locator puts the reader, in each layout's own coordinates. */
+export type EpubSeed = {
+  spineIdx: number;
+  /** Paged mode: the integer page (column) index within the spine item. */
+  page: number;
+  /** Scroll mode: the 0..1 scroll offset within the spine item. */
+  scrollFrac: number;
+};
+
+/**
+ * Read an EPUB `{ spineIdx, pageInItem, scrollFrac? }` locator. `pageInItem` is
+ * an integer page index (written by paged mode and the mobile reader) and is
+ * never read as a scroll offset; scroll mode uses `scrollFrac` and starts at
+ * the top of the item without it. Locators the web scroll mode wrote before
+ * `scrollFrac` existed stored the offset as a fractional `pageInItem`: that is
+ * read as the scroll offset (and page 0), since a page index is never
+ * fractional.
+ */
+export function epubSeedFromLocator(
+  locator: { spineIdx: number; pageInItem: number; scrollFrac?: number },
+  spineCount: number,
+): EpubSeed {
+  const spineIdx = Math.min(Math.max(0, spineCount - 1), Math.max(0, Math.floor(locator.spineIdx)));
+  const raw = Number.isFinite(locator.pageInItem) ? locator.pageInItem : 0;
+  const isPage = Number.isInteger(raw);
+  const page = isPage ? Math.max(0, raw) : 0;
+  const scrollFrac =
+    typeof locator.scrollFrac === 'number'
+      ? clamp01(locator.scrollFrac)
+      : !isPage && raw > 0 && raw < 1
+        ? raw
+        : 0;
+  return { spineIdx, page, scrollFrac };
+}
+
+/**
+ * A page the paged EPUB reader is waiting to land on once the spine item's
+ * column count is measured. `resume` is the saved place restored at open;
+ * `jump` is a bookmark, Contents or scrub target the reader moved to.
+ */
+export type EpubPendingLanding = { page: number; kind: 'resume' | 'jump' };
+
+/**
+ * Decide what a page-count measurement does to a pending landing: which page
+ * to show now, whether the landing is done, and whether to record the place.
+ *
+ * Only an exact landing on a jump target is recorded. A resume never writes:
+ * the saved locator already is the reader's place, and recomputing its
+ * position from this device's pagination would overwrite it before the reader
+ * has moved. A provisional measure (fonts still loading) shorter than the
+ * target only clamps the visible page and keeps waiting, and never writes.
+ */
+export function landEpubPending(
+  pending: EpubPendingLanding,
+  count: number,
+): { page: number; done: boolean; commit: boolean } {
+  const last = Math.max(0, count - 1);
+  const done = pending.page <= last;
+  return {
+    page: Math.min(pending.page, last),
+    done,
+    commit: done && pending.kind === 'jump',
+  };
+}

@@ -1,0 +1,46 @@
+appId: com.bookkeeprr.app
+# Real-server acquisition journey on the series screen: the live unit tiles
+# (unit-tile-{id}) and the Hero acquisition count render against the live
+# acquisition route.
+#
+# What is NOT asserted here, and why: the add toast's "View series" action
+# needs Discover to add a series (external metadata providers, not reachable
+# from the seeded e2e server), and the "View in Activity" link and the Activity
+# series chip only render while a download is in flight (the harness server has
+# no qBittorrent to start one). Those are covered by the Jest integration
+# tests; assert them here once the seed can create an in-flight download.
+#
+# Seed (fresh e2e DB, apps/web/scripts/e2e-seed-readables.ts): series 2 'Seed
+# Comic' with one issue on disk (volume id 2).
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- scrollUntilVisible:
+    element: { id: 'grid-card-2' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-2' }
+- extendedWaitUntil:
+    visible: { id: 'btn-volumes' }
+    timeout: 15000
+# Hero: the holdings chip (owned of total, granularity-aware noun).
+- extendedWaitUntil:
+    visible: { id: 'series-acq-count' }
+    timeout: 15000
+- tapOn: { id: 'btn-volumes' }
+- assertVisible: { id: 'screen-series-volumes' }
+- scrollUntilVisible:
+    element: { id: 'unit-tile-2' }
+    centerElement: true
+    timeout: 20000
+- assertVisible: { id: 'unit-tile-2' }
+# Nothing is in flight on the seeded server: no Activity link.
+- assertNotVisible: { id: 'series-strip' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: acq-01-unit-tiles

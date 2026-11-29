@@ -1,0 +1,84 @@
+appId: com.bookkeeprr.app
+# Tablet EPUB reader on a REAL tablet-size device (harness --tablet) against
+# the seeded real server: series 1 (via book series 1) opens in landscape and
+# the first chapter's text renders and the Display popover's two-column toggle
+# applies.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+
+# --- EPUB: two columns on the Display surface ---
+- tapOn: { id: 'tab-library' }
+- tapOn: { id: 'tab-library' }
+- scrollUntilVisible:
+    element: { id: 'book-series-row-1' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'book-series-row-1' }
+- scrollUntilVisible:
+    element: { id: 'owned-book-1' }
+    timeout: 15000
+    centerElement: true
+- tapOn: { id: 'owned-book-1' }
+- extendedWaitUntil:
+    visible: { id: 'screen-series-overview' }
+    timeout: 15000
+- tapOn: { id: 'btn-primary-action' }
+- extendedWaitUntil:
+    visible: { id: 'reader-epub' }
+    timeout: 20000
+- assertNotVisible: { id: 'reader-error' }
+# The chapter renders through the WebView under the EPUB resources' no-script
+# CSP: the injected pagination still runs and the text reaches the AX tree.
+- extendedWaitUntil:
+    visible: '(The first page opened with a quiet promise of adventure|The second chapter drew the journey gently toward its close).'
+    timeout: 20000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: reader-land-epub
+- runFlow:
+    when:
+      notVisible: { id: 'reader-settings-btn' }
+    commands:
+      - tapOn: { point: '50%,50%' }
+- tapOn: { id: 'reader-settings-btn' }
+- extendedWaitUntil:
+    visible: { id: 'reader-two-columns|reader-font-size-inc' }
+    timeout: 5000
+- repeat:
+    while:
+      notVisible: { id: 'reader-two-columns' }
+    times: 4
+    commands:
+      - swipe: { from: { id: 'reader-font-size-inc' }, direction: UP }
+- takeScreenshot: reader-land-epub-display
+- tapOn: { id: 'reader-two-columns' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - pressKey: back
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'reader-settings-sheet-backdrop' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- assertNotVisible: { id: 'reader-error' }
+- takeScreenshot: reader-land-epub-columns-toggled
+- runFlow:
+    when:
+      notVisible: { id: 'reader-back' }
+    commands:
+      - tapOn: { point: '50%,50%' }
+- tapOn: { id: 'reader-back' }
+- extendedWaitUntil:
+    visible: { id: 'screen-series-overview' }
+    timeout: 10000

@@ -56,6 +56,11 @@ async function rateLimit(): Promise<void> {
   lastFetchAt = Date.now();
 }
 
+function parseFullDate(s: string | null | undefined): string | null {
+  const m = s?.match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1]! : null;
+}
+
 function parseYear(s: string | null | undefined): number | null {
   if (!s) return null;
   const m = s.match(/(\d{4})/);
@@ -78,6 +83,7 @@ const ITunesResult = z
     artworkUrl100: z.string().optional(),
     releaseDate: z.string().optional(),
     description: z.string().optional(),
+    primaryGenreName: z.string().optional(),
   })
   .passthrough();
 const ITunesResponse = z.object({ results: z.array(ITunesResult) }).passthrough();
@@ -87,6 +93,8 @@ export type ITunesAudiobookHit = {
   title: string;
   author: string | null;
   releaseYear: number | null;
+  /** Full release date (YYYY-MM-DD) when iTunes gives one, else null. */
+  releaseDate?: string | null;
   coverUrl: string | null;
   /** iTunes collectionId — present when the hit is a collection (audiobook product). */
   collectionId: number | null;
@@ -158,6 +166,7 @@ export async function topAudiobooks(limit = 100): Promise<ITunesAudiobookHit[]> 
       title: r.name,
       author: r.artistName ?? null,
       releaseYear: parseYear(r.releaseDate),
+      releaseDate: parseFullDate(r.releaseDate),
       coverUrl: upscaleArtwork(r.artworkUrl100),
       // RSS feed results carry id/name but not a distinct collectionId/Name field.
       collectionId: null,
@@ -193,6 +202,7 @@ export async function searchAudiobooks(q: string): Promise<ITunesAudiobookHit[]>
       title,
       author: r.artistName ?? null,
       releaseYear: parseYear(r.releaseDate),
+      releaseDate: parseFullDate(r.releaseDate),
       coverUrl: upscaleArtwork(r.artworkUrl100),
       collectionId: r.collectionId ?? null,
       collectionName: r.collectionName ?? null,
@@ -201,4 +211,29 @@ export async function searchAudiobooks(q: string): Promise<ITunesAudiobookHit[]>
     });
   }
   return hits;
+}
+
+/** Extended detail for one iTunes audiobook (Discover detail dialog). */
+export type ITunesAudiobookDetail = {
+  description: string | null;
+  author: string | null;
+  genre: string | null;
+};
+
+/**
+ * Look one audiobook up by its iTunes collection (or track) id. Null when
+ * iTunes has no such item.
+ */
+export async function lookupAudiobook(id: string): Promise<ITunesAudiobookDetail | null> {
+  const params = new URLSearchParams({ id, country: COUNTRY });
+  const raw = await fetchJson(`${BASE}/lookup?${params.toString()}`);
+  const parsed = ITunesResponse.safeParse(raw);
+  if (!parsed.success) throw new ITunesError('response shape invalid', parsed.error);
+  const r = parsed.data.results[0];
+  if (!r) return null;
+  return {
+    description: r.description ?? null,
+    author: r.artistName ?? null,
+    genre: r.primaryGenreName ?? null,
+  };
 }

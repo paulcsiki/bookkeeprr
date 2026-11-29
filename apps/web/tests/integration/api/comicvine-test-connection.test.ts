@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { seedDb, type SeedHandle } from '../helpers/seed';
+import { requestWith, sessionCookie } from '../helpers/sessions';
 import { expectShape } from '../../helpers/assert-spec';
-import { ErrorResponse } from '@/server/openapi/schemas/common';
+import { ErrorResponse, MessageResponse } from '@/server/openapi/schemas/common';
 import {
   ConnectionTestFailureResponse,
   SettingsOkResponse,
@@ -18,14 +19,29 @@ import { comicVineApiKeySetting } from '@/server/db/settings/comicvine';
 const F = (n: string) => readFileSync(join(process.cwd(), 'tests/fixtures/comicvine', n), 'utf-8');
 
 let h: SeedHandle;
+let admin: string;
 
 beforeEach(async () => {
   h = await seedDb();
+  admin = await sessionCookie('admin');
   __resetComicVineForTests();
 });
 afterEach(() => h.cleanup());
 
 describe('POST /api/comicvine/test-connection', () => {
+  it('401 without a session', async () => {
+    const res = await POST(requestWith(null, { method: 'POST', body: { apiKey: 'goodkey' } }));
+    expect(res.status).toBe(401);
+    await expectShape(MessageResponse, res, 'POST /api/comicvine/test-connection (401)');
+  });
+
+  it('403 for a member', async () => {
+    const member = await sessionCookie('user');
+    const res = await POST(requestWith(member, { method: 'POST', body: { apiKey: 'goodkey' } }));
+    expect(res.status).toBe(403);
+    await expectShape(MessageResponse, res, 'POST /api/comicvine/test-connection (403)');
+  });
+
   it('200 on success', async () => {
     __setComicVineFetcherForTests(async () => ({
       ok: true,
@@ -36,7 +52,7 @@ describe('POST /api/comicvine/test-connection', () => {
     const res = await POST(
       new Request('http://t', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { cookie: admin, 'content-type': 'application/json' },
         body: JSON.stringify({ apiKey: 'goodkey' }),
       }),
     );
@@ -56,7 +72,7 @@ describe('POST /api/comicvine/test-connection', () => {
     const res = await POST(
       new Request('http://t', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { cookie: admin, 'content-type': 'application/json' },
         body: JSON.stringify({ apiKey: 'badkey' }),
       }),
     );
@@ -72,7 +88,7 @@ describe('POST /api/comicvine/test-connection', () => {
     const res = await POST(
       new Request('http://t', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { cookie: admin, 'content-type': 'application/json' },
         body: JSON.stringify({ apiKey: '' }),
       }),
     );
@@ -90,7 +106,7 @@ describe('POST /api/comicvine/test-connection', () => {
     const res = await POST(
       new Request('http://t', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { cookie: admin, 'content-type': 'application/json' },
         body: JSON.stringify({ apiKey: '' }),
       }),
     );
@@ -108,7 +124,7 @@ describe('POST /api/comicvine/test-connection', () => {
     const res = await POST(
       new Request('http://t', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { cookie: admin, 'content-type': 'application/json' },
         body: JSON.stringify({}),
       }),
     );

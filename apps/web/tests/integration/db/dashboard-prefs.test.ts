@@ -87,7 +87,10 @@ describe('dashboard-prefs DAL', () => {
 
   it('upsert overwrites a prior set', async () => {
     await setDashboardPrefs(userId, { order: SOCIAL_ORDER, enabled: fullEnabled() });
-    await setDashboardPrefs(userId, { order: DEFAULT_ORDER, enabled: fullEnabled({ recent: false }) });
+    await setDashboardPrefs(userId, {
+      order: DEFAULT_ORDER,
+      enabled: fullEnabled({ recent: false }),
+    });
     const got = await getDashboardPrefs(userId);
     expect(got.order).toEqual(DEFAULT_ORDER);
     expect(got.enabled.recent).toBe(false);

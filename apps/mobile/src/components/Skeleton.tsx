@@ -86,7 +86,7 @@ export function Skeleton({ variant = 'line', width, height, style, testID }: Pro
       testID={testID}
       style={[
         shapeStyle(variant),
-        { backgroundColor: t.surfaceMuted, width, height },
+        { backgroundColor: t.elevated2, width, height },
         animated,
         style,
       ]}

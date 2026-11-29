@@ -34,12 +34,26 @@ jest.mock('react-native-safe-area-context', () => {
   const React = require('react');
   const INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
   const FRAME = { x: 0, y: 0, width: 375, height: 812 };
+  // Real library: useSafeAreaInsets reads SafeAreaInsetsContext, which the
+  // tablet shell overrides for its content region.
+  const InsetsContext = React.createContext(INSETS);
   return {
-    useSafeAreaInsets: () => INSETS,
+    SafeAreaInsetsContext: InsetsContext,
+    useSafeAreaInsets: () => React.useContext(InsetsContext),
     useSafeAreaFrame: () => FRAME,
+    // The real provider measures its own view and provides those insets; the mock
+    // provides the seed (`initialMetrics`), or what a test says the window now measures
+    // (`globalThis.__measuredInsets`, which the root context never sees), else passes
+    // through.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    SafeAreaProvider: ({ children }: { children: any }) =>
-      React.createElement(React.Fragment, null, children),
+    SafeAreaProvider: ({ children, initialMetrics }: { children: any; initialMetrics?: any }) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const measured = (globalThis as any).__measuredInsets;
+      const value = measured ?? initialMetrics?.insets;
+      return value
+        ? React.createElement(InsetsContext.Provider, { value }, children)
+        : React.createElement(React.Fragment, null, children);
+    },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     SafeAreaConsumer: ({ children }: { children: (insets: typeof INSETS) => any }) =>
       children(INSETS),
@@ -67,21 +81,60 @@ jest.mock('@shopify/flash-list', () => {
   const React = require('react');
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { View } = require('react-native');
-  function FlashList({
-    data,
-    renderItem,
-    keyExtractor,
-    testID,
-    onViewableItemsChanged,
-    extraData,
-  }: {
-    data?: readonly unknown[];
-    renderItem?: (info: { item: unknown; index: number; target: string }) => unknown;
-    keyExtractor?: (item: unknown, index: number) => string;
-    testID?: string;
-    onViewableItemsChanged?: (info: { viewableItems: unknown[] }) => void;
-    extraData?: unknown;
-  }) {
+  function renderPart(part: unknown): unknown {
+    if (!part) return null;
+    if (React.isValidElement(part)) return part;
+    return React.createElement(part as React.ComponentType);
+  }
+  // Imperative scroll calls, for tests (`FlashList.calls`).
+  const flashCalls: { fn: string; args: unknown }[] = [];
+  const FlashList = React.forwardRef(function FlashList(
+    {
+      data,
+      renderItem,
+      keyExtractor,
+      testID,
+      onViewableItemsChanged,
+      extraData,
+      ListHeaderComponent,
+      ListFooterComponent,
+      ListEmptyComponent,
+      onScroll,
+      onContentSizeChange,
+      onLayout,
+      contentContainerStyle,
+      stickyHeaderIndices,
+      refreshControl,
+    }: {
+      data?: readonly unknown[];
+      renderItem?: (info: { item: unknown; index: number; target: string }) => unknown;
+      keyExtractor?: (item: unknown, index: number) => string;
+      testID?: string;
+      onViewableItemsChanged?: (info: { viewableItems: unknown[] }) => void;
+      extraData?: unknown;
+      ListHeaderComponent?: unknown;
+      ListFooterComponent?: unknown;
+      ListEmptyComponent?: unknown;
+      onScroll?: unknown;
+      onContentSizeChange?: unknown;
+      onLayout?: unknown;
+      contentContainerStyle?: unknown;
+      stickyHeaderIndices?: unknown;
+      refreshControl?: unknown;
+    },
+    ref: unknown,
+  ) {
+    // Imperative scroll methods the screens call (no-ops: the real list is device-verified).
+    React.useImperativeHandle(ref as never, () => ({
+      scrollToOffset: (a: unknown) => {
+        flashCalls.push({ fn: 'scrollToOffset', args: a });
+      },
+      scrollToIndex: (a: unknown) => {
+        flashCalls.push({ fn: 'scrollToIndex', args: a });
+        return Promise.resolve();
+      },
+      scrollToTop: () => undefined,
+    }));
     const items = (data ?? []).map((item: unknown, index: number) => {
       const key = keyExtractor ? keyExtractor(item, index) : String(index);
       return React.createElement(
@@ -96,8 +149,28 @@ jest.mock('@shopify/flash-list', () => {
     // `extraData` wiring — which is what makes the real FlashList re-render its
     // materialized cells when external state changes — can only be guarded here
     // by asserting the prop. The recycle behavior itself is device-verified.)
-    return React.createElement(View, { testID, onViewableItemsChanged, extraData }, items);
-  }
+    // Header, footer and the empty component render around the rows, and the
+    // scroll props sit on the host so tests can drive scrolling and measuring.
+    return React.createElement(
+      View,
+      {
+        testID,
+        onViewableItemsChanged,
+        extraData,
+        onScroll,
+        onContentSizeChange,
+        onLayout,
+        contentContainerStyle,
+        stickyHeaderIndices,
+        refreshControl,
+      },
+      renderPart(ListHeaderComponent),
+      (data ?? []).length === 0 ? renderPart(ListEmptyComponent) : null,
+      items,
+      renderPart(ListFooterComponent),
+    );
+  });
+  (FlashList as unknown as { calls: typeof flashCalls }).calls = flashCalls;
   return { __esModule: true, FlashList };
 });
 
@@ -113,10 +186,7 @@ jest.mock('@shopify/flash-list', () => {
 jest.mock('react-native-webview', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const React = require('react');
-  const WebView = React.forwardRef(function WebView(
-    props: Record<string, unknown>,
-    ref: unknown,
-  ) {
+  const WebView = React.forwardRef(function WebView(props: Record<string, unknown>, ref: unknown) {
     React.useImperativeHandle(ref, () => ({
       injectJavaScript: (js: string) => {
         (globalThis as { __webviewInjectLog?: string[] }).__webviewInjectLog?.push(js);
@@ -125,6 +195,21 @@ jest.mock('react-native-webview', () => {
     return React.createElement('RNCWebView', { testID: 'webview', ...props });
   });
   return { __esModule: true, WebView };
+});
+
+// `@react-native-community/blur` is a native view (iOS only; excluded from
+// Android autolinking). Render it as a plain host element that keeps its props
+// (blurType / blurAmount) so kit tests can assert glass surfaces blur.
+jest.mock('@react-native-community/blur', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const React = require('react');
+  const BlurView = React.forwardRef(function BlurView(
+    props: Record<string, unknown>,
+    ref: unknown,
+  ) {
+    return React.createElement('BlurView', { ...props, ref });
+  });
+  return { __esModule: true, BlurView, VibrancyView: BlurView };
 });
 
 // `react-native-pdf` ships native code. Mock the default-exported component to a
@@ -139,6 +224,14 @@ jest.mock('react-native-pdf', () => {
   }
   return { __esModule: true, default: Pdf };
 });
+
+// `react-native-image-picker` is a TurboModule (no native side in jest). The
+// default resolves as a cancelled pick; suites drive a pick with
+// `(launchImageLibrary as jest.Mock).mockResolvedValueOnce({ assets: [...] })`.
+jest.mock('react-native-image-picker', () => ({
+  launchImageLibrary: jest.fn(async () => ({ didCancel: true })),
+  launchCamera: jest.fn(async () => ({ didCancel: true })),
+}));
 
 // `react-native-track-player` ships native code (an audio playback service)
 // that cannot run in jest. Mock the default-exported player API + the hooks the
@@ -167,6 +260,7 @@ jest.mock('react-native-track-player', () => {
     skipToPrevious: jest.fn(async () => undefined),
     getProgress: jest.fn(async () => ({ position: 0, duration: 0, buffered: 0 })),
     getActiveTrackIndex: jest.fn(async () => 0),
+    updateMetadataForTrack: jest.fn(async () => undefined),
     isServiceRunning: jest.fn(async () => false),
     addEventListener: jest.fn(() => ({ remove: jest.fn() })),
   };
@@ -179,6 +273,14 @@ jest.mock('react-native-track-player', () => {
       state: (globalThis as { __rntpState?: string | undefined }).__rntpState,
     }),
     useActiveTrack: () => undefined,
+    // Suites fire player events through globalThis.__rntpEmit(event, payload).
+    useTrackPlayerEvents: (events: string[], handler: (e: { type: string }) => void) => {
+      const g = globalThis as {
+        __rntpHandlers?: { events: string[]; handler: (e: { type: string }) => void }[];
+      };
+      g.__rntpHandlers = g.__rntpHandlers ?? [];
+      g.__rntpHandlers.push({ events, handler });
+    },
     State: { None: 'none', Ready: 'ready', Playing: 'playing', Paused: 'paused' },
     Capability: {
       Play: 1,
@@ -194,6 +296,7 @@ jest.mock('react-native-track-player', () => {
       RemoteSeek: 'remote-seek',
       RemoteJumpForward: 'remote-jump-forward',
       RemoteJumpBackward: 'remote-jump-backward',
+      PlaybackQueueEnded: 'playback-queue-ended',
     },
     AppKilledPlaybackBehavior: {
       ContinuePlayback: 'continue-playback',
@@ -209,6 +312,33 @@ jest.mock('react-native-track-player', () => {
 jest.mock('@react-native-firebase/messaging', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   return require('./mocks/firebase-messaging');
+});
+
+// @react-native-documents/picker is a TurboModule (getEnforcing at import), so
+// any test importing the series sheets would crash without it. Tests that pick
+// a file set `pick` / `keepLocalCopy` results per case.
+jest.mock('@react-native-documents/picker', () => {
+  const errorCodes = {
+    OPERATION_CANCELED: 'OPERATION_CANCELED',
+    IN_PROGRESS: 'ASYNC_OP_IN_PROGRESS',
+    UNABLE_TO_OPEN_FILE_TYPE: 'UNABLE_TO_OPEN_FILE_TYPE',
+    NULL_PRESENTER: 'NULL_PRESENTER',
+  };
+  return {
+    errorCodes,
+    isErrorWithCode: (e: unknown) => !!e && typeof e === 'object' && 'code' in e,
+    types: { allFiles: '*/*' },
+    pick: jest.fn(async () => {
+      throw Object.assign(new Error('cancelled'), { code: errorCodes.OPERATION_CANCELED });
+    }),
+    keepLocalCopy: jest.fn(async (o: { files: { uri: string; fileName: string }[] }) =>
+      o.files.map((f) => ({
+        status: 'success',
+        sourceUri: f.uri,
+        localUri: `file:///cache/${f.fileName}`,
+      })),
+    ),
+  };
 });
 
 // `react-native-blob-util` ships native file-I/O code that cannot run in jest.
@@ -228,8 +358,7 @@ jest.mock('react-native-blob-util', () => {
 // for surfacing mock handles). `fetch` still resolves a connected state so the
 // existing Wi-Fi-only download gate keeps working.
 jest.mock('@react-native-community/netinfo', () => {
-  let cb: ((state: { isConnected?: boolean; isInternetReachable?: boolean }) => void) | null =
-    null;
+  let cb: ((state: { isConnected?: boolean; isInternetReachable?: boolean }) => void) | null = null;
   return {
     __esModule: true,
     default: {
@@ -271,6 +400,7 @@ jest.mock('@react-navigation/native', () => {
       addListener: jest.fn(() => () => undefined),
       removeListener: jest.fn(),
       isFocused: () => true,
+      canGoBack: () => false,
     }),
     useRoute: () => ({ params: {}, key: 'mock-route', name: 'MockRoute' }),
     useFocusEffect: (cb: () => void | (() => void)) => {
@@ -280,6 +410,15 @@ jest.mock('@react-navigation/native', () => {
     useIsFocused: () => true,
   };
 });
+
+// The device is a phone unless a test says otherwise (the jest Dimensions mock
+// is a 750x1334 "screen", which would read as a tablet on Android).
+jest.mock('@/responsive/deviceKind', () => ({
+  isTabletDevice: jest.fn(() => false),
+  // Tests simulate tablets by window size on a (mock) iOS device with no iPad idiom, so
+  // the iPhone rule (a wide window is the Duo) is off unless a test turns it on.
+  isIPhone: jest.fn(() => false),
+}));
 
 // `react-native-reanimated` ships a worklet runtime + a Babel plugin that the
 // node jest environment can't execute. Mock the slice the reader consumes:
@@ -291,21 +430,28 @@ jest.mock('react-native-reanimated', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const React = require('react');
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { View } = require('react-native');
-  const AnimatedView = React.forwardRef(
-    (props: Record<string, unknown>, ref: unknown) =>
-      React.createElement(View, { ref, ...props }),
+  const { View, ScrollView } = require('react-native');
+  const AnimatedView = React.forwardRef((props: Record<string, unknown>, ref: unknown) =>
+    React.createElement(View, { ref, ...props }),
   );
   AnimatedView.displayName = 'Animated.View';
   return {
     __esModule: true,
-    default: { View: AnimatedView },
+    default: { View: AnimatedView, ScrollView },
     View: AnimatedView,
-    useSharedValue: (init: unknown) => ({ value: init }),
+    ScrollView,
+    // The UI-thread scroll handler becomes a plain onScroll that hands the
+    // native event's payload to the worklet, so scroll tests keep working.
+    useAnimatedScrollHandler:
+      (h: { onScroll?: (e: unknown) => void }) => (e: { nativeEvent?: unknown }) =>
+        h.onScroll?.(e?.nativeEvent ?? e),
+    // One holder per hook call site, like the real hook (it survives re-renders).
+    useSharedValue: (init: unknown) => React.useRef({ value: init }).current,
     useAnimatedStyle: (factory: () => unknown) => factory(),
     withTiming: (v: unknown) => v,
     withSpring: (v: unknown) => v,
     withRepeat: (v: unknown) => v,
+    withSequence: (...vs: unknown[]) => vs[vs.length - 1],
     runOnJS: (fn: (...a: unknown[]) => unknown) => fn,
     Easing: {
       inOut: (_e: unknown) => _e,
@@ -391,10 +537,7 @@ jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => {
   // delete path synchronously. The swipe gesture itself is device-verified.
   const ReanimatedSwipeable = React.forwardRef(
     (
-      {
-        children,
-        renderRightActions,
-      }: { children: unknown; renderRightActions?: () => unknown },
+      { children, renderRightActions }: { children: unknown; renderRightActions?: () => unknown },
       _ref: unknown,
     ) =>
       React.createElement(
@@ -461,3 +604,25 @@ beforeEach(() => {
 
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
+
+// React Query keeps an inactive query for `gcTime` (5 minutes) with a real
+// timer, which holds a Jest worker open after the suite ends ("Jest did not exit
+// one second after the test run has completed"). Tests never need that
+// garbage collection: a client built in a test keeps its queries until the test
+// file ends, and a test that sets its own `gcTime` keeps it.
+jest.mock('@tanstack/react-query', () => {
+  const actual = jest.requireActual('@tanstack/react-query');
+  class TestQueryClient extends actual.QueryClient {
+    constructor(config: Record<string, unknown> = {}) {
+      const defaults = (config.defaultOptions ?? {}) as { queries?: Record<string, unknown> };
+      super({
+        ...config,
+        defaultOptions: {
+          ...defaults,
+          queries: { gcTime: Infinity, ...(defaults.queries ?? {}) },
+        },
+      });
+    }
+  }
+  return { ...actual, QueryClient: TestQueryClient };
+});

@@ -6,6 +6,7 @@ import { ReadarrBookPutBody } from '@/server/readarr/schemas';
 import { readarrError } from '@/server/readarr/auth';
 import { recordAuditEvent } from '@/server/audit/record';
 import { auditActor, auditContext } from '@/server/audit/request';
+import { requireReadarrWriter } from '@/server/readarr/require-writer';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,6 +23,8 @@ export async function GET(_req: Request, ctx: Ctx): Promise<Response> {
 }
 
 export async function DELETE(req: Request, ctx: Ctx): Promise<Response> {
+  const denied = await requireReadarrWriter(req);
+  if (denied) return denied;
   const { id } = await ctx.params;
   if (!/^\d+$/.test(id)) return readarrError(400, 'Invalid id');
   const volume = await getVolume(Number(id));
@@ -38,6 +41,8 @@ export async function DELETE(req: Request, ctx: Ctx): Promise<Response> {
 }
 
 export async function PUT(req: Request, ctx: Ctx): Promise<Response> {
+  const denied = await requireReadarrWriter(req);
+  if (denied) return denied;
   const { id } = await ctx.params;
   if (!/^\d+$/.test(id)) return readarrError(400, 'Invalid id');
   const volume = await getVolume(Number(id));

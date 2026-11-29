@@ -1,19 +1,9 @@
 import { useEffect, useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { Trash2 } from 'lucide-react-native';
+import { Pressable, Text, TextInput, View } from 'react-native';
 import { useTokens } from '@/theme/ThemeProvider';
-import { fonts, text } from '@/theme/typography';
-import { BottomSheet } from '@/components/BottomSheet';
-import { Button } from '@/components/Button';
-import { InlineAlert } from '@/components/InlineAlert';
+import { fonts } from '@/theme/typography';
+import { Sheet, SheetHeader, Spinner, TabletDialog, toast } from '@/components/kit';
+import { useLayout } from '@/responsive/useLayout';
 import { useGroupMutations } from '@/api/hooks';
 import { groupErrorMessage } from './errors';
 import { descendantGroupIds, type GroupNode } from './lib';
@@ -28,153 +18,237 @@ interface Props {
 }
 
 /**
- * Typed-name delete confirmation. Deleting a group cascades to its subgroups
- * AND their series (library rows only — files on disk stay), so any non-empty
- * subtree requires retyping the group's exact name before the destructive
- * button arms. A truly empty leaf (no subgroups, no series) skips the gate.
+ * Delete a group (mock `DeleteSheet`). The server cascades to the subgroups
+ * AND their series (library rows only, files on disk stay), so the copy says
+ * exactly that and any non-empty subtree needs the group's exact name typed
+ * before the solid red button arms. A truly empty leaf skips the gate.
  */
-export function DeleteGroupConfirmSheet({ group, groups, visible, onClose, onDeleted }: Props) {
+export function DeleteGroupConfirmSheet({
+  group: target,
+  groups,
+  visible,
+  onClose,
+  onDeleted,
+}: Props) {
   const t = useTokens();
+  const { isTablet } = useLayout();
   const { deleteGroup } = useGroupMutations();
+  const [last, setLast] = useState<GroupNode | null>(target);
   const [typed, setTyped] = useState('');
   const [error, setError] = useState<string | null>(null);
-
-  // Re-sync transient state every time the sheet opens.
+  useEffect(() => {
+    if (target) setLast(target);
+  }, [target]);
   useEffect(() => {
     if (!visible) return;
     setTyped('');
     setError(null);
-  }, [visible, group]);
+  }, [visible, target]);
 
+  const group = target ?? last;
   if (group === null) return null;
 
-  // N = self + recursive subgroups; M = recursive series count (server fact).
-  const n = descendantGroupIds(groups, group.id).size;
+  const sub = descendantGroupIds(groups, group.id).size - 1;
   const m = group.seriesCount;
-  const needsTypedName = n > 1 || m > 0;
+  const needsTypedName = sub > 0 || m > 0;
   const armed = !needsTypedName || typed === group.name;
   const disabled = !armed || deleteGroup.isPending;
 
   function onConfirm() {
     if (group === null) return;
     setError(null);
+    const { name, parentId } = group;
     deleteGroup.mutate(
       { id: group.id },
       {
-        // No toast idiom in the app — the sheet closes and the row disappears
-        // via invalidation. The parent uses parentId to pop the browse path
-        // if it was inside the deleted subtree.
         onSuccess: () => {
-          onDeleted(group.parentId);
+          onDeleted(parentId);
+          toast({ message: `Deleted "${name}"`, tone: 'ok' });
           onClose();
         },
         onError: (e) =>
-          setError(groupErrorMessage(e, "Couldn't delete the group — check the server.")),
+          setError(groupErrorMessage(e, "Couldn't delete the group. Check the server.")),
       },
     );
   }
 
-  return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      {/* iOS keyboard padding for the typed-name input; Android resizes the
-          window itself. */}
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={{ flex: 1 }}
+  const strong = { fontFamily: fonts.sans.semibold, color: t.text };
+  const copy = needsTypedName ? (
+    <>
+      {'This removes '}
+      {sub > 0 ? (
+        <Text style={strong}>{`${sub} ${sub === 1 ? 'subgroup' : 'subgroups'} and `}</Text>
+      ) : null}
+      <Text style={strong}>{`${m} series`}</Text>
+      {' from your library. Files on disk are not touched.'}
+    </>
+  ) : (
+    'This group is empty. Files on disk are not touched.'
+  );
+  if (isTablet) {
+    // iPad alert / M3 dialog with the same type-the-name gate.
+    return (
+      <TabletDialog
+        testID="delete-group"
+        open={visible}
+        onClose={onClose}
+        danger
+        title={`Delete "${group.name}"?`}
+        body={
+          <Text
+            style={{
+              fontFamily: fonts.sans.regular,
+              fontSize: 14,
+              lineHeight: 20,
+              color: t.textMuted,
+            }}
+          >
+            {copy}
+          </Text>
+        }
+        confirm="Delete group"
+        confirmDisabled={!armed}
+        busy={deleteGroup.isPending}
+        onConfirm={onConfirm}
       >
-        <BottomSheet testID="delete-group-sheet" onDismiss={onClose}>
-          <View style={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: 8, gap: 14 }}>
-            {/* Header per the ContinueReadingRail destructive-confirm idiom. */}
-            <View style={{ alignItems: 'center', gap: 10 }}>
-              <View
-                style={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: 999,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  backgroundColor: t.surfaceMuted,
-                }}
-              >
-                <Trash2 size={20} color={t.err} strokeWidth={2} />
-              </View>
-              <Text style={[text.displaySm, { color: t.text, textAlign: 'center' }]}>
-                Delete “{group.name}”?
-              </Text>
-              <Text style={[text.bodySm, { color: t.textMuted, textAlign: 'center' }]}>
-                Deletes {n === 1 ? '1 group' : `${n} groups`} and {m} series from your library.
-                Files on disk are untouched.
-              </Text>
-            </View>
-            {needsTypedName ? (
-              <View style={{ gap: 8 }}>
-                <Text style={[text.bodySm, { color: t.textMuted }]}>
-                  Type the group&apos;s name to confirm
-                </Text>
-                <TextInput
-                  testID="delete-group-input"
-                  value={typed}
-                  onChangeText={(v) => {
-                    setTyped(v);
-                    setError(null);
-                  }}
-                  autoFocus
-                  autoCorrect={false}
-                  autoCapitalize="none"
-                  maxLength={40}
-                  placeholder={group.name}
-                  placeholderTextColor={t.textMuted}
-                  style={{
-                    height: 44,
-                    color: t.text,
-                    backgroundColor: t.surfaceMuted,
-                    borderRadius: 10,
-                    paddingHorizontal: 12,
-                    borderWidth: 1,
-                    borderColor: error !== null ? t.errFg : t.border,
-                    fontFamily: fonts.sans.regular,
-                    fontSize: 14,
-                  }}
-                />
-              </View>
-            ) : null}
-            {error !== null ? (
-              <InlineAlert tone="err" body={error} testID="delete-group-error" />
-            ) : null}
-            <View style={{ gap: 10 }}>
-              {/* Destructive button: solid err background (the repo's
-                  ContinueReadingRail confirm idiom — never translucent). */}
-              <Pressable
-                testID="delete-group-confirm"
-                accessibilityRole="button"
-                disabled={disabled}
-                onPress={onConfirm}
-                style={({ pressed }) => ({
-                  height: 48,
-                  borderRadius: 13,
-                  backgroundColor: t.err,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 8,
-                  opacity: disabled ? 0.45 : pressed ? 0.85 : 1,
-                })}
-              >
-                <Trash2 size={16} color={t.primaryFg} strokeWidth={2} />
-                <Text style={[text.button, { color: t.primaryFg }]}>
-                  {deleteGroup.isPending ? 'Deleting…' : 'Delete group'}
-                </Text>
-              </Pressable>
-              <Button
-                testID="delete-group-cancel"
-                label="Cancel"
-                variant="ghost"
-                onPress={onClose}
-              />
-            </View>
+        {needsTypedName ? (
+          <TextInput
+            disableFullscreenUI
+            testID="delete-group-input"
+            accessibilityLabel="Group name to confirm"
+            value={typed}
+            onChangeText={(v) => {
+              setTyped(v);
+              setError(null);
+            }}
+            autoCorrect={false}
+            autoCapitalize="none"
+            maxLength={40}
+            placeholder={`Type "${group.name}" to confirm`}
+            placeholderTextColor={t.textMuted}
+            selectionColor={t.err}
+            style={{
+              height: 48,
+              paddingHorizontal: 14,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: error ? t.err : t.input,
+              backgroundColor: t.sunken,
+              fontFamily: fonts.sans.regular,
+              fontSize: 16,
+              color: t.text,
+            }}
+          />
+        ) : null}
+        {error ? (
+          <Text
+            testID="delete-group-error"
+            accessibilityRole="alert"
+            style={{ marginTop: 8, fontFamily: fonts.sans.regular, fontSize: 13, color: t.err }}
+          >
+            {error}
+          </Text>
+        ) : null}
+      </TabletDialog>
+    );
+  }
+  return (
+    <Sheet
+      open={visible}
+      onClose={onClose}
+      label="Delete group"
+      avoidKeyboard
+      testID="delete-group-sheet"
+    >
+      <SheetHeader title={`Delete "${group.name}"?`} onClose={onClose} />
+      <View style={{ paddingHorizontal: 20, paddingBottom: 8, gap: 14 }}>
+        <Text
+          style={{
+            fontFamily: fonts.sans.regular,
+            fontSize: 14.5,
+            lineHeight: 21,
+            color: t.textMuted,
+          }}
+        >
+          {needsTypedName ? (
+            <>
+              {'This removes '}
+              {sub > 0 ? (
+                <Text style={strong}>{`${sub} ${sub === 1 ? 'subgroup' : 'subgroups'} and `}</Text>
+              ) : null}
+              <Text style={strong}>{`${m} series`}</Text>
+              {' from your library. Files on disk are not touched.'}
+            </>
+          ) : (
+            'This group is empty. Files on disk are not touched.'
+          )}
+        </Text>
+        {needsTypedName ? (
+          <View style={{ gap: 8 }}>
+            <Text style={{ fontFamily: fonts.sans.medium, fontSize: 14, color: t.text }}>
+              Type the group name to confirm
+            </Text>
+            <TextInput
+              disableFullscreenUI
+              testID="delete-group-input"
+              accessibilityLabel="Group name to confirm"
+              value={typed}
+              onChangeText={(v) => {
+                setTyped(v);
+                setError(null);
+              }}
+              autoCorrect={false}
+              autoCapitalize="none"
+              maxLength={40}
+              placeholder={group.name}
+              placeholderTextColor={t.textMuted}
+              selectionColor={t.err}
+              style={{
+                height: 52,
+                paddingHorizontal: 16,
+                borderRadius: 14,
+                borderWidth: 1,
+                borderColor: error ? t.err : t.input,
+                backgroundColor: t.sunken,
+                fontFamily: fonts.sans.regular,
+                fontSize: 16,
+                color: t.text,
+              }}
+            />
           </View>
-        </BottomSheet>
-      </KeyboardAvoidingView>
-    </Modal>
+        ) : null}
+        {error ? (
+          <Text
+            testID="delete-group-error"
+            accessibilityRole="alert"
+            style={{ fontFamily: fonts.sans.regular, fontSize: 13, color: t.err }}
+          >
+            {error}
+          </Text>
+        ) : null}
+        <Pressable
+          testID="delete-group-confirm"
+          accessibilityRole="button"
+          accessibilityState={{ disabled }}
+          disabled={disabled}
+          onPress={onConfirm}
+          style={({ pressed }) => ({
+            height: 52,
+            borderRadius: 16,
+            flexDirection: 'row',
+            gap: 8,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: t.err,
+            opacity: disabled ? 0.4 : pressed ? 0.85 : 1,
+          })}
+        >
+          {deleteGroup.isPending ? <Spinner color={t.statusFg} /> : null}
+          <Text style={{ fontFamily: fonts.sans.semibold, fontSize: 16, color: t.statusFg }}>
+            {deleteGroup.isPending ? 'Deleting...' : 'Delete group'}
+          </Text>
+        </Pressable>
+      </View>
+    </Sheet>
   );
 }

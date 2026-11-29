@@ -78,7 +78,9 @@ describe('{group_path}', () => {
   });
 
   it('defaults: every series_folder template starts with {group_path}/', () => {
-    for (const ct of Object.keys(NAMING_DEFAULTS_BY_TYPE) as (keyof typeof NAMING_DEFAULTS_BY_TYPE)[]) {
+    for (const ct of Object.keys(
+      NAMING_DEFAULTS_BY_TYPE,
+    ) as (keyof typeof NAMING_DEFAULTS_BY_TYPE)[]) {
       expect(NAMING_DEFAULTS_BY_TYPE[ct].series_folder.startsWith('{group_path}/')).toBe(true);
     }
   });

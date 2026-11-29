@@ -38,6 +38,14 @@ describe('novel_updates_hydrate', () => {
     expect(result.fieldsUpdated).toEqual([]);
   });
 
+  it('rethrows a fetch failure so the job retries', async () => {
+    const id = await makeLnSeries('blocked-novel');
+    vi.spyOn(nuClient, 'getSeriesBySlug').mockRejectedValue(new Error('HTTP 403'));
+    await expect(novelUpdatesHydrateDescriptor.handler({ seriesId: id }, 1)).rejects.toThrow(
+      'HTTP 403',
+    );
+  });
+
   it('populates numericId, author, totalVolumes, aliases on first hydrate', async () => {
     const id = await makeLnSeries('mushoku-tensei');
     vi.spyOn(nuClient, 'getSeriesBySlug').mockResolvedValue({

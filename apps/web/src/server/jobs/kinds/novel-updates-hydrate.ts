@@ -4,6 +4,7 @@ import { getSeriesBySlug } from '@/server/integrations/novelupdates/client';
 import { logger } from '@/server/logger';
 import type { JobKindDescriptor } from '../types';
 import { DEFAULT_RETRY_POLICY, DEFAULT_TIMEOUT_MS } from '../types';
+import { settleFutureFloor } from '@/server/series/future-floor';
 
 const Payload = z.object({ seriesId: z.number().int().positive() });
 
@@ -19,7 +20,7 @@ export const novelUpdatesHydrateDescriptor: JobKindDescriptor<
   kind: 'novel_updates_hydrate',
   retryPolicy: DEFAULT_RETRY_POLICY,
   timeoutMs: DEFAULT_TIMEOUT_MS * 5,
-  handler: async (raw) => {
+  handler: async (raw, jobId) => {
     const log = logger().child({ component: 'novel_updates_hydrate' });
     const { seriesId } = Payload.parse(raw);
     const series = await getSeries(seriesId);
@@ -39,7 +40,9 @@ export const novelUpdatesHydrateDescriptor: JobKindDescriptor<
         { seriesId, slug: series.novelUpdatesSlug, err: (err as Error).message },
         'NU hydrate fetch failed',
       );
-      return { seriesId, fieldsUpdated: [] };
+      // Rethrow so the retry policy applies: until this job succeeds the series
+      // has no novelUpdatesId, and chapter sync only covers linked novels.
+      throw err;
     }
 
     const fieldsUpdated: string[] = [];
@@ -67,6 +70,7 @@ export const novelUpdatesHydrateDescriptor: JobKindDescriptor<
     }
 
     log.info({ seriesId, fieldsUpdated }, 'novel_updates_hydrate complete');
+    await settleFutureFloor(seriesId, jobId);
     return { seriesId, fieldsUpdated };
   },
 };

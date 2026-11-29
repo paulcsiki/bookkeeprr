@@ -1,0 +1,63 @@
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+# Device check, phone only (fetch mock), run by hand on a phone-size device:
+#
+#   scripts/mobile-e2e-android.sh --local --flows devcheck/landscape-phone-sheet
+#
+# A phone turned to landscape stays in the phone layout (shortest side under
+# 600 dp is `phone` whatever the orientation) and keeps an open sheet open:
+# the rotation must not swap the shell for the tablet one or remount the sheet.
+- runFlow: { file: ../onboarding/connected.yaml }
+- setOrientation: PORTRAIT
+- tapOn: { id: 'btn-go-library' }
+- extendedWaitUntil:
+    visible: { id: 'grid-card-1' }
+    timeout: 10000
+- tapOn: { id: 'btn-filter' }
+- assertVisible: { id: 'filter-sort-title:asc' }
+# Pick a sort first: it enables Reset in the sheet header.
+- tapOn: { id: 'filter-sort-title:asc' }
+- takeScreenshot: lps-01-portrait-sheet
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd
+- takeScreenshot: lps-02-landscape-sheet
+- assertNotVisible: { id: 'tablet-shell' }
+- assertVisible: { id: 'btn-filter-reset', enabled: true }
+- assertVisible: { id: 'btn-filter-apply' }
+# `checked` is an Android property: iOS does not report it for this option.
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - scrollUntilVisible:
+          element: { id: 'filter-sort-title:asc', checked: true }
+          centerElement: true
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      # Maestro's default scroll gesture starts at 80% of the screen height, which in
+      # phone landscape is on the pinned "Show N series" footer, so nothing scrolls.
+      # Swipe inside the list (between the header and the footer) instead.
+      - swipe: { start: '50%,70%', end: '50%,30%', duration: 400 }
+      - swipe: { start: '50%,70%', end: '50%,30%', duration: 400 }
+      - extendedWaitUntil: { visible: { id: 'filter-sort-title:asc' }, timeout: 5000 }
+- tapOn: { id: 'btn-filter-apply' }
+- assertNotVisible: { id: 'btn-filter-apply' }
+- assertNotVisible: { id: 'tablet-shell' }
+- assertVisible: { id: 'tab-library' }
+- takeScreenshot: lps-03-landscape-library
+- setOrientation: PORTRAIT
+- waitForAnimationToEnd
+# A series page in landscape: open it in portrait (the card is on screen
+# there, whatever the sort order), then rotate; header, body and the tab bar must clear the nav bar.
+- tapOn: { id: 'grid-card-[0-9]+' }
+- waitForAnimationToEnd
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd
+- takeScreenshot: lps-04-landscape-series
+- assertVisible: { id: 'tab-library' }
+- setOrientation: PORTRAIT

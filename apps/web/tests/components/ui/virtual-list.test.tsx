@@ -1,27 +1,10 @@
 /** @vitest-environment jsdom */
-import { describe, expect, it, beforeAll, afterAll } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import { stubElementHeight } from '../../helpers/stub-layout';
 import { VirtualList } from '@/components/ui/virtual-list';
 
-// @tanstack/react-virtual measures the scroll container via element.offsetHeight.
-// jsdom always returns 0 for offsetHeight, so the virtualizer sees height=0 and
-// renders no items. Override the property on HTMLElement.prototype to return 256
-// (matching h-64 = 256px) so the virtualizer can calculate visible rows.
-let originalOffsetHeight: PropertyDescriptor | undefined;
-beforeAll(() => {
-  originalOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
-  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
-    configurable: true,
-    get() {
-      return 256;
-    },
-  });
-});
-afterAll(() => {
-  if (originalOffsetHeight) {
-    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', originalOffsetHeight);
-  }
-});
+stubElementHeight(256);
 
 type Item = { id: number; label: string };
 

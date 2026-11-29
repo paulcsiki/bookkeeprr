@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedDb, type SeedHandle } from '../../integration/helpers/seed';
 import { insertSeries } from '@/server/db/series';
 import { dispatchReadarrCommand } from '@/server/readarr/command-dispatcher';
+import { listJobsByKind } from '@/server/db/jobs';
 
 let h: SeedHandle;
 beforeEach(async () => {
@@ -41,7 +42,7 @@ describe('dispatchReadarrCommand', () => {
     if (result.kind === 'enqueued') expect(result.jobKind).toBe('comicvine_hydrate');
   });
 
-  it('AuthorSearch enqueues missing_search', async () => {
+  it('AuthorSearch enqueues a release search for that series only', async () => {
     const sid = await insertSeries({
       contentType: 'ebook',
       openlibraryId: 'OLb',
@@ -52,10 +53,22 @@ describe('dispatchReadarrCommand', () => {
     });
     const result = await dispatchReadarrCommand('AuthorSearch', { authorId: sid });
     expect(result.kind).toBe('enqueued');
-    if (result.kind === 'enqueued') expect(result.jobKind).toBe('missing_search');
+    if (result.kind === 'enqueued') expect(result.jobKind).toBe('series_release_search');
+    const jobs = await listJobsByKind('series_release_search');
+    expect(jobs.map((j) => JSON.parse(j.payloadJson))).toEqual([{ seriesId: sid }]);
+    expect(await listJobsByKind('missing_search')).toHaveLength(0);
+
+    // A second command while that search is pending reuses it.
+    const again = await dispatchReadarrCommand('MissingBookSearch', { authorId: sid });
+    if (again.kind === 'enqueued' && result.kind === 'enqueued') {
+      expect(again.jobId).toBe(result.jobId);
+    } else {
+      throw new Error('expected enqueued');
+    }
+    expect(await listJobsByKind('series_release_search')).toHaveLength(1);
   });
 
-  it('BookSearch enqueues missing_search (series-scoped)', async () => {
+  it('BookSearch enqueues a series-scoped release search', async () => {
     const sid = await insertSeries({
       contentType: 'ebook',
       openlibraryId: 'OLc',
@@ -66,7 +79,7 @@ describe('dispatchReadarrCommand', () => {
     });
     const result = await dispatchReadarrCommand('BookSearch', { authorId: sid });
     expect(result.kind).toBe('enqueued');
-    if (result.kind === 'enqueued') expect(result.jobKind).toBe('missing_search');
+    if (result.kind === 'enqueued') expect(result.jobKind).toBe('series_release_search');
   });
 
   it('RescanFolders enqueues library_scan', async () => {

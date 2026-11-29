@@ -11,9 +11,7 @@ export function useCalibre() {
     queryFn: async () => {
       if (state.status !== 'authenticated') throw new Error('unauthenticated');
       const client = createApiClient(state.creds, { onAuthFail: () => signOut() });
-      return CalibreConfig.parse(
-        await client.get('/api/settings/library-sync/calibre'),
-      );
+      return CalibreConfig.parse(await client.get('/api/settings/library-sync/calibre'));
     },
   });
 }

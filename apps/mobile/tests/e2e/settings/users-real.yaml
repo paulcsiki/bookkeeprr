@@ -1,0 +1,149 @@
+appId: com.bookkeeprr.app
+# Harness real-server flow: the admin Users page on a live server. Adds a user
+# with a generated password, resets their password, disables, re-enables and
+# deletes them. Sign-in is ../onboarding/connected-real-server.yaml (admin).
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 10000
+- scrollUntilVisible:
+    element: { id: 'row-users' }
+    centerElement: true
+- tapOn: { id: 'row-users' }
+- extendedWaitUntil:
+    visible: { id: 'screen-users' }
+    timeout: 10000
+- takeScreenshot: users-01-list
+- tapOn: { id: 'btn-add-user' }
+- extendedWaitUntil:
+    visible: { id: 'screen-create-user' }
+    timeout: 10000
+- tapOn: { id: 'cu-username' }
+- inputText: 'harness.user@example.com'
+# iOS: on a short window the keyboard covers the next field; put it away first.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+- scrollUntilVisible:
+    element: { id: 'cu-display-name' }
+    centerElement: true
+- tapOn: { id: 'cu-display-name' }
+- inputText: 'Harness User'
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+# iOS: Maestro cannot hide the keyboard here; Return puts it away.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+# The button sits under the floating tab bar on a short window.
+- scrollUntilVisible:
+    element: { id: 'cu-generate' }
+    centerElement: true
+- tapOn: { id: 'cu-generate' }
+- extendedWaitUntil:
+    visible: { id: 'cu-generated' }
+    timeout: 5000
+- takeScreenshot: users-02-add-generated
+- scrollUntilVisible:
+    element: { id: 'cu-submit' }
+    centerElement: true
+- tapOn: { id: 'cu-submit' }
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 4000
+          optional: true
+      - tapOn: { point: '32%,63%' }
+- extendedWaitUntil:
+    visible: { id: 'screen-users' }
+    timeout: 15000
+- extendedWaitUntil:
+    visible: { text: '.*Harness User.*' }
+    timeout: 10000
+- takeScreenshot: users-03-added
+# Row -> actions sheet (the new account is the only one named Harness User).
+- tapOn: { text: '.*Harness User.*' }
+- extendedWaitUntil:
+    visible: { id: 'ua-reset' }
+    timeout: 10000
+- takeScreenshot: users-04-actions
+- tapOn: { id: 'ua-reset' }
+- extendedWaitUntil:
+    visible: { id: 'rp-password' }
+    timeout: 10000
+- tapOn: { id: 'rp-password' }
+- inputText: 'reset-password-9876'
+- takeScreenshot: users-05-reset
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      # iOS 27 reports a stale accessibility frame for views lifted above the
+      # keyboard for several seconds; an id tap after about 13 s lands (probed).
+      - waitForAnimationToEnd: { timeout: 5000 }
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 8000
+          optional: true
+- tapOn: { id: 'sheet-done' }
+- extendedWaitUntil:
+    notVisible: { id: 'rp-password' }
+    timeout: 15000
+# Disable, then enable again. Each toggle saves and closes the sheet.
+- tapOn: { text: '.*Harness User.*' }
+- extendedWaitUntil:
+    visible: { id: 'ua-disabled' }
+    timeout: 10000
+- tapOn: { id: 'ua-disabled' }
+- extendedWaitUntil:
+    notVisible: { id: 'ua-disabled' }
+    timeout: 10000
+- extendedWaitUntil:
+    visible: { id: 'user-disabled-.*' }
+    timeout: 10000
+- takeScreenshot: users-06-disabled
+- tapOn: { text: '.*Harness User.*' }
+- extendedWaitUntil:
+    visible: { id: 'ua-disabled' }
+    timeout: 10000
+- tapOn: { id: 'ua-disabled' }
+- extendedWaitUntil:
+    notVisible: { id: 'ua-disabled' }
+    timeout: 10000
+- extendedWaitUntil:
+    notVisible: { id: 'user-disabled-.*' }
+    timeout: 10000
+- tapOn: { text: '.*Harness User.*' }
+- extendedWaitUntil:
+    visible: { id: 'ua-delete' }
+    timeout: 10000
+# Delete.
+- tapOn: { id: 'ua-delete' }
+- extendedWaitUntil:
+    visible: { id: 'ua-delete-sheet-confirm' }
+    timeout: 10000
+- takeScreenshot: users-07-delete-confirm
+- tapOn: { id: 'ua-delete-sheet-confirm' }
+- extendedWaitUntil:
+    notVisible: { text: '.*Harness User.*' }
+    timeout: 15000
+- takeScreenshot: users-08-deleted

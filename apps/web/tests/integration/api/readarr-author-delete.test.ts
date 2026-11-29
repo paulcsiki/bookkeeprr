@@ -8,6 +8,7 @@ import { seedDefaultQualityProfile } from '@/server/db/quality-profiles.js';
 import { getSeries, insertSeries } from '@/server/db/series.js';
 import { insertLibraryFile } from '@/server/db/library-files.js';
 import { DELETE as authorDelete } from '@/app/api/readarr/v1/author/[id]/route.js';
+import { SYSTEM_HEADERS, setReadarrSystemKey } from '../readarr/system-key';
 
 let tmp: string;
 let qpId: number;
@@ -23,6 +24,7 @@ beforeEach(async () => {
   mkdirSync(root, { recursive: true });
   migrate(getDb(), { migrationsFolder: './drizzle' });
   qpId = await seedDefaultQualityProfile();
+  await setReadarrSystemKey();
 });
 
 afterEach(() => {
@@ -47,7 +49,10 @@ async function seedSeriesWithFile(anilistId: number): Promise<{ id: number; dir:
 }
 
 function delReq(id: number, qs = ''): Request {
-  return new Request(`http://localhost/api/readarr/v1/author/${id}${qs}`, { method: 'DELETE' });
+  return new Request(`http://localhost/api/readarr/v1/author/${id}${qs}`, {
+    method: 'DELETE',
+    headers: SYSTEM_HEADERS,
+  });
 }
 
 describe('DELETE /api/readarr/v1/author/[id] deleteFiles', () => {

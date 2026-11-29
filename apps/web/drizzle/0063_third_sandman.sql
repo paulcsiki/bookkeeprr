@@ -1,0 +1,1 @@
+ALTER TABLE `mobile_tokens` ADD `spent_refresh_hashes` text;

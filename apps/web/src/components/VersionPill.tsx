@@ -44,29 +44,27 @@ export function VersionPill({ variant = 'sidebar' }: VersionPillProps): React.JS
 
   const { buildInfo, state, updateAvailable } = data;
 
-  // Label mirrors mobile's "<version> (<commit>)", plus an update-status suffix
-  // when known:
-  //  - update available  → "0.1.0 (a1b2c3d) · Update Available"
-  //  - checked, current  → "0.1.0 (a1b2c3d) · Up To Date"
-  //  - unknown (never checked / fetch error) → "0.1.0 (a1b2c3d)" — don't claim
-  //    up-to-date when we don't actually know. (commit is "dev" in local dev.)
+  // Visible text is just "<version> (<commit>)" (mirrors mobile; commit is
+  // "dev" in local dev). The update status is the icon colour only:
+  //  - update available → orange (warn)
+  //  - checked, current → green (ok)
+  //  - unknown (never checked / fetch error) → gray; don't claim up to date
+  //    when we don't actually know.
+  // The status stays in the tooltip and accessible name.
   const knownUpToDate = !updateAvailable && state.latestVersion !== null && !state.fetchError;
-  const StatusIcon = updateAvailable
-    ? CircleArrowUp
-    : knownUpToDate
-      ? CircleCheck
-      : CircleDashed;
+  const StatusIcon = updateAvailable ? CircleArrowUp : knownUpToDate ? CircleCheck : CircleDashed;
   const iconClass = updateAvailable
-    ? 'text-primary'
+    ? 'text-warn'
     : knownUpToDate
       ? 'text-[var(--color-ok)]'
       : 'text-muted-foreground';
   const base = `${buildInfo.version} (${buildInfo.commit})`;
-  const label = updateAvailable
-    ? `${base} · Update Available`
+  const status = updateAvailable
+    ? 'Update available'
     : knownUpToDate
-      ? `${base} · Up To Date`
-      : base;
+      ? 'Up to date'
+      : 'Update status unknown';
+  const label = `${base} · ${status}`;
 
   if (variant === 'topbar') {
     return (
@@ -75,10 +73,11 @@ export function VersionPill({ variant = 'sidebar' }: VersionPillProps): React.JS
           type="button"
           onClick={() => setHistoryOpen(true)}
           title={label}
+          aria-label={label}
           className="flex items-center gap-1.5 rounded px-2 py-1 text-xs font-mono text-muted-foreground hover:bg-muted/40 hover:text-foreground transition-colors"
         >
-          <StatusIcon className={`h-3.5 w-3.5 shrink-0 ${iconClass}`} />
-          <span>{label}</span>
+          <StatusIcon aria-hidden className={`h-3.5 w-3.5 shrink-0 ${iconClass}`} />
+          <span>{base}</span>
         </button>
         <VersionHistoryDialog open={historyOpen} onClose={() => setHistoryOpen(false)} />
       </>
@@ -91,10 +90,11 @@ export function VersionPill({ variant = 'sidebar' }: VersionPillProps): React.JS
         type="button"
         onClick={() => setHistoryOpen(true)}
         title={label}
+        aria-label={label}
         className="w-full flex items-center gap-2 px-2 py-1.5 rounded text-xs font-mono text-muted-foreground hover:bg-muted/40 hover:text-foreground transition-colors"
       >
-        <StatusIcon className={`h-3.5 w-3.5 shrink-0 ${iconClass}`} />
-        <span className="truncate">{label}</span>
+        <StatusIcon aria-hidden className={`h-3.5 w-3.5 shrink-0 ${iconClass}`} />
+        <span className="truncate">{base}</span>
       </button>
       <VersionHistoryDialog open={historyOpen} onClose={() => setHistoryOpen(false)} />
     </>

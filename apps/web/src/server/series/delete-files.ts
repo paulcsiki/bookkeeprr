@@ -1,5 +1,5 @@
 import { rm, unlink } from 'node:fs/promises';
-import { eq, ne } from 'drizzle-orm';
+import { and, eq, isNull, ne } from 'drizzle-orm';
 import { getDb } from '@/server/db/client';
 import { downloads, libraryFiles, releases } from '@/server/db/schema';
 import { getSeries } from '@/server/db/series';
@@ -7,8 +7,9 @@ import { listLibraryFilesBySeries } from '@/server/db/library-files';
 import { getAllNamingTemplates } from '@/server/db/settings/naming';
 import { getLibraryDir } from '@/server/content-type/paths';
 import { deriveCurrentSeriesDir } from '@/server/importer/series-dir';
-import { qbtConnectionSetting, isQbtConfigured } from '@/server/db/settings/qbt';
-import { deleteTorrent } from '@/server/integrations/qbittorrent/client';
+import { getDownloadClient } from '@/server/download-clients';
+import type { DownloadClientKind } from '@/server/db/downloads';
+import { isTorrentKind } from '@/server/db/settings/torrent-client';
 
 export type DeleteSeriesFilesResult = {
   filesDeleted: number;
@@ -32,9 +33,7 @@ export class SeriesFileDeletionError extends Error {
 }
 
 function isEnoent(err: unknown): boolean {
-  return (
-    err instanceof Error && (err as NodeJS.ErrnoException).code === 'ENOENT'
-  );
+  return err instanceof Error && (err as NodeJS.ErrnoException).code === 'ENOENT';
 }
 
 function errMsg(err: unknown): string {
@@ -45,9 +44,9 @@ function errMsg(err: unknown): string {
  * Best-effort torrent removal + guarded disk deletion for a series. Called by
  * the DELETE routes BEFORE the DB cascade so nothing on disk is orphaned:
  *
- * 1. Torrents: every qBittorrent hash the series ever grabbed is deleted with
- *    its data. Failures (qBt down, per-hash errors) go into `errors` and never
- *    block the delete.
+ * 1. Downloads: every download the series ever grabbed is removed from its
+ *    client (qBittorrent torrents with their data). Failures (client down,
+ *    per-ref errors) go into `errors` and never block the delete.
  * 2. Disk: the series folder (derived from the tracked file paths, same logic
  *    as the rename engine) is removed recursively ONLY when it is strictly
  *    under the content type's library root and no other series tracks a file
@@ -67,24 +66,35 @@ export async function deleteSeriesFilesAndTorrents(
   const series = await getSeries(seriesId);
   if (!series) return result;
 
-  // 1. Torrents (best-effort). Every hash the series ever grabbed, deduped -
-  // imported torrents may still be seeding. Failures never block the delete.
-  const hashRows = await getDb()
-    .select({ qbtHash: downloads.qbtHash })
+  // 1. Downloads (best-effort). Every download the series ever grabbed, deduped
+  // per client - imported torrents may still be seeding. Each is removed from
+  // its own client; failures (client down, per-ref errors) never block the delete.
+  const refRows = await getDb()
+    .select({ client: downloads.client, clientRef: downloads.clientRef })
     .from(downloads)
     .innerJoin(releases, eq(downloads.releaseId, releases.id))
-    .where(eq(releases.seriesId, seriesId));
-  const hashes = [...new Set(hashRows.map((r) => r.qbtHash))];
-  if (hashes.length > 0) {
-    const cfg = await qbtConnectionSetting.get();
-    if (isQbtConfigured(cfg)) {
-      for (const hash of hashes) {
-        try {
-          await deleteTorrent(cfg, hash, { deleteFiles: true });
-          result.torrentsDeleted++;
-        } catch (err) {
-          result.errors.push(`torrent ${hash}: ${errMsg(err)}`);
-        }
+    .where(and(eq(releases.seriesId, seriesId), isNull(downloads.detachedAt)));
+  const byClient = new Map<DownloadClientKind, Set<string>>();
+  for (const r of refRows) {
+    const set = byClient.get(r.client) ?? new Set<string>();
+    set.add(r.clientRef);
+    byClient.set(r.client, set);
+  }
+  for (const [kind, refs] of byClient) {
+    let client;
+    try {
+      client = getDownloadClient(kind);
+      if (!(await client.isConfigured())) continue;
+    } catch (err) {
+      result.errors.push(`${kind}: ${errMsg(err)}`);
+      continue;
+    }
+    for (const ref of refs) {
+      try {
+        await client.remove(ref, { deleteFiles: true });
+        result.torrentsDeleted++;
+      } catch (err) {
+        result.errors.push(`${isTorrentKind(kind) ? 'torrent' : kind} ${ref}: ${errMsg(err)}`);
       }
     }
   }

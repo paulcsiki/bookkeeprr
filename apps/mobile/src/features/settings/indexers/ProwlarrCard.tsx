@@ -1,37 +1,35 @@
 import { useEffect, useState } from 'react';
-import { View, Text } from 'react-native';
+import { Text } from 'react-native';
+import { RefreshCw } from 'lucide-react-native';
+import { Badge, Button, Card, SecretField, TestButton, TextField, toast } from '@/components/kit';
+import type { TestStatus } from '@/components/kit';
 import { useTokens } from '@/theme/ThemeProvider';
-import { text } from '@/theme/typography';
-import { Button } from '@/components/Button';
-import { TextField } from '@/components/TextField';
-import { InlineAlert } from '@/components/InlineAlert';
-import {
-  useProwlarrConfig,
-  useSaveProwlarr,
-  useTestProwlarr,
-  useSyncProwlarr,
-} from '@/api/hooks';
+import { fonts } from '@/theme/typography';
+import { apiErrorMessage } from '@/api/error-message';
+import { useProwlarrConfig, useSaveProwlarr, useSyncProwlarr, useTestProwlarr } from '@/api/hooks';
+import { SECRET_MASK } from '@/api/schemas';
+import { useOnlineGate } from '@/features/system/online';
 
-type Result =
-  | { kind: 'test'; ok: boolean }
-  | { kind: 'sync'; added: number; updated: number; disabled: number };
-
+/**
+ * Prowlarr connection (URL + stored API key), with Save, Test and Sync now.
+ * Not part of the page save bar: the connection must be stored before a sync,
+ * and the indexer list is saved from its own pages. A blank key keeps the
+ * stored one; Test and Sync use the typed values when there are any.
+ */
 export function ProwlarrCard() {
   const t = useTokens();
   const q = useProwlarrConfig();
   const save = useSaveProwlarr();
   const testMut = useTestProwlarr();
   const syncMut = useSyncProwlarr();
+  const { gate, disabledProps } = useOnlineGate();
 
   const config = q.data;
-
   const [url, setUrl] = useState('');
-  // The apiKey field is secure and starts blank; a blank value on save tells the
-  // server to keep the stored key. We track whether a key is already stored
-  // (config.apiKey === '****') to render the "key is set" indicator.
   const [apiKey, setApiKey] = useState('');
   const [seeded, setSeeded] = useState(false);
-  const [result, setResult] = useState<Result | null>(null);
+  const [test, setTest] = useState<TestStatus>('idle');
+  const [syncMsg, setSyncMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (config && !seeded) {
@@ -41,135 +39,148 @@ export function ProwlarrCard() {
     }
   }, [config, seeded]);
 
-  const keyIsSet = config?.apiKey === '****';
+  if (config === undefined || !seeded) return null;
 
-  if (q.isLoading || config === undefined || !seeded) {
-    return (
-      <Text style={[text.bodySm, { color: t.textMuted, paddingVertical: 16 }]}>Loading…</Text>
-    );
-  }
+  const stored = config.apiKey === SECRET_MASK;
+  const dirty = url !== config.url || apiKey.trim() !== '';
+  const connection = () => {
+    const u = url.trim();
+    const k = apiKey.trim();
+    return { ...(u ? { url: u } : {}), ...(k ? { apiKey: k } : {}) };
+  };
+  const reset = () => {
+    setTest('idle');
+    setSyncMsg(null);
+  };
 
   function onSave() {
     save.mutate(
-      { url, apiKey },
+      { url: url.trim(), apiKey },
       {
         onSuccess: () => {
-          setSeeded(false); // Re-seed (and re-blank the key) from the next GET.
-          setResult(null);
+          // Keep what was saved; reseeding from the cache could race the
+          // refetch and put the old URL back.
+          setUrl(url.trim());
+          setApiKey('');
+          reset();
+          toast({ message: 'Prowlarr saved', tone: 'ok' });
         },
+        onError: (e) =>
+          toast({ message: apiErrorMessage(e, 'Could not save Prowlarr.'), tone: 'err' }),
       },
     );
   }
-
   function onTest() {
-    const u = url.trim();
-    const k = apiKey.trim();
-    testMut.mutate(
-      {
-        ...(u.length > 0 ? { url: u } : {}),
-        ...(k.length > 0 ? { apiKey: k } : {}),
+    setTest('busy');
+    testMut.mutate(connection(), {
+      onSuccess: (r) => setTest(r.ok ? 'ok' : 'fail'),
+      onError: () => setTest('fail'),
+    });
+  }
+  function onSync() {
+    setSyncMsg(null);
+    const conn = connection();
+    syncMut.mutate(conn, {
+      onSuccess: (r) => {
+        // Sync with a typed URL and key stores them as the connection.
+        if (conn.url && conn.apiKey) {
+          setUrl(conn.url);
+          setApiKey('');
+        }
+        setSyncMsg(`Added ${r.added} · updated ${r.updated} · disabled ${r.disabled}`);
+        toast({ message: 'Prowlarr synced', tone: 'ok' });
       },
-      {
-        onSuccess: (r) => setResult({ kind: 'test', ok: r.ok }),
-        onError: () => setResult({ kind: 'test', ok: false }),
-      },
-    );
+      onError: (e) =>
+        toast({ message: apiErrorMessage(e, 'Could not sync from Prowlarr.'), tone: 'err' }),
+    });
   }
 
-  function onSync() {
-    const u = url.trim();
-    const k = apiKey.trim();
-    syncMut.mutate(
-      {
-        ...(u.length > 0 ? { url: u } : {}),
-        ...(k.length > 0 ? { apiKey: k } : {}),
-      },
-      {
-        onSuccess: (r) =>
-          setResult({ kind: 'sync', added: r.added, updated: r.updated, disabled: r.disabled }),
-      },
+  const status =
+    url.trim() === '' && !stored ? (
+      <Badge tone="neutral" size="md">
+        Not set
+      </Badge>
+    ) : test === 'ok' ? (
+      <Badge tone="ok" size="md">
+        Connected
+      </Badge>
+    ) : test === 'fail' ? (
+      <Badge tone="err" size="md">
+        Not reachable
+      </Badge>
+    ) : (
+      <Badge tone="neutral" size="md">
+        Not tested
+      </Badge>
     );
-  }
 
   return (
-    <View
-      style={{
-        borderWidth: 1,
-        borderColor: t.border,
-        borderRadius: 14,
-        backgroundColor: t.surface,
-        padding: 16,
-        gap: 14,
-        marginTop: 8,
-      }}
+    <Card
+      testID="prowlarr-card"
+      title="Prowlarr"
+      desc="Pull your indexers from Prowlarr and keep them in sync."
+      action={status}
     >
-      <Text style={[text.label, { color: t.text }]}>Prowlarr</Text>
-      <Text style={[text.bodySm, { color: t.textMuted }]}>
-        Connect Prowlarr to auto-import Torznab indexers.
-      </Text>
-
       <TextField
         testID="prowlarr-url"
-        label="URL"
+        label="Prowlarr URL"
         value={url}
         onChangeText={(v) => {
           setUrl(v);
-          setResult(null);
+          reset();
         }}
         placeholder="http://prowlarr:9696"
-        autoCapitalize="none"
-        autoCorrect={false}
+        keyboardType="url"
+        mono
       />
-
-      <TextField
+      <SecretField
         testID="prowlarr-apikey"
         label="API key"
+        stored={stored}
         value={apiKey}
         onChangeText={(v) => {
           setApiKey(v);
-          setResult(null);
+          reset();
         }}
-        placeholder={keyIsSet ? '•••• (leave blank to keep)' : ''}
-        {...(keyIsSet ? { helper: 'A key is set — leave blank to keep it.' } : {})}
-        secureTextEntry
-        autoCapitalize="none"
-        autoCorrect={false}
+        hint="Prowlarr: Settings, General, Security."
       />
-
-      <Button
-        testID="prowlarr-save"
-        label={save.isPending ? 'Saving…' : 'Save'}
-        onPress={onSave}
-        disabled={save.isPending}
-      />
-      <Button
-        testID="prowlarr-test"
-        label={testMut.isPending ? 'Testing…' : 'Test'}
-        variant="secondary"
-        onPress={onTest}
-        disabled={testMut.isPending}
-      />
-      <Button
-        testID="prowlarr-sync"
-        label={syncMut.isPending ? 'Syncing…' : 'Sync now'}
-        variant="secondary"
-        onPress={onSync}
-        disabled={syncMut.isPending}
-      />
-
-      {result !== null ? (
-        <InlineAlert
-          testID="prowlarr-result"
-          tone={result.kind === 'test' && !result.ok ? 'err' : 'info'}
-          body={
-            result.kind === 'test'
-              ? result.ok
-                ? 'Connection successful.'
-                : 'Connection test failed.'
-              : `added ${result.added} · updated ${result.updated} · disabled ${result.disabled}`
-          }
+      {dirty ? (
+        <Button
+          testID="prowlarr-save"
+          label="Save"
+          size="lg"
+          loading={save.isPending}
+          disabled={disabledProps.disabled}
+          onPress={gate(onSave)}
         />
       ) : null}
-    </View>
+      <Button
+        testID="prowlarr-sync"
+        label={syncMut.isPending ? 'Syncing' : 'Sync now'}
+        icon={RefreshCw}
+        variant="secondary"
+        size="lg"
+        loading={syncMut.isPending}
+        disabled={disabledProps.disabled}
+        onPress={gate(onSync)}
+      />
+      {syncMsg ? (
+        <Text
+          testID="prowlarr-result"
+          style={{ fontFamily: fonts.mono.regular, fontSize: 12, color: t.ok }}
+        >
+          {syncMsg}
+        </Text>
+      ) : null}
+      <TestButton
+        testID="prowlarr-test"
+        label="Test connection"
+        status={test}
+        disabled={disabledProps.disabled}
+        onPress={gate(onTest)}
+        okMessage="Prowlarr answered"
+        failMessage="Could not reach Prowlarr"
+      />
+    </Card>
   );
 }

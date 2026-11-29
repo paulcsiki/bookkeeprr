@@ -14,6 +14,29 @@ import {
 import { POST as cbPost } from '@/app/api/settings/library-sync/calibre/test/route';
 import { calibreSetting } from '@/server/db/settings/calibre';
 import { __setCalibreFetcherForTests, __resetCalibreForTests } from '@/server/library-sync/calibre';
+import { insertUser } from '@/server/db/users';
+import { createSession } from '@/server/db/sessions';
+import { hashPassword } from '@/server/auth/password';
+
+let userSeq = 0;
+async function sessionCookie(role: 'admin' | 'user'): Promise<string> {
+  userSeq += 1;
+  const u = await insertUser({
+    username: `${role}${userSeq}@example.com`,
+    passwordHash: await hashPassword('hunter22'),
+    role,
+    mustChangePassword: false,
+  });
+  const s = await createSession({ userId: u.id, userAgent: null, ipAddress: null });
+  return `bookkeeprr_session=${s.token}`;
+}
+
+async function postReq(url: string, role: 'admin' | 'user' = 'admin'): Promise<Request> {
+  return new Request(url, { method: 'POST', headers: { cookie: await sessionCookie(role) } });
+}
+
+const AB_URL = 'http://localhost/api/settings/library-sync/audiobookshelf/test';
+const CB_URL = 'http://localhost/api/settings/library-sync/calibre/test';
 
 let h: SeedHandle;
 beforeEach(async () => {
@@ -29,7 +52,7 @@ afterEach(() => {
 
 describe('POST /api/settings/library-sync/audiobookshelf/test', () => {
   it('returns 503 when not configured', async () => {
-    const res = await abPost();
+    const res = await abPost(await postReq(AB_URL));
     expect(res.status).toBe(503);
     await expectShape(
       ErrorResponse,
@@ -51,9 +74,13 @@ describe('POST /api/settings/library-sync/audiobookshelf/test', () => {
       status: 200,
       text: async () => '',
     }));
-    const res = await abPost();
+    const res = await abPost(await postReq(AB_URL));
     expect(res.status).toBe(200);
-    await expectShape(SettingsOkResponse, res, 'POST /api/settings/library-sync/audiobookshelf/test');
+    await expectShape(
+      SettingsOkResponse,
+      res,
+      'POST /api/settings/library-sync/audiobookshelf/test',
+    );
     const body = (await res.json()) as Record<string, unknown>;
     expect(body.ok).toBe(true);
   });
@@ -71,7 +98,7 @@ describe('POST /api/settings/library-sync/audiobookshelf/test', () => {
       status: 401,
       text: async () => '',
     }));
-    const res = await abPost();
+    const res = await abPost(await postReq(AB_URL));
     expect(res.status).toBe(502);
     await expectShape(
       ErrorResponse,
@@ -85,7 +112,9 @@ describe('POST /api/settings/library-sync/audiobookshelf/test', () => {
 
 describe('GET /api/settings/library-sync/audiobookshelf/libraries', () => {
   it('returns 503 when not configured', async () => {
-    const res = await abLibrariesGet();
+    const res = await abLibrariesGet(
+      new Request('http://l/x', { headers: { cookie: await sessionCookie('admin') } }),
+    );
     expect(res.status).toBe(503);
     await expectShape(
       ErrorResponse,
@@ -108,7 +137,9 @@ describe('GET /api/settings/library-sync/audiobookshelf/libraries', () => {
       text: async () =>
         JSON.stringify({ libraries: [{ id: 'lib1', name: 'Audiobooks', mediaType: 'book' }] }),
     }));
-    const res = await abLibrariesGet();
+    const res = await abLibrariesGet(
+      new Request('http://l/x', { headers: { cookie: await sessionCookie('admin') } }),
+    );
     expect(res.status).toBe(200);
     const body = await expectShape(
       AudiobookshelfLibrariesResponse,
@@ -131,7 +162,9 @@ describe('GET /api/settings/library-sync/audiobookshelf/libraries', () => {
       status: 500,
       text: async () => '',
     }));
-    const res = await abLibrariesGet();
+    const res = await abLibrariesGet(
+      new Request('http://l/x', { headers: { cookie: await sessionCookie('admin') } }),
+    );
     expect(res.status).toBe(502);
     await expectShape(
       ErrorResponse,
@@ -141,9 +174,46 @@ describe('GET /api/settings/library-sync/audiobookshelf/libraries', () => {
   });
 });
 
+describe('library sync tests while turned off', () => {
+  it('Audiobookshelf tests a saved but disabled connection', async () => {
+    await audiobookshelfSetting.set({
+      baseUrl: 'http://abs',
+      apiToken: 'tok',
+      libraryId: 'lib',
+      contentTypes: ['audiobook'],
+      enabled: false,
+    });
+    __setAudiobookshelfFetcherForTests(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => '',
+    }));
+    const res = await abPost(await postReq(AB_URL));
+    expect(res.status).toBe(200);
+  });
+
+  it('Calibre tests a saved but disabled connection', async () => {
+    await calibreSetting.set({
+      baseUrl: 'http://calibre',
+      username: null,
+      password: null,
+      libraryId: '0',
+      contentTypes: ['ebook'],
+      enabled: false,
+    });
+    __setCalibreFetcherForTests(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => '',
+    }));
+    const res = await cbPost(await postReq(CB_URL));
+    expect(res.status).toBe(200);
+  });
+});
+
 describe('POST /api/settings/library-sync/calibre/test', () => {
   it('returns 503 when not configured', async () => {
-    const res = await cbPost();
+    const res = await cbPost(await postReq(CB_URL));
     expect(res.status).toBe(503);
     await expectShape(ErrorResponse, res, 'POST /api/settings/library-sync/calibre/test (503)');
   });
@@ -162,10 +232,19 @@ describe('POST /api/settings/library-sync/calibre/test', () => {
       status: 200,
       text: async () => '',
     }));
-    const res = await cbPost();
+    const res = await cbPost(await postReq(CB_URL));
     expect(res.status).toBe(200);
     await expectShape(SettingsOkResponse, res, 'POST /api/settings/library-sync/calibre/test');
     const body = (await res.json()) as Record<string, unknown>;
     expect(body.ok).toBe(true);
+  });
+});
+
+describe('library-sync test routes are admin-only', () => {
+  it('refuses a non-admin for Audiobookshelf and Calibre', async () => {
+    const ab = await abPost(await postReq(AB_URL, 'user'));
+    expect(ab.status).toBe(403);
+    const cb = await cbPost(await postReq(CB_URL, 'user'));
+    expect(cb.status).toBe(403);
   });
 });

@@ -99,7 +99,7 @@ describe('notify()', () => {
       pushUpdateAvailable: true,
     });
     let appriseCalls = 0;
-    __setDiscordFetcherForTests(async () => ({ ok: false, status: 500, text: async () => '' }));
+    __setDiscordFetcherForTests(async () => ({ ok: false, status: 404, text: async () => '' }));
     __setAppriseFetcherForTests(async () => {
       appriseCalls++;
       return { ok: true, status: 200, text: async () => '' };

@@ -54,7 +54,7 @@ describe('runAutoGrabForSeries — dry-run mode', () => {
     const series = await getSeries(h.seriesId);
     expect(series).not.toBeNull();
 
-    await autoGrabSetting.set({ dryRun: true });
+    await autoGrabSetting.set({ dryRun: true, stallTimeoutMinutes: 30 });
 
     const grabSpy = vi.spyOn(grabber, 'grabRelease');
 
@@ -86,11 +86,11 @@ describe('runAutoGrabForSeries — live mode emits auto_grab.grabbed', () => {
     const series = await getSeries(h.seriesId);
     expect(series).not.toBeNull();
 
-    await autoGrabSetting.set({ dryRun: false });
+    await autoGrabSetting.set({ dryRun: false, stallTimeoutMinutes: 30 });
 
     vi.spyOn(grabber, 'grabRelease').mockResolvedValue({
       ok: true,
-      result: { downloadId: 1, qbtHash: 'abc' },
+      result: { downloadId: 1, clientRef: 'abc', qbtHash: 'abc' },
     });
 
     const result = await runAutoGrabForSeries(series!);

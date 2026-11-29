@@ -99,10 +99,7 @@ function fromMal(hit: MalMangaHit): MergedMangaHit {
  * Output order: every AniList hit first (input order, AniList-primary display),
  * then the MAL-only hits (input order).
  */
-export function crossLinkHits(
-  anilistHits: SearchHit[],
-  malHits: MalMangaHit[],
-): MergedMangaHit[] {
+export function crossLinkHits(anilistHits: SearchHit[], malHits: MalMangaHit[]): MergedMangaHit[] {
   const anilistSets = anilistHits.map(anilistTitleSet);
   const malSets = malHits.map(malTitleSet);
 

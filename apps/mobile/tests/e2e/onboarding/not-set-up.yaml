@@ -1,0 +1,64 @@
+appId: com.bookkeeprr.app
+# A server with no admin yet (mock host srv-new): Not set up -> first-run
+# setup on the phone (account, storage, downloads, launch) -> Connected.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+---
+- launchApp: { clearState: true }
+- assertVisible: { id: 'screen-welcome' }
+- tapOn: { id: 'btn-get-started' }
+- tapOn: { id: 'input-server-url' }
+- inputText: 'https://srv-new'
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: { id: 'screen-not-set-up' }
+    timeout: 15000
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: onb-14-not-set-up
+- tapOn: { id: 'btn-setup-here' }
+# 1. Account
+- assertVisible: { id: 'screen-setup-1' }
+# Turn "show password" on for both fields before typing: iOS's strong-password
+# autofill otherwise takes over new-password fields and drops the typing.
+- tapOn: { id: 'input-setup-password-reveal' }
+- tapOn: { id: 'input-setup-confirm-reveal' }
+- tapOn: { id: 'input-setup-email' }
+- inputText: 'owner@example.com'
+# Return walks email -> password -> confirm; Return on confirm continues.
+- pressKey: Enter
+- inputText: 'Correct-horse1'
+- pressKey: Enter
+- inputText: 'Correct-horse1'
+- takeScreenshot: onb-15-setup-account
+- pressKey: Enter
+# 2. Storage (/media is writable in the mock)
+- extendedWaitUntil:
+    visible: { id: 'screen-setup-2' }
+    timeout: 15000
+- extendedWaitUntil:
+    visible: { id: 'input-setup-media' }
+    timeout: 10000
+- takeScreenshot: onb-16-setup-storage
+- tapOn: { id: 'btn-setup-continue' }
+# 3. Downloads: test qBittorrent
+- extendedWaitUntil:
+    visible: { id: 'screen-setup-3' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'btn-qbt-test' }
+    direction: DOWN
+- tapOn: { id: 'btn-qbt-test' }
+- extendedWaitUntil:
+    visible: { id: 'btn-qbt-test-ok' }
+    timeout: 15000
+- takeScreenshot: onb-17-setup-downloads
+- tapOn: { id: 'btn-setup-continue' }
+# 4. Review + launch
+- extendedWaitUntil:
+    visible: { id: 'screen-setup-4' }
+    timeout: 15000
+- takeScreenshot: onb-18-setup-review
+- tapOn: { id: 'btn-setup-launch' }
+- extendedWaitUntil:
+    visible: { id: 'screen-connected' }
+    timeout: 15000

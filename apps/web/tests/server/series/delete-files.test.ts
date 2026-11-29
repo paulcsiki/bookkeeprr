@@ -21,6 +21,14 @@ import {
   __setQbtFetcherForTests,
 } from '@/server/integrations/qbittorrent/client.js';
 
+import {
+  __resetTorrentClientForTests,
+  __setTorrentClientForTests,
+  type TorrentClient,
+} from '@/server/torrent-clients/index.js';
+import { downloads } from '@/server/db/schema.js';
+import { eq } from 'drizzle-orm';
+
 let tmp: string;
 let qpId: number;
 let root: string; // effective manga library dir: <media root>/comics
@@ -42,6 +50,7 @@ afterEach(() => {
   if (prevMediaRoot === undefined) delete process.env.BOOKKEEPRR_MEDIA_ROOT;
   else process.env.BOOKKEEPRR_MEDIA_ROOT = prevMediaRoot;
   __resetQbtForTests();
+  __resetTorrentClientForTests();
   rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -185,7 +194,7 @@ describe('deleteSeriesFilesAndTorrents - torrents', () => {
       sizeBytes: 1,
       publishedAt: new Date(),
     });
-    await insertDownload({ releaseId, qbtHash: hash });
+    await insertDownload({ releaseId, client: 'qbittorrent', clientRef: hash });
   }
 
   function mockQbt(deleteCalls: string[], opts?: { failDeletes?: boolean }): void {
@@ -271,5 +280,103 @@ describe('deleteSeriesFilesAndTorrents - torrents', () => {
     expect(res.torrentsDeleted).toBe(0);
     expect(res.errors).toEqual([]);
     expect(existsSync(dir)).toBe(false);
+  });
+
+  function rtClient(removed: { hash: string; deleteFiles: boolean }[]): TorrentClient {
+    return {
+      kind: 'rtorrent',
+      label: 'rTorrent',
+      test: async () => ({ version: '1' }),
+      add: async () => {},
+      listByCategory: async () => [],
+      listByHashes: async () => [],
+      files: async () => [],
+      pause: async () => {},
+      resume: async () => {},
+      pauseAll: async () => {},
+      remove: async (hash, opts) => {
+        removed.push({ hash, deleteFiles: opts.deleteFiles });
+      },
+      mapPath: (p) => p,
+    };
+  }
+
+  it('series delete with files removes the rTorrent torrent with files', async () => {
+    const dir = join(root, 'RtTorrent');
+    const id = await seedSeries(dir, 30);
+    await addFile(id, join(dir, 'v01.cbz'));
+    const indexerId = await seedDefaultIndexer();
+    const releaseId = await insertRelease({
+      seriesId: id,
+      indexerId,
+      indexerGuid: 'guid-rt',
+      title: 't',
+      link: '',
+      targetKind: 'volume',
+      sizeBytes: 1,
+      publishedAt: new Date(),
+    });
+    await insertDownload({ releaseId, client: 'rtorrent', clientRef: 'RTHASH' });
+    const removed: { hash: string; deleteFiles: boolean }[] = [];
+    __setTorrentClientForTests(rtClient(removed));
+
+    const res = await deleteSeriesFilesAndTorrents(id);
+
+    expect(res.torrentsDeleted).toBe(1);
+    expect(removed).toEqual([{ hash: 'RTHASH', deleteFiles: true }]);
+  });
+
+  it('names a failed rTorrent removal a torrent', async () => {
+    const dir = join(root, 'RtFail');
+    const id = await seedSeries(dir, 32);
+    await addFile(id, join(dir, 'v01.cbz'));
+    const indexerId = await seedDefaultIndexer();
+    const releaseId = await insertRelease({
+      seriesId: id,
+      indexerId,
+      indexerGuid: 'guid-rt-f',
+      title: 't',
+      link: '',
+      targetKind: 'volume',
+      sizeBytes: 1,
+      publishedAt: new Date(),
+    });
+    await insertDownload({ releaseId, client: 'rtorrent', clientRef: 'RTFAIL' });
+    __setTorrentClientForTests({
+      ...rtClient([]),
+      remove: async () => {
+        throw new Error('boom');
+      },
+    });
+
+    const res = await deleteSeriesFilesAndTorrents(id);
+
+    expect(res.errors).toEqual(['torrent RTFAIL: boom']);
+  });
+
+  it('skips detached download rows', async () => {
+    const dir = join(root, 'RtDetached');
+    const id = await seedSeries(dir, 31);
+    await addFile(id, join(dir, 'v01.cbz'));
+    const indexerId = await seedDefaultIndexer();
+    const releaseId = await insertRelease({
+      seriesId: id,
+      indexerId,
+      indexerGuid: 'guid-rt-d',
+      title: 't',
+      link: '',
+      targetKind: 'volume',
+      sizeBytes: 1,
+      publishedAt: new Date(),
+    });
+    const dlId = await insertDownload({ releaseId, client: 'rtorrent', clientRef: 'GONE' });
+    await getDb().update(downloads).set({ detachedAt: new Date() }).where(eq(downloads.id, dlId));
+    const removed: { hash: string; deleteFiles: boolean }[] = [];
+    __setTorrentClientForTests(rtClient(removed));
+
+    const res = await deleteSeriesFilesAndTorrents(id);
+
+    expect(res.torrentsDeleted).toBe(0);
+    expect(removed).toEqual([]);
   });
 });

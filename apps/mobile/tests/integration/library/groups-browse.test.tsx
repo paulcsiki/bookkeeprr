@@ -69,58 +69,134 @@ function wrap() {
   );
 }
 
-it('browse mode renders the groups section, descends on tap, and pops via the back chip', async () => {
-  wrap();
+// Card testIDs (fixtures: 1 Vinland Saga, 2 Berserk, 3 Spice and Wolf, 5 The Expanse).
+it('browse mode shows group cards, descends on tap, and pops via the back button', async () => {
+  await wrap();
 
-  // Root: group row + new-group ghost row + ungrouped series only.
+  // Root: the Shonen folder card + ungrouped series only.
   await waitFor(() => expect(screen.getByTestId('group-row-1')).toBeTruthy(), {
     timeout: 15_000,
   });
-  expect(screen.getByText('Shonen')).toBeTruthy();
-  expect(screen.getByText('1 FOLDER · 2 SERIES')).toBeTruthy();
-  expect(screen.getByTestId('new-group-row')).toBeTruthy();
-  expect(screen.getByText('Spice and Wolf')).toBeTruthy(); // ungrouped
-  expect(screen.queryByText('Vinland Saga')).toBeNull(); // inside Shonen
+  expect(screen.getByText('1 group · 2 series')).toBeTruthy();
+  expect(screen.getByTestId('grid-card-3')).toBeTruthy(); // ungrouped
+  expect(screen.queryByTestId('grid-card-1')).toBeNull(); // inside Shonen
   expect(screen.queryByTestId('group-back-chip')).toBeNull();
-  expect(screen.getByText('LONG-PRESS A COVER · MOVE TO GROUP')).toBeTruthy();
+  expect(screen.getByTestId('chip-all')).toBeTruthy();
+  expect(screen.getByText('Long-press a title for more actions')).toBeTruthy();
 
-  // Descend into Shonen: subgroup row + direct members; back chip replaces chips.
+  // Descend into Shonen: subgroup card + direct members; chips give way to a count.
   await fireEvent.press(screen.getByTestId('group-row-1'));
   await waitFor(() => expect(screen.getByTestId('group-back-chip')).toBeTruthy());
   expect(screen.getByTestId('group-row-2')).toBeTruthy(); // Classics
-  expect(screen.getByText('Vinland Saga')).toBeTruthy();
-  expect(screen.queryByText('Berserk')).toBeNull(); // lives in the subgroup
-  expect(screen.queryByText('Spice and Wolf')).toBeNull();
+  expect(screen.getByTestId('grid-card-1')).toBeTruthy();
+  expect(screen.queryByTestId('grid-card-2')).toBeNull(); // lives in the subgroup
+  expect(screen.queryByTestId('grid-card-3')).toBeNull();
   expect(screen.queryByTestId('chip-all')).toBeNull();
-  expect(screen.getByText('SHONEN · 2 SERIES')).toBeTruthy();
+  expect(screen.getByText('1 series in this group')).toBeTruthy();
+  expect(screen.getByText('1 group · 1 series')).toBeTruthy();
 
-  // Descend into Classics; the back chip names the parent group.
+  // Descend into Classics: the breadcrumb names the parent.
   await fireEvent.press(screen.getByTestId('group-row-2'));
-  await waitFor(() => expect(screen.getByText('Berserk')).toBeTruthy());
-  expect(screen.getByText('SHONEN / CLASSICS · 1 SERIES')).toBeTruthy();
-  // Classics is a leaf group: ghost row present, but no bordered groups section.
-  expect(screen.getByTestId('new-group-row')).toBeTruthy();
-  expect(screen.queryByTestId('group-row-2')).toBeNull(); // no child group rows
+  await waitFor(() => expect(screen.getByTestId('grid-card-2')).toBeTruthy());
+  expect(screen.getByText('Shonen')).toBeTruthy(); // crumb
+  expect(screen.queryByTestId('group-row-2')).toBeNull();
 
-  // Pop back to Shonen, then to the root (ChipRow returns).
+  // Pop back to Shonen, then to the root (chips return).
   await fireEvent.press(screen.getByTestId('group-back-chip'));
-  await waitFor(() => expect(screen.getByText('Vinland Saga')).toBeTruthy());
+  await waitFor(() => expect(screen.getByTestId('grid-card-1')).toBeTruthy());
   await fireEvent.press(screen.getByTestId('group-back-chip'));
   await waitFor(() => expect(screen.getByTestId('chip-all')).toBeTruthy());
-  expect(screen.getByText('Spice and Wolf')).toBeTruthy();
+  expect(screen.getByTestId('grid-card-3')).toBeTruthy();
 }, 30_000);
 
-it('active filters switch to flat mode and hide the groups UI', async () => {
-  useLibraryFilter.getState().setMon('monitored');
-  wrap();
-
-  // Flat mode: every monitored series renders regardless of group…
-  await waitFor(() => expect(screen.getByText('Vinland Saga')).toBeTruthy(), {
+it('the Library crumb jumps straight to the root', async () => {
+  await wrap();
+  await waitFor(() => expect(screen.getByTestId('group-row-1')).toBeTruthy(), {
     timeout: 15_000,
   });
-  expect(screen.getByText('Berserk')).toBeTruthy();
-  // …and the groups UI is fully hidden.
+  await fireEvent.press(screen.getByTestId('group-row-1'));
+  await waitFor(() => expect(screen.getByTestId('group-row-2')).toBeTruthy());
+  await fireEvent.press(screen.getByTestId('group-row-2'));
+  await waitFor(() => expect(screen.getByTestId('group-crumb-library')).toBeTruthy());
+  await fireEvent.press(screen.getByTestId('group-crumb-library'));
+  await waitFor(() => expect(screen.getByTestId('chip-all')).toBeTruthy());
+}, 30_000);
+
+it('active facets switch to flat mode and hide the groups', async () => {
+  useLibraryFilter.getState().setMon('monitored');
+  await wrap();
+
+  await waitFor(() => expect(screen.getByTestId('grid-card-1')).toBeTruthy(), {
+    timeout: 15_000,
+  });
+  expect(screen.getByTestId('grid-card-2')).toBeTruthy();
   expect(screen.queryByTestId('group-row-1')).toBeNull();
-  expect(screen.queryByTestId('new-group-row')).toBeNull();
-  expect(screen.queryByText('LONG-PRESS A COVER · MOVE TO GROUP')).toBeNull();
+  // Flat cards carry their group path; the removable facet chip shows.
+  expect(screen.getByText('Shonen / Classics')).toBeTruthy();
+  expect(screen.getByTestId('library-facet-mon')).toBeTruthy();
+  await fireEvent.press(screen.getByTestId('library-clear-facets'));
+  await waitFor(() => expect(screen.getByTestId('group-row-1')).toBeTruthy());
+}, 30_000);
+
+it('sorting alone keeps the groups (browse mode)', async () => {
+  useLibraryFilter.getState().setSort('title:desc');
+  await wrap();
+  await waitFor(() => expect(screen.getByTestId('group-row-1')).toBeTruthy(), {
+    timeout: 15_000,
+  });
+  expect(screen.getByText('Title, Z-A')).toBeTruthy();
+}, 30_000);
+
+it('a group holding only a book series counts it as a book series, not "1 series"', async () => {
+
+  const groups = [
+    ...GROUPS,
+    { id: 3, name: 'Sci-fi', parentId: null, path: 'Sci-fi', seriesCount: 1, subgroupCount: 0 },
+  ];
+  const rows = ROWS.map((s) =>
+    s.title === 'The Expanse' ? { ...s, groupId: 3, groupPath: 'Sci-fi' } : s,
+  );
+  const expanseId = rows.find((s) => s.title === 'The Expanse')!.id;
+  const bookSeries = {
+    id: 9,
+    name: 'The Expanse',
+    contentType: 'ebook',
+    coverUrl: null,
+    totalBooks: 9,
+    memberCount: 1,
+    source: 'googlebooks',
+  };
+  server.use(
+    http.get(`${BASE}/api/library/groups`, () => HttpResponse.json({ groups })),
+    http.get(`${BASE}/api/series`, () =>
+      HttpResponse.json({ rows, total: rows.length, page: 1, limit: 100 }),
+    ),
+    http.get(`${BASE}/api/book-series`, () => HttpResponse.json({ bookSeries: [bookSeries] })),
+    http.get(`${BASE}/api/book-series/9`, () =>
+      HttpResponse.json({
+        ...bookSeries,
+        description: null,
+        books: [
+          {
+            position: 1,
+            title: 'Leviathan Wakes',
+            externalRef: 'exp-1',
+            coverUrl: null,
+            owned: true,
+            seriesId: expanseId,
+          },
+        ],
+      }),
+    ),
+  );
+  await wrap();
+
+  await waitFor(() => expect(screen.getByTestId('group-row-3')).toBeTruthy(), {
+    timeout: 15_000,
+  });
+  await waitFor(() => expect(screen.getByText('1 book series')).toBeTruthy());
+
+  await fireEvent.press(screen.getByTestId('group-row-3'));
+  await waitFor(() => expect(screen.getByTestId('book-series-row-9')).toBeTruthy());
+  expect(screen.getByText('1 book series')).toBeTruthy(); // the group's header line
 }, 30_000);

@@ -40,16 +40,17 @@ describe('useProgress', () => {
     vi.useFakeTimers();
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        new Response(
-          JSON.stringify({
-            readableKey: 'page:file:42',
-            position: 0.2,
-            locator: { page: 4 },
-            finished: false,
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        ),
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              readableKey: 'page:file:42',
+              position: 0.2,
+              locator: { page: 4 },
+              finished: false,
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
       ),
     );
   });
@@ -110,4 +111,50 @@ describe('useProgress', () => {
     expect(result.current.finished).toBe(true);
     expect(result.current.restartedFromFinish).toBe(true);
   });
+
+  // Reopening a volume in the same session renders the cached manifest first,
+  // and the readers take their start position from manifest.progress at mount.
+  // Each write must therefore be mirrored into the cached manifest, or a quick
+  // back-and-reopen resumes at the stale page.
+  it.each([
+    ['the debounce fires', false],
+    ['the reader unmounts (flush)', true],
+  ])(
+    'mirrors the written position into the cached manifest when %s',
+    async (_label, viaUnmount) => {
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      const m = makeManifest();
+      const other = {
+        ...m,
+        readableKey: 'page:file:99',
+        progress: { ...m.progress, readableKey: 'page:file:99' },
+      };
+      client.setQueryData(['reader-manifest', { fileId: 42 }], m);
+      client.setQueryData(['reader-manifest', { fileId: 99 }], other);
+      const shared = ({ children }: PropsWithChildren): React.JSX.Element => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+
+      const { result, unmount } = renderHook(() => useProgress(m), { wrapper: shared });
+      act(() => {
+        result.current.commit(0.5, { page: 10 });
+      });
+      if (viaUnmount) {
+        unmount();
+      } else {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(900);
+        });
+      }
+
+      expect(
+        client.getQueryData<ReaderManifest>(['reader-manifest', { fileId: 42 }])?.progress,
+      ).toEqual(expect.objectContaining({ position: 0.5, locator: { page: 10 } }));
+      expect(
+        client.getQueryData<ReaderManifest>(['reader-manifest', { fileId: 99 }])?.progress.position,
+      ).toBe(0);
+    },
+  );
 });

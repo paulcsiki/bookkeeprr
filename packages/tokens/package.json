@@ -12,12 +12,14 @@
     ".": "./src/index.ts",
     "./tokens.css": "./tokens.css",
     "./themes.css": "./themes.css",
-    "./reader-themes.css": "./reader-themes.css"
+    "./reader-themes.css": "./reader-themes.css",
+    "./reader-fonts": "./src/reader-fonts.ts"
   },
   "files": [
     "src",
     "tokens.css",
     "themes.css",
-    "reader-themes.css"
+    "reader-themes.css",
+    "fonts"
   ]
 }

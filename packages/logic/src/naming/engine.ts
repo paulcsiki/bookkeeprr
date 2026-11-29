@@ -114,7 +114,10 @@ export function render(template: string, ctx: NamingContext): string {
     .trim();
   // Collapse stray slashes left by an empty {group_path}: double-slash → single,
   // then strip leading and trailing slashes.
-  out = out.replace(/\/{2,}/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
+  out = out
+    .replace(/\/{2,}/g, '/')
+    .replace(/^\/+/, '')
+    .replace(/\/+$/, '');
   return out;
 }
 
@@ -137,7 +140,8 @@ export function validateTemplate(template: string, contentType: ContentType): Va
     if (tokenName === 'group_path' && (m[2] ?? null) === 'sane') {
       return {
         ok: false,
-        error: "formatter 'sane' cannot be applied to '{group_path}' — it would destroy path separators",
+        error:
+          "formatter 'sane' cannot be applied to '{group_path}' — it would destroy path separators",
         position: m.index,
       };
     }

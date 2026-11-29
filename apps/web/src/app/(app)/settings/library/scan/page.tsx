@@ -1,33 +1,29 @@
-import { PageHeader } from '@/components/shell/PageHeader';
-import { ScanForm } from './ScanForm';
-import { ScanProgress } from './ScanProgress';
-import { GroupCard } from './GroupCard';
-import { buildGroupSummaries } from '@/server/scan-groups';
+import { redirect } from 'next/navigation';
+import { Cards, PageHead } from '@/components/settings/ui';
+import { getActor } from '@/server/auth/get-actor';
+import { NON_ADMIN_SETTINGS_HOME } from '@/components/shell/settings-nav';
+import { ImportEntryCard } from './ImportEntryCard';
 
 export const dynamic = 'force-dynamic';
 
+/**
+ * Settings entry point for importing files already on disk. There is one
+ * import flow: the Library import page, which scans the library folders or a
+ * folder you point it at.
+ */
 export default async function ScanPage(): Promise<React.JSX.Element> {
-  const groups = await buildGroupSummaries();
+  const actor = await getActor();
+  if (actor === null) redirect('/login?next=/settings/library/scan');
+  if (actor.role !== 'admin') redirect(NON_ADMIN_SETTINGS_HOME);
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Library scan"
-        subtitle="Point bookkeeprr at a directory on disk. We'll match each subfolder against AniList and let you confirm or change matches before importing."
+    <>
+      <PageHead
+        title="Import from disk"
+        desc="Add files you already have. Library import finds files bookkeeprr does not track yet, in your library folders or any folder you point it at, suggests a match for each title, and adds them when you confirm."
       />
-      <ScanForm />
-      <ScanProgress />
-      <section className="space-y-3">
-        <h3 className="font-display text-lg font-semibold tracking-[-0.015em]">
-          Pending matches ({groups.length})
-        </h3>
-        {groups.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            No pending matches. Run a scan above to find existing manga in your library.
-          </p>
-        ) : (
-          groups.map((g) => <GroupCard key={g.dirHash} group={g} />)
-        )}
-      </section>
-    </div>
+      <Cards>
+        <ImportEntryCard />
+      </Cards>
+    </>
   );
 }

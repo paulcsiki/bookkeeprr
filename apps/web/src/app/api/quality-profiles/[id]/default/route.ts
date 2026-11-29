@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/server/auth/require-admin';
-import { getQualityProfile, setDefaultQualityProfile } from '@/server/db/quality-profiles';
+import {
+  getQualityProfile,
+  setDefaultQualityProfile,
+  toApiQualityProfile,
+} from '@/server/db/quality-profiles';
 import { recordAuditEvent } from '@/server/audit/record';
 import { auditContext } from '@/server/audit/request';
 
@@ -32,5 +36,5 @@ export async function POST(
     target: { kind: 'quality_profile', id: String(id) },
     context: auditContext(req),
   });
-  return NextResponse.json(updated);
+  return NextResponse.json(updated ? toApiQualityProfile(updated) : null);
 }

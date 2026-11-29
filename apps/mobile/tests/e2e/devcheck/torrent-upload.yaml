@@ -1,0 +1,51 @@
+appId: com.bookkeeprr.app
+# Device check (Android), real server, run by hand: upload a .torrent from the
+# system file picker. Push the files first (adb push adds no MIME type hint;
+# DocumentsUI lists them under Downloads):
+#   adb push devcheck.torrent devcheck-empty.torrent /sdcard/Download/
+#   maestro test -e BOOKKEEPRR_E2E_SERVER_URL=http://localhost:13120 \
+#     tests/e2e/devcheck/torrent-upload.yaml
+#   adb shell run-as com.bookkeeprr.app find cache -name '*.torrent'   # none left
+#
+#   1. An empty .torrent is refused on the phone: "That .torrent file is
+#      empty."
+#   2. A real .torrent is uploaded; with no torrent client on the harness
+#      server the answer is "No torrent client is configured." (the server
+#      read the file and reached the client step).
+# Seed: 'Seed Manga' (series 7).
+---
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - runFlow: { file: subflows/sign-in.yaml }
+      - scrollUntilVisible:
+          element: { id: 'grid-card-7' }
+          centerElement: true
+          timeout: 20000
+      - tapOn: { id: 'grid-card-7' }
+      - extendedWaitUntil:
+          visible: { id: 'btn-series-more' }
+          timeout: 15000
+      - tapOn: { id: 'btn-series-more' }
+      - tapOn: { id: 'menu-magnet' }
+      - extendedWaitUntil:
+          visible: { id: 'manual-grab-torrent' }
+          timeout: 10000
+
+      # ── 1. Empty file. ──
+      - tapOn: { id: 'manual-grab-torrent' }
+      - runFlow: { file: subflows/pick-download.yaml, env: { BK_FILE: 'devcheck-empty.torrent' } }
+      - extendedWaitUntil:
+          visible: { id: 'manual-grab-error' }
+          timeout: 15000
+      - assertVisible: 'That .torrent file is empty.'
+      - takeScreenshot: torrent-01-empty
+
+      # ── 2. A real .torrent reaches the server. ──
+      - tapOn: { id: 'manual-grab-torrent' }
+      - runFlow: { file: subflows/pick-download.yaml, env: { BK_FILE: 'devcheck.torrent' } }
+      - extendedWaitUntil:
+          visible: 'No torrent client is configured.'
+          timeout: 20000
+      - takeScreenshot: torrent-02-uploaded

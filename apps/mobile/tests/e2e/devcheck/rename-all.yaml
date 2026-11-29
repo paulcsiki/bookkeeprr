@@ -1,0 +1,48 @@
+appId: com.bookkeeprr.app
+# Device check, real server, run by hand: it renames the seeded files,
+# so it stays out of the harness's real suite (no connected-real-server
+# marker). Needs a bundle built with EXPO_PUBLIC_MOBILE_E2E=1 +
+# _REAL_SERVER=1 + _AUTOAUTH=1 (a `--suite real --keep-running` harness run
+# leaves one up) and a freshly seeded server:
+#   maestro test -e BOOKKEEPRR_E2E_SERVER_URL=http://localhost:13120 \
+#     tests/e2e/devcheck/rename-all.yaml
+#
+# Library > Rename all as the admin: the preview lists the series that would
+# move, Apply starts the background job, and the preview then comes back
+# empty ("Everything already matches"). The last part needs a server with its
+# background worker running; the harness standalone server has none, so there
+# the job never runs and only the preview and Apply are checked.
+---
+- runFlow: { file: subflows/sign-in.yaml }
+- tapOn: { id: 'library-more' }
+- tapOn: 'Rename all'
+- extendedWaitUntil:
+    visible: { id: 'rename-all-sheet' }
+    timeout: 10000
+# The preview walks every series on disk; the client allows it 300 s.
+- extendedWaitUntil:
+    visible: { id: 'rename-all-summary' }
+    timeout: 120000
+- assertNotVisible: { id: 'rename-all-error' }
+- takeScreenshot: rename-all-01-preview
+- scrollUntilVisible:
+    element: { id: 'rename-all-apply' }
+    timeout: 10000
+- tapOn: { id: 'rename-all-apply' }
+- extendedWaitUntil:
+    visible: '.*Renaming in the background.*'
+    timeout: 20000
+- extendedWaitUntil:
+    notVisible: { id: 'rename-all-sheet' }
+    timeout: 10000
+# Give the job time to finish, then the preview is empty.
+- extendedWaitUntil:
+    visible: { id: 'never-present' }
+    timeout: 15000
+    optional: true
+- tapOn: { id: 'library-more' }
+- tapOn: 'Rename all'
+- extendedWaitUntil:
+    visible: { id: 'rename-all-none' }
+    timeout: 120000
+- takeScreenshot: rename-all-02-done

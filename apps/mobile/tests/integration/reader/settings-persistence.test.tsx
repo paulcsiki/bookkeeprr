@@ -1,14 +1,11 @@
 import { Pressable, Text } from 'react-native';
-import { render, screen, act, fireEvent } from '@testing-library/react-native';
+import { render, screen, act, fireEvent, within } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import TrackPlayer from 'react-native-track-player';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 import { ReaderThemeProvider, useReaderTheme } from '@/features/reader/ReaderThemeContext';
-import {
-  loadReaderSettings,
-  flushReaderSettings,
-} from '@/features/reader/lib/reader-settings';
+import { loadReaderSettings, flushReaderSettings } from '@/features/reader/lib/reader-settings';
 import type { ReaderManifest } from '@/api/schemas';
 
 // Drive the auth context with a fixed bearer token + server URL (see
@@ -250,21 +247,23 @@ describe('AudioReader rate persistence', () => {
     await AsyncStorage.setItem('bookkeeprr-reader-settings:audio', JSON.stringify({ rate: 1.5 }));
     await renderAudioReader();
     expect(TrackPlayer.setRate).toHaveBeenCalledWith(1.5);
-    // The playback sheet shows the hydrated rate.
-    await fireEvent.press(screen.getByTestId('reader-settings-btn'));
-    expect(screen.getByText('1.50×')).toBeTruthy();
+    // The speed pill shows the hydrated rate.
+    expect(within(screen.getByTestId('reader-audio-speed')).getByText('1.5×')).toBeTruthy();
   });
 
   it('persists each rate cycle', async () => {
     await renderAudioReader();
-    await fireEvent.press(screen.getByTestId('reader-settings-btn'));
-    // 1 → 1.25
+    // The speed pill steps through the mock's speeds: 1 → 1.2 → 1.5.
     await fireEvent.press(screen.getByTestId('reader-audio-speed'));
     await act(() => flushReaderSettings());
-    expect(await loadReaderSettings('audio')).toEqual({ rate: 1.25 });
-    // 1.25 → 1.5
+    expect(await loadReaderSettings('audio')).toEqual({ rate: 1.2 });
     await fireEvent.press(screen.getByTestId('reader-audio-speed'));
     await act(() => flushReaderSettings());
     expect(await loadReaderSettings('audio')).toEqual({ rate: 1.5 });
+    // Picking a speed chip in the Playback sheet persists too.
+    await fireEvent.press(screen.getByTestId('reader-settings-btn'));
+    await fireEvent.press(screen.getByTestId('reader-speed-2'));
+    await act(() => flushReaderSettings());
+    expect(await loadReaderSettings('audio')).toEqual({ rate: 2 });
   });
 });

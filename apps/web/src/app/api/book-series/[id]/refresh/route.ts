@@ -16,7 +16,12 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ): Promise<NextResponse> {
   const ctx = await requireAdmin(req);
-  if ('status' in ctx) return NextResponse.json({ message: ctx.message }, { status: ctx.status });
+  if ('status' in ctx) {
+    return NextResponse.json(
+      { message: ctx.message, ...(ctx.status === 403 ? { code: 'forbidden' } : {}) },
+      { status: ctx.status },
+    );
+  }
 
   const { id: idStr } = await params;
   const id = parseInt(idStr, 10);

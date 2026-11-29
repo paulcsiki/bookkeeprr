@@ -1,9 +1,8 @@
-import { renderHook, waitFor, act } from '@testing-library/react-native';
+import { renderHook, waitFor } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { AuthProvider } from '@/auth/AuthContext';
 import { useStorage } from '@/api/hooks/useStorage';
-import { useStartScan } from '@/api/hooks/useStartScan';
 import { server } from '../../mocks/server';
 import { http, HttpResponse } from 'msw';
 
@@ -47,9 +46,7 @@ const defaultStorage = {
 describe('useStorage', () => {
   it('GETs storage settings from /api/settings/storage', async () => {
     server.use(
-      http.get('https://srv/api/settings/storage', () =>
-        HttpResponse.json(defaultStorage),
-      ),
+      http.get('https://srv/api/settings/storage', () => HttpResponse.json(defaultStorage)),
     );
 
     const { result } = await renderHook(() => useStorage(), { wrapper });
@@ -61,42 +58,5 @@ describe('useStorage', () => {
     });
     expect(result.current.data?.torrentCleanup.mode).toBe('never');
     expect(result.current.data?.imageCache.enabled).toBe(false);
-  });
-});
-
-describe('useStartScan', () => {
-  it('returns jobId on 202 success', async () => {
-    server.use(
-      http.post('https://srv/api/scan', async () =>
-        HttpResponse.json({ jobId: 7 }, { status: 202 }),
-      ),
-    );
-
-    const { result } = await renderHook(() => useStartScan(), { wrapper });
-    await act(async () => {
-      await Promise.resolve();
-    });
-
-    const out = await result.current.mutateAsync({ rootPath: '/media' });
-    expect(out).toEqual({ jobId: 7 });
-  });
-
-  it('returns { alreadyRunning: true } on 409 instead of throwing', async () => {
-    server.use(
-      http.post('https://srv/api/scan', async () =>
-        HttpResponse.json(
-          { error: 'a library_scan is already in progress', existingJobId: 3 },
-          { status: 409 },
-        ),
-      ),
-    );
-
-    const { result } = await renderHook(() => useStartScan(), { wrapper });
-    await act(async () => {
-      await Promise.resolve();
-    });
-
-    const out = await result.current.mutateAsync({ rootPath: '/media' });
-    expect(out).toEqual({ alreadyRunning: true });
   });
 });

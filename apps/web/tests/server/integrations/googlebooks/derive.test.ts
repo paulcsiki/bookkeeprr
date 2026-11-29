@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { deriveSeriesFromEditions, hasRealCover, parseVolumeNumber, type Edition } from '@/server/integrations/googlebooks/derive';
+import {
+  deriveSeriesFromEditions,
+  hasRealCover,
+  parseVolumeNumber,
+  type Edition,
+} from '@/server/integrations/googlebooks/derive';
 
 function ed(over: Partial<Edition>): Edition {
   const id = over.id ?? 'x';
@@ -72,7 +77,12 @@ describe('deriveSeriesFromEditions', () => {
   it('dedupes by volume number, preferring an edition with cover + description', () => {
     const editions = [
       ed({ id: 'v1a', title: 'Solo Leveling, Vol. 1', coverUrl: null, description: null }),
-      ed({ id: 'v1b', title: 'Solo Leveling, Vol. 1', coverUrl: 'https://c/v1b', description: 'd' }),
+      ed({
+        id: 'v1b',
+        title: 'Solo Leveling, Vol. 1',
+        coverUrl: 'https://c/v1b',
+        description: 'd',
+      }),
       ed({ id: 'v2', title: 'Solo Leveling, Vol. 2' }),
     ];
     const r = deriveSeriesFromEditions(editions, 'Solo Leveling');
@@ -98,33 +108,60 @@ describe('hasRealCover', () => {
   });
 
   it('returns true for a QBAJ-id edition regardless of viewability', () => {
-    expect(hasRealCover(ed({ id: 'NewOEAAAQBAJ', coverUrl: 'https://x', viewability: 'NO_PAGES' }))).toBe(true);
-    expect(hasRealCover(ed({ id: 'NewOEAAAQBAJ', coverUrl: 'https://x', viewability: null }))).toBe(true);
+    expect(
+      hasRealCover(ed({ id: 'NewOEAAAQBAJ', coverUrl: 'https://x', viewability: 'NO_PAGES' })),
+    ).toBe(true);
+    expect(hasRealCover(ed({ id: 'NewOEAAAQBAJ', coverUrl: 'https://x', viewability: null }))).toBe(
+      true,
+    );
   });
 
   it('returns true for PARTIAL viewability', () => {
-    expect(hasRealCover(ed({ id: 'abc', viewability: 'PARTIAL', coverUrl: 'https://x' }))).toBe(true);
+    expect(hasRealCover(ed({ id: 'abc', viewability: 'PARTIAL', coverUrl: 'https://x' }))).toBe(
+      true,
+    );
   });
 
   it('returns true for ALL_PAGES viewability', () => {
-    expect(hasRealCover(ed({ id: 'abc', viewability: 'ALL_PAGES', coverUrl: 'https://x' }))).toBe(true);
+    expect(hasRealCover(ed({ id: 'abc', viewability: 'ALL_PAGES', coverUrl: 'https://x' }))).toBe(
+      true,
+    );
   });
 
   it('returns false for NO_PAGES viewability with non-QBAJ id', () => {
-    expect(hasRealCover(ed({ id: '7gMczgEACAAJ', viewability: 'NO_PAGES', coverUrl: 'https://x' }))).toBe(false);
+    expect(
+      hasRealCover(ed({ id: '7gMczgEACAAJ', viewability: 'NO_PAGES', coverUrl: 'https://x' })),
+    ).toBe(false);
   });
 
   it('returns false when viewability is null and id is not QBAJ', () => {
-    expect(hasRealCover(ed({ id: 'someRandomId', viewability: null, coverUrl: 'https://x' }))).toBe(false);
+    expect(hasRealCover(ed({ id: 'someRandomId', viewability: null, coverUrl: 'https://x' }))).toBe(
+      false,
+    );
   });
 });
 
 describe('deriveSeriesFromEditions (real-cover filtering)', () => {
   it('catalog-only edition (NO_PAGES + ACAAJ id) yields null coverUrl for that volume but vol is still counted', () => {
     const editions = [
-      ed({ id: 'v1QBAJ', title: 'Solo Leveling, Vol. 1 (novel)', coverUrl: 'https://x/v1', viewability: 'PARTIAL' }),
-      ed({ id: 'v2QBAJ', title: 'Solo Leveling, Vol. 2 (novel)', coverUrl: 'https://x/v2', viewability: 'PARTIAL' }),
-      ed({ id: '7gMczgEACAAJ', title: 'Solo Leveling, Vol. 3 (novel)', coverUrl: 'https://x/v3', viewability: 'NO_PAGES' }),
+      ed({
+        id: 'v1QBAJ',
+        title: 'Solo Leveling, Vol. 1 (novel)',
+        coverUrl: 'https://x/v1',
+        viewability: 'PARTIAL',
+      }),
+      ed({
+        id: 'v2QBAJ',
+        title: 'Solo Leveling, Vol. 2 (novel)',
+        coverUrl: 'https://x/v2',
+        viewability: 'PARTIAL',
+      }),
+      ed({
+        id: '7gMczgEACAAJ',
+        title: 'Solo Leveling, Vol. 3 (novel)',
+        coverUrl: 'https://x/v3',
+        viewability: 'NO_PAGES',
+      }),
     ];
     const r = deriveSeriesFromEditions(editions, 'Solo Leveling');
     expect(r).not.toBeNull();
@@ -137,8 +174,18 @@ describe('deriveSeriesFromEditions (real-cover filtering)', () => {
 
   it('QBAJ-id edition yields non-null coverUrl', () => {
     const editions = [
-      ed({ id: 'Abc123QBAJ', title: 'Solo Leveling, Vol. 1 (novel)', coverUrl: 'https://x/v1', viewability: null }),
-      ed({ id: 'Def456QBAJ', title: 'Solo Leveling, Vol. 2 (novel)', coverUrl: 'https://x/v2', viewability: null }),
+      ed({
+        id: 'Abc123QBAJ',
+        title: 'Solo Leveling, Vol. 1 (novel)',
+        coverUrl: 'https://x/v1',
+        viewability: null,
+      }),
+      ed({
+        id: 'Def456QBAJ',
+        title: 'Solo Leveling, Vol. 2 (novel)',
+        coverUrl: 'https://x/v2',
+        viewability: null,
+      }),
     ];
     const r = deriveSeriesFromEditions(editions, 'Solo Leveling');
     expect(r).not.toBeNull();
@@ -148,8 +195,18 @@ describe('deriveSeriesFromEditions (real-cover filtering)', () => {
 
   it('seriesCoverUrl is null when the lowest-numbered volume has no real cover but higher one does', () => {
     const editions = [
-      ed({ id: '7gMczgEACAAJ', title: 'Solo Leveling, Vol. 1 (novel)', coverUrl: 'https://x/v1', viewability: 'NO_PAGES' }),
-      ed({ id: 'v2QBAJ', title: 'Solo Leveling, Vol. 2 (novel)', coverUrl: 'https://x/v2', viewability: 'PARTIAL' }),
+      ed({
+        id: '7gMczgEACAAJ',
+        title: 'Solo Leveling, Vol. 1 (novel)',
+        coverUrl: 'https://x/v1',
+        viewability: 'NO_PAGES',
+      }),
+      ed({
+        id: 'v2QBAJ',
+        title: 'Solo Leveling, Vol. 2 (novel)',
+        coverUrl: 'https://x/v2',
+        viewability: 'PARTIAL',
+      }),
     ];
     const r = deriveSeriesFromEditions(editions, 'Solo Leveling');
     expect(r).not.toBeNull();
@@ -160,9 +217,24 @@ describe('deriveSeriesFromEditions (real-cover filtering)', () => {
   it('a real-cover edition wins even when a catalog edition for the same volume is seen first', () => {
     const editions = [
       // catalog (no real cover) for vol 1 appears BEFORE the QBAJ edition
-      ed({ id: '7gMczgEACAAJ', title: 'Solo Leveling, Vol. 1 (novel)', coverUrl: 'https://x/catalog1', viewability: 'NO_PAGES' }),
-      ed({ id: 'realV1QBAJ', title: 'Solo Leveling, Vol. 1 (novel)', coverUrl: 'https://x/real1', viewability: 'PARTIAL' }),
-      ed({ id: 'v2QBAJ', title: 'Solo Leveling, Vol. 2 (novel)', coverUrl: 'https://x/v2', viewability: 'PARTIAL' }),
+      ed({
+        id: '7gMczgEACAAJ',
+        title: 'Solo Leveling, Vol. 1 (novel)',
+        coverUrl: 'https://x/catalog1',
+        viewability: 'NO_PAGES',
+      }),
+      ed({
+        id: 'realV1QBAJ',
+        title: 'Solo Leveling, Vol. 1 (novel)',
+        coverUrl: 'https://x/real1',
+        viewability: 'PARTIAL',
+      }),
+      ed({
+        id: 'v2QBAJ',
+        title: 'Solo Leveling, Vol. 2 (novel)',
+        coverUrl: 'https://x/v2',
+        viewability: 'PARTIAL',
+      }),
     ];
     const r = deriveSeriesFromEditions(editions, 'Solo Leveling');
     expect(r!.volumes.find((v) => v.number === 1)!.coverUrl).toBe('https://x/real1');

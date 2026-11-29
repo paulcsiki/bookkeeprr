@@ -16,9 +16,7 @@ beforeEach(async () => {
 });
 afterEach(() => h.cleanup());
 
-async function makeUserWithSession(
-  username = 'alice',
-): Promise<{ userId: number; token: string }> {
+async function makeUserWithSession(username = 'alice'): Promise<{ userId: number; token: string }> {
   const user = await insertUser({
     username,
     passwordHash: await hashPassword('hunter22'),
@@ -144,23 +142,21 @@ describe('PATCH /api/auth/me/notifications', () => {
 
   it('returns 400 for invalid channel value', async () => {
     const { token } = await makeUserWithSession('frank');
-    const res = await PATCH(
-      patchReq(`bookkeeprr_session=${token}`, { channel: 'telegram' }),
-    );
+    const res = await PATCH(patchReq(`bookkeeprr_session=${token}`, { channel: 'telegram' }));
     expect(res.status).toBe(400);
   });
 
   it('returns 400 for unknown fields (strict parsing)', async () => {
     const { token } = await makeUserWithSession('grace');
-    const res = await PATCH(
-      patchReq(`bookkeeprr_session=${token}`, { unknownField: true }),
-    );
+    const res = await PATCH(patchReq(`bookkeeprr_session=${token}`, { unknownField: true }));
     expect(res.status).toBe(400);
   });
 
   it('persists changes visible via GET', async () => {
     const { token } = await makeUserWithSession('helen');
-    await PATCH(patchReq(`bookkeeprr_session=${token}`, { eventUpdateAvailable: true, channel: 'push' }));
+    await PATCH(
+      patchReq(`bookkeeprr_session=${token}`, { eventUpdateAvailable: true, channel: 'push' }),
+    );
     const getRes = await GET(getReq(`bookkeeprr_session=${token}`));
     const body = (await getRes.json()) as { prefs: Record<string, unknown> };
     expect(body.prefs.eventUpdateAvailable).toBe(true);

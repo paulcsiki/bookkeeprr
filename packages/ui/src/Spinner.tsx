@@ -8,7 +8,7 @@ export type SpinnerProps = {
 };
 
 /**
- * Spinner — see §15 Loading states in `docs/design/bookkeeprr-design-system.html`.
+ * Spinner.
  * Inline indicator for sub-300ms or unknown-shape waits; use `<Skeleton>` instead
  * when the target layout is known and the wait will exceed 300ms.
  */

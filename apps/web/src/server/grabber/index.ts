@@ -1,17 +1,16 @@
-import { getRelease, markReleaseRejected } from '@/server/db/releases';
+import { getRelease, markReleaseRejected, clearReleaseRejection } from '@/server/db/releases';
 import {
   insertDownload,
   listDownloadsByRelease,
-  getDownloadByQbtHash,
+  getDownloadByClientRef,
+  resetDownloadForRetry,
+  type DownloadClientKind,
+  type DownloadStatus,
 } from '@/server/db/downloads';
-import { qbtConnectionSetting, isQbtConfigured } from '@/server/db/settings/qbt';
-import {
-  addTorrent,
-  listTorrentsInCategory,
-  deleteTorrent,
-  QbittorrentError,
-} from '@/server/integrations/qbittorrent';
+import type { ReleaseRow } from '@/server/db/schema';
+import { getTorrentClient } from '@/server/torrent-clients';
 import { parseMagnetInfohash, resolveDownloadLink, parseTorrentBytes } from '@/lib/infohash';
+import { redactSecrets } from '@/server/util/redact-secrets';
 import { logger } from '@/server/logger';
 import { getSeries } from '@/server/db/series';
 import { getQbtCategory } from '@/server/content-type/paths';
@@ -19,9 +18,9 @@ import { notify } from '@/server/notifications';
 import { getIndexer, parseIndexerConfig } from '@/server/db/indexers';
 import type { IndexerKind, MamConfig } from '@/server/integrations/indexers/types';
 import { downloadMamTorrent } from '@/server/integrations/mam';
+import { isTorrentKind } from '@/server/db/settings/torrent-client';
 import { recordActivity } from '@/server/db/activity-events';
-
-const SAVE_PATH = '/media/downloads/incomplete';
+import { grabSuwayomiRelease } from './suwayomi';
 
 const HASH_POLL_ATTEMPTS = 10;
 const HASH_POLL_INTERVAL_MS = 500;
@@ -39,15 +38,21 @@ export type GrabError =
   | { code: 'not-found'; message: string }
   | { code: 'orphaned'; message: string }
   | { code: 'already-grabbed'; message: string; downloadId: number }
-  | { code: 'duplicate-grab'; message: string }
-  | { code: 'not-configured'; message: string }
+  | { code: 'duplicate-grab'; message: string; downloadId: number }
+  | { code: 'not-configured'; message: string; client?: DownloadClientKind }
   | { code: 'malformed-link'; message: string }
   | { code: 'qbt-add-failed'; message: string }
+  | { code: 'suwayomi-add-failed'; message: string }
+  | { code: 'suwayomi-not-linked'; message: string }
   | { code: 'download-link-failed'; message: string }
   | { code: 'qbt-not-visible'; message: string };
 
 export type GrabResult =
-  | { ok: true; result: { downloadId: number; qbtHash: string } }
+  | {
+      ok: true;
+      /** `qbtHash` is a deprecated alias of `clientRef`, kept for existing callers. */
+      result: { downloadId: number; clientRef: string; qbtHash: string };
+    }
   | { ok: false; error: GrabError };
 
 async function sleep(ms: number): Promise<void> {
@@ -101,7 +106,7 @@ export type PresetTorrent = { torrentFile: Uint8Array; infohash: string };
 
 /**
  * Guard against re-grabbing a torrent whose info-hash is already tracked by a
- * download row. The `downloads.qbt_hash` UNIQUE index makes a second insert for
+ * download row. The `downloads.client_ref` UNIQUE index makes a second insert for
  * the same hash throw — and the same physical torrent routinely appears as
  * multiple release rows (one per indexer), so a release rejected on indexer A
  * has un-rejected twins on indexers B/C pointing at the SAME torrent.
@@ -112,18 +117,20 @@ export type PresetTorrent = { torrentFile: Uint8Array; infohash: string };
  * rejection so the matcher/auto-grab excludes it pre-grab next cycle (no more
  * link re-fetches → no more indexer "grab" notifications).
  */
-async function checkHashDuplicate(
+export async function checkHashDuplicate(
   infohash: string,
   releaseId: number,
+  client: DownloadClientKind = 'qbittorrent',
 ): Promise<GrabResult | null> {
-  const dupe = await getDownloadByQbtHash(infohash);
+  const what = isTorrentKind(client) ? 'torrent' : `${client} item`;
+  const dupe = await getDownloadByClientRef(client, infohash);
   if (!dupe) return null;
   if (ACTIVE_DOWNLOAD_STATUSES.has(dupe.status)) {
     return {
       ok: false,
       error: {
         code: 'already-grabbed',
-        message: 'torrent already grabbed under another release',
+        message: `${what} already grabbed under another release`,
         downloadId: dupe.id,
       },
     };
@@ -143,15 +150,70 @@ async function checkHashDuplicate(
     ok: false,
     error: {
       code: 'duplicate-grab',
-      message: `torrent already tracked by download #${dupe.id} (${dupe.status})`,
+      message: `${what} already tracked by download #${dupe.id} (${dupe.status})`,
+      downloadId: dupe.id,
     },
   };
+}
+
+/**
+ * The existing download row to reuse for a re-grab of `ref`, or null when the
+ * ref is new or must not be retried. Only rows whose status is in `statuses`
+ * qualify, and never for a permanently rejected release (this one, or the one
+ * that owns the row). The `(client, client_ref)` unique index allows one row per
+ * ref, so re-grabbing the identical item has to go through its existing row.
+ */
+export async function reusableRowId(
+  client: DownloadClientKind,
+  ref: string,
+  release: ReleaseRow,
+  statuses: ReadonlySet<DownloadStatus>,
+): Promise<number | null> {
+  const existing = await getDownloadByClientRef(client, ref);
+  if (!existing || !statuses.has(existing.status) || release.rejectedAt) return null;
+  if (existing.releaseId !== release.id) {
+    const prev = await getRelease(existing.releaseId);
+    if (prev?.rejectedAt) return null;
+  }
+  return existing.id;
+}
+
+/**
+ * Torrent rows a re-grab may reuse: only rows a retry retired. A `failed` row
+ * (e.g. a stalled dead swarm) still blocks the identical torrent until it is
+ * retried, so auto-grab moves on to another candidate instead of re-adding it.
+ */
+const QBT_REUSABLE: ReadonlySet<DownloadStatus> = new Set(['superseded']);
+
+/** Terminal rows a forced grab of the SAME release may revive. */
+const FORCE_REUSABLE: ReadonlySet<DownloadStatus> = new Set(['failed', 'superseded']);
+
+export type GrabOptions = {
+  /**
+   * "Grab anyway": re-add a release whose only blocker is its own terminal
+   * (failed/superseded) download row, ignoring a permanent rejection. A row
+   * owned by a different release still answers `duplicate-grab`.
+   */
+  force?: boolean;
+};
+
+/** The release's own terminal row for `ref`, when a forced grab may reuse it. */
+export async function forcedRowId(
+  client: DownloadClientKind,
+  ref: string,
+  release: ReleaseRow,
+): Promise<number | null> {
+  const row = await getDownloadByClientRef(client, ref);
+  if (!row || row.releaseId !== release.id || !FORCE_REUSABLE.has(row.status)) return null;
+  return row.id;
 }
 
 export async function grabRelease(
   releaseId: number,
   presetTorrent?: PresetTorrent,
+  opts: GrabOptions = {},
 ): Promise<GrabResult> {
+  const force = opts.force === true;
   const log = logger().child({ component: 'grabber', releaseId });
   const release = await getRelease(releaseId);
   if (!release) {
@@ -165,6 +227,10 @@ export async function grabRelease(
     return { ok: false, error: { code: 'orphaned', message: 'series not found' } };
   }
   const indexerRow = await getIndexer(release.indexerId);
+  // Suwayomi releases are fetched by the Suwayomi download client, not qBit.
+  if (indexerRow && indexerRow.kind === 'suwayomi') {
+    return grabSuwayomiRelease(release, seriesRow, opts);
+  }
   const category = await getQbtCategory(seriesRow.contentType);
   const existing = await listDownloadsByRelease(releaseId);
   const active = existing.find((d) => ACTIVE_DOWNLOAD_STATUSES.has(d.status));
@@ -174,10 +240,14 @@ export async function grabRelease(
       error: { code: 'already-grabbed', message: 'already grabbed', downloadId: active.id },
     };
   }
-  const cfg = await qbtConnectionSetting.get();
-  if (!isQbtConfigured(cfg)) {
-    return { ok: false, error: { code: 'not-configured', message: 'qbittorrent not configured' } };
+  const client = await getTorrentClient();
+  if (!client) {
+    return {
+      ok: false,
+      error: { code: 'not-configured', message: 'no torrent client configured' },
+    };
   }
+  const kind: DownloadClientKind = client.kind;
   // The link must be addable by qBittorrent: a magnet or an http(s) torrent /
   // redirect URL. Anything else is genuinely malformed. A preset torrent skips
   // this — its bytes are the payload, the release link is informational only.
@@ -210,7 +280,7 @@ export async function grabRelease(
         ok: false,
         error: {
           code: 'download-link-failed',
-          message: `MAM download failed: ${(err as Error).message}`,
+          message: `MAM download failed: ${redactSecrets((err as Error).message)}`,
         },
       };
     }
@@ -218,7 +288,12 @@ export async function grabRelease(
   // Resolve what to actually hand qBittorrent (magnet, raw .torrent bytes, or the
   // URL) and the expected info-hash. A null hash means we couldn't resolve it
   // (rate-limit / flaky endpoint) — we then discover the hash by diffing.
-  const { url: addUrl, torrentFile, infohash: precomputed, resolveError } = effectivePreset
+  const {
+    url: addUrl,
+    torrentFile,
+    infohash: precomputed,
+    resolveError,
+  } = effectivePreset
     ? {
         url: undefined,
         torrentFile: effectivePreset.torrentFile,
@@ -228,33 +303,67 @@ export async function grabRelease(
     : await resolveForQbt(link);
   // When we know the hash up-front (magnet / resolved redirect / preset .torrent),
   // bail on a duplicate BEFORE re-adding the torrent to qBittorrent.
+  // A torrent retired by a retry is re-grabbed on its existing row.
+  let retryRowId: number | null = null;
   if (precomputed) {
-    const dup = await checkHashDuplicate(precomputed, releaseId);
-    if (dup) return dup;
+    retryRowId = await reusableRowId(kind, precomputed, release, QBT_REUSABLE);
+    if (retryRowId === null && force) retryRowId = await forcedRowId(kind, precomputed, release);
+    if (retryRowId === null) {
+      const dup = await checkHashDuplicate(precomputed, releaseId, kind);
+      if (dup) return dup;
+    }
   }
   let before = new Set<string>();
   if (!precomputed) {
     try {
-      const existing = await listTorrentsInCategory(cfg, category);
+      const existing = await client.listByCategory(category);
       before = new Set(existing.map((t) => t.hash.toLowerCase()));
     } catch {
       // best-effort; an empty snapshot just means the diff picks the newest add
     }
   }
 
-  try {
-    await addTorrent(cfg, {
-      url: addUrl,
-      torrentFile,
-      category,
-      // No qBit tags — matching/import keys off the category + info-hash, not tags.
-      tags: [],
-      savePath: SAVE_PATH,
-    });
-  } catch (err) {
-    const message = err instanceof QbittorrentError ? err.message : (err as Error).message;
-    log.warn({ err: message }, 'qbt add failed');
-    return { ok: false, error: { code: 'qbt-add-failed', message: `qbt add failed: ${message}` } };
+  // "Grab anyway" on a download whose torrent is still in the client (an errored
+  // torrent left alone, a stall whose removal failed): the client would refuse a
+  // second add of the same hash, so reuse the torrent it holds (and resume it).
+  const inClient = async (hash: string): Promise<boolean> => {
+    try {
+      const list = await client.listByCategory(category);
+      return list.some((t) => t.hash.toLowerCase() === hash.toLowerCase());
+    } catch {
+      return false;
+    }
+  };
+  let reused = false;
+  if (force && precomputed && retryRowId !== null && (await inClient(precomputed))) {
+    reused = true;
+    try {
+      await client.resume(precomputed);
+    } catch (err) {
+      log.warn({ err: (err as Error).message }, 'could not resume the existing torrent');
+    }
+  }
+
+  if (!reused) {
+    try {
+      await client.add({
+        url: addUrl,
+        torrentFile: torrentFile ? Buffer.from(torrentFile) : undefined,
+        category,
+      });
+    } catch (err) {
+      // Grab errors reach members (Activity, history): never echo credentials.
+      const message = redactSecrets((err as Error).message);
+      log.warn({ err: message, client: client.kind }, 'torrent add failed');
+      // A forced re-grab whose torrent turned out to be there already succeeded.
+      const there = force && precomputed && retryRowId !== null && (await inClient(precomputed));
+      if (!there) {
+        return {
+          ok: false,
+          error: { code: 'qbt-add-failed', message: `${client.label} add failed: ${message}` },
+        };
+      }
+    }
   }
 
   // Resolve the info-hash: confirm the precomputed one became visible, or pick
@@ -263,7 +372,7 @@ export async function grabRelease(
   let infohash: string | null = null;
   for (let i = 0; i < HASH_POLL_ATTEMPTS; i++) {
     try {
-      const list = await listTorrentsInCategory(cfg, category);
+      const list = await client.listByCategory(category);
       if (precomputed) {
         if (list.some((t) => t.hash.toLowerCase() === precomputed.toLowerCase())) {
           infohash = precomputed.toLowerCase();
@@ -272,7 +381,11 @@ export async function grabRelease(
       } else {
         const fresh = list.filter((t) => !before.has(t.hash.toLowerCase()));
         if (fresh.length > 0) {
-          fresh.sort((a, b) => (b.added_on ?? 0) - (a.added_on ?? 0));
+          // rTorrent's addedAt is its start time (null/0 while just added), so a
+          // missing value counts as newest.
+          const stamp = (t: { addedAt: number | null }): number =>
+            t.addedAt ? t.addedAt : Number.MAX_SAFE_INTEGER;
+          fresh.sort((a, b) => stamp(b) - stamp(a));
           infohash = fresh[0]!.hash.toLowerCase();
           break;
         }
@@ -290,29 +403,61 @@ export async function grabRelease(
     if (resolveError) {
       return {
         ok: false,
-        error: { code: 'download-link-failed', message: `download link failed: ${resolveError}` },
+        error: {
+          code: 'download-link-failed',
+          message: `download link failed: ${redactSecrets(resolveError)}`,
+        },
       };
     }
     return {
       ok: false,
-      error: { code: 'qbt-not-visible', message: 'qbt accepted add but torrent not visible' },
+      error: {
+        code: 'qbt-not-visible',
+        message: `${client.label} accepted add but torrent not visible`,
+      },
     };
   }
   // Hash discovered only after the add (category-diff path): re-check for a
   // duplicate now, and remove the torrent we just added so qBittorrent isn't
   // left holding a redundant copy of an already-tracked torrent.
   if (!precomputed) {
-    const dup = await checkHashDuplicate(infohash, releaseId);
+    retryRowId = await reusableRowId(kind, infohash, release, QBT_REUSABLE);
+    if (retryRowId === null && force) retryRowId = await forcedRowId(kind, infohash, release);
+  }
+  if (!precomputed && retryRowId === null) {
+    const dup = await checkHashDuplicate(infohash, releaseId, kind);
     if (dup) {
       try {
-        await deleteTorrent(cfg, infohash);
+        await client.remove(infohash, { deleteFiles: false });
       } catch (err) {
         log.warn({ err: (err as Error).message, infohash }, 'failed to remove duplicate torrent');
       }
       return dup;
     }
   }
-  const downloadId = await insertDownload({ releaseId, qbtHash: infohash, status: 'queued' });
+  let downloadId: number;
+  if (retryRowId !== null) {
+    await resetDownloadForRetry(retryRowId, releaseId);
+    downloadId = retryRowId;
+    log.info({ downloadId, infohash }, 'retrying torrent on its existing row');
+  } else {
+    try {
+      downloadId = await insertDownload({
+        releaseId,
+        client: kind,
+        clientRef: infohash,
+        status: 'queued',
+      });
+    } catch (err) {
+      // Another grab of the same torrent, or the adopt job listing the
+      // category right after our add, won the (client, client_ref) unique
+      // index. The torrent is tracked by that row; report it like any duplicate.
+      const raced = await checkHashDuplicate(infohash, releaseId, kind);
+      if (raced) return raced;
+      throw err;
+    }
+  }
+  if (force) await clearReleaseRejection(releaseId);
   try {
     await notify({
       kind: 'grab-success',
@@ -331,5 +476,5 @@ export async function grabRelease(
     seriesId: seriesRow.id,
     meta: { releaseId: release.id, title: release.title },
   });
-  return { ok: true, result: { downloadId, qbtHash: infohash } };
+  return { ok: true, result: { downloadId, clientRef: infohash, qbtHash: infohash } };
 }

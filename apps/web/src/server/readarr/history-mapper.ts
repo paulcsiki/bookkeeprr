@@ -1,6 +1,6 @@
 export type GrabbedJoinRow = {
   downloadId: number;
-  qbtHash: string;
+  clientRef: string;
   addedAt: Date;
   releaseTitle: string;
   seriesId: number;
@@ -13,12 +13,12 @@ export type ImportedJoinRow = {
   seriesId: number;
   volumeId: number | null;
   path: string;
-  qbtHash: string | null;
+  clientRef: string | null;
 };
 
 export type FailedJoinRow = {
   downloadId: number;
-  qbtHash: string;
+  clientRef: string;
   addedAt: Date;
   releaseTitle: string;
   seriesId: number;
@@ -45,7 +45,7 @@ export function downloadGrabbedToHistoryRecord(row: GrabbedJoinRow): ReadarrHist
     bookId: row.volumeId,
     sourceTitle: row.releaseTitle,
     date: row.addedAt.toISOString(),
-    downloadId: row.qbtHash,
+    downloadId: row.clientRef,
     data: {},
   };
 }
@@ -58,7 +58,7 @@ export function libraryFileImportedToHistoryRecord(row: ImportedJoinRow): Readar
     bookId: row.volumeId,
     sourceTitle: row.path,
     date: row.importedAt.toISOString(),
-    downloadId: row.qbtHash ?? '',
+    downloadId: row.clientRef ?? '',
     data: {},
   };
 }
@@ -71,7 +71,7 @@ export function downloadFailedToHistoryRecord(row: FailedJoinRow): ReadarrHistor
     bookId: row.volumeId,
     sourceTitle: row.releaseTitle,
     date: row.addedAt.toISOString(),
-    downloadId: row.qbtHash,
+    downloadId: row.clientRef,
     data: { message: row.error },
   };
 }

@@ -1,18 +1,27 @@
-import { PageHeader } from '@/components/shell/PageHeader';
+import { redirect } from 'next/navigation';
+import { getActor } from '@/server/auth/get-actor';
+import { Cards, MemberReadOnly, PageHead } from '@/components/settings/ui';
 import { AudiobookshelfCard } from './AudiobookshelfCard';
 import { CalibreCard } from './CalibreCard';
 
 export const dynamic = 'force-dynamic';
 
-export default function LibrarySyncSettingsPage(): React.JSX.Element {
+export default async function LibrarySyncSettingsPage(): Promise<React.JSX.Element> {
+  const actor = await getActor();
+  if (actor === null) redirect('/login?next=/settings/library-sync');
+  const isAdmin = actor.role === 'admin';
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Library Sync"
-        subtitle="After bookkeeprr imports a new file, ping your downstream player so it rescans and picks up the new content automatically."
+    <>
+      <PageHead
+        title="Library sync"
+        desc="After an import, tell your reading apps to rescan so new books show up right away."
       />
-      <AudiobookshelfCard />
-      <CalibreCard />
-    </div>
+      <MemberReadOnly readOnly={!isAdmin}>
+        <Cards>
+          <AudiobookshelfCard />
+          <CalibreCard />
+        </Cards>
+      </MemberReadOnly>
+    </>
   );
 }

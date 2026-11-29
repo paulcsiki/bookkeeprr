@@ -3,10 +3,11 @@ import { useAuth } from '@/auth/AuthContext';
 import { createApiClient } from '@/api/client';
 import { StorageSettings } from '@/api/schemas/library';
 
-export function useStorage() {
+/** `enabled` false skips the admin-only fetch (a member's read-only pages). */
+export function useStorage(enabled = true) {
   const { state, signOut } = useAuth();
   return useQuery({
-    enabled: state.status === 'authenticated',
+    enabled: enabled && state.status === 'authenticated',
     queryKey: ['storage'],
     queryFn: async () => {
       if (state.status !== 'authenticated') throw new Error('unauthenticated');

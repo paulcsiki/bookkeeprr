@@ -10,7 +10,11 @@ import {
 afterEach(() => __resetTorznabForTests());
 
 function resp(status: number, text: string) {
-  return Promise.resolve({ ok: status >= 200 && status < 300, status, text: () => Promise.resolve(text) });
+  return Promise.resolve({
+    ok: status >= 200 && status < 300,
+    status,
+    text: () => Promise.resolve(text),
+  });
 }
 
 const SEARCH_XML = `<rss><channel>
@@ -31,8 +35,16 @@ const SEARCH_XML = `<rss><channel>
 describe('searchTorznab', () => {
   it('maps item attrs to an IndexerResult', async () => {
     let url = '';
-    __setTorznabFetcherForTests((u) => { url = u; return resp(200, SEARCH_XML); });
-    const items = await searchTorznab({ url: 'http://prowlarr/1/api', apiKey: 'KEY', q: 'atomic habits', cat: '7020,8000' });
+    __setTorznabFetcherForTests((u) => {
+      url = u;
+      return resp(200, SEARCH_XML);
+    });
+    const items = await searchTorznab({
+      url: 'http://prowlarr/1/api',
+      apiKey: 'KEY',
+      q: 'atomic habits',
+      cat: '7020,8000',
+    });
     expect(url).toContain('t=search');
     expect(url).toContain('apikey=KEY');
     expect(url).toContain('cat=7020%2C8000');
@@ -61,17 +73,23 @@ describe('searchTorznab', () => {
 
   it('returns [] when channel has no items', async () => {
     __setTorznabFetcherForTests(() => resp(200, `<rss><channel></channel></rss>`));
-    expect(await searchTorznab({ url: 'http://x/api', apiKey: 'K', q: 'x', cat: '7020' })).toEqual([]);
+    expect(await searchTorznab({ url: 'http://x/api', apiKey: 'K', q: 'x', cat: '7020' })).toEqual(
+      [],
+    );
   });
 
   it('throws auth error on 401', async () => {
     __setTorznabFetcherForTests(() => resp(401, ''));
-    await expect(searchTorznab({ url: 'http://x/api', apiKey: 'bad', q: 'x', cat: '7020' })).rejects.toBeInstanceOf(TorznabError);
+    await expect(
+      searchTorznab({ url: 'http://x/api', apiKey: 'bad', q: 'x', cat: '7020' }),
+    ).rejects.toBeInstanceOf(TorznabError);
   });
 
   it('throws on malformed XML', async () => {
     __setTorznabFetcherForTests(() => resp(200, 'not xml <'));
-    await expect(searchTorznab({ url: 'http://x/api', apiKey: 'K', q: 'x', cat: '7020' })).rejects.toBeInstanceOf(TorznabError);
+    await expect(
+      searchTorznab({ url: 'http://x/api', apiKey: 'K', q: 'x', cat: '7020' }),
+    ).rejects.toBeInstanceOf(TorznabError);
   });
 });
 
@@ -82,7 +100,10 @@ describe('fetchTorznabCaps', () => {
       <category id="3000" name="Audio"><subcat id="3030" name="Audiobook"/></category>
     </categories></caps>`;
     let url = '';
-    __setTorznabFetcherForTests((u) => { url = u; return resp(200, xml); });
+    __setTorznabFetcherForTests((u) => {
+      url = u;
+      return resp(200, xml);
+    });
     const caps = await fetchTorznabCaps({ url: 'http://x/api', apiKey: 'K' });
     expect(url).toContain('t=caps');
     expect(caps.categories.map((c) => c.id)).toEqual(['7000', '3000']);
@@ -94,7 +115,12 @@ describe('TorznabError envelope (HTTP 200 with <error> body)', () => {
   it('rejects with code=auth when Prowlarr returns code 100 (wrong credentials)', async () => {
     const xml = `<?xml version="1.0"?><error code="100" description="Incorrect user credentials"/>`;
     __setTorznabFetcherForTests(() => resp(200, xml));
-    const err = await searchTorznab({ url: 'http://x/api', apiKey: 'bad', q: 'x', cat: '7020' }).catch((e) => e);
+    const err = await searchTorznab({
+      url: 'http://x/api',
+      apiKey: 'bad',
+      q: 'x',
+      cat: '7020',
+    }).catch((e) => e);
     expect(err).toBeInstanceOf(TorznabError);
     expect((err as TorznabError).code).toBe('auth');
     expect((err as TorznabError).message).toContain('Incorrect user credentials');
@@ -103,7 +129,12 @@ describe('TorznabError envelope (HTTP 200 with <error> body)', () => {
   it('rejects with code=auth when code is 101 (invalid apikey format)', async () => {
     const xml = `<?xml version="1.0"?><error code="101" description="Invalid API key format"/>`;
     __setTorznabFetcherForTests(() => resp(200, xml));
-    const err = await searchTorznab({ url: 'http://x/api', apiKey: 'bad', q: 'x', cat: '7020' }).catch((e) => e);
+    const err = await searchTorznab({
+      url: 'http://x/api',
+      apiKey: 'bad',
+      q: 'x',
+      cat: '7020',
+    }).catch((e) => e);
     expect(err).toBeInstanceOf(TorznabError);
     expect((err as TorznabError).code).toBe('auth');
   });
@@ -111,7 +142,12 @@ describe('TorznabError envelope (HTTP 200 with <error> body)', () => {
   it('rejects with code=http for non-auth torznab error codes (e.g. 200)', async () => {
     const xml = `<?xml version="1.0"?><error code="200" description="Missing parameter"/>`;
     __setTorznabFetcherForTests(() => resp(200, xml));
-    const err = await searchTorznab({ url: 'http://x/api', apiKey: 'K', q: 'x', cat: '7020' }).catch((e) => e);
+    const err = await searchTorznab({
+      url: 'http://x/api',
+      apiKey: 'K',
+      q: 'x',
+      cat: '7020',
+    }).catch((e) => e);
     expect(err).toBeInstanceOf(TorznabError);
     expect((err as TorznabError).code).toBe('http');
     expect((err as TorznabError).message).toContain('200');
@@ -126,7 +162,12 @@ describe('URL building robust to existing query string', () => {
       capturedUrl = u;
       return resp(200, '<rss><channel></channel></rss>');
     });
-    await searchTorznab({ url: 'http://prowlarr:9696/1/api?existing=1', apiKey: 'KEY', q: 'test', cat: '7020' });
+    await searchTorznab({
+      url: 'http://prowlarr:9696/1/api?existing=1',
+      apiKey: 'KEY',
+      q: 'test',
+      cat: '7020',
+    });
     expect(capturedUrl.split('?')).toHaveLength(2); // exactly one ?
     expect(capturedUrl).toContain('t=search');
     expect(capturedUrl).toContain('apikey=KEY');

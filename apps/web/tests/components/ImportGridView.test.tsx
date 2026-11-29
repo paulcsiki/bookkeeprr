@@ -34,11 +34,7 @@ vi.mock('@/components/ui/select', () => ({
     value?: string;
     [k: string]: unknown;
   }) => (
-    <select
-      value={value ?? ''}
-      onChange={(e) => onValueChange?.(e.target.value)}
-      {...rest}
-    >
+    <select value={value ?? ''} onChange={(e) => onValueChange?.(e.target.value)} {...rest}>
       {children}
     </select>
   ),
@@ -47,13 +43,9 @@ vi.mock('@/components/ui/select', () => ({
   SelectTrigger: () => null,
   SelectValue: () => null,
   SelectContent: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  SelectItem: ({
-    value,
-    children,
-  }: {
-    value: string;
-    children: React.ReactNode;
-  }) => <option value={value}>{children}</option>,
+  SelectItem: ({ value, children }: { value: string; children: React.ReactNode }) => (
+    <option value={value}>{children}</option>
+  ),
 }));
 
 // ── Radix Checkbox → native <input type="checkbox"> for jsdom testability ────
@@ -237,17 +229,12 @@ describe('ImportGridView', () => {
     fireEvent.change(bulkSelect, { target: { value: '2' } });
 
     // Click the Import button (should show "Import 2 items")
-    const importBtn = await waitFor(() =>
-      screen.getByRole('button', { name: /Import 2 items/i }),
-    );
+    const importBtn = await waitFor(() => screen.getByRole('button', { name: /Import 2 items/i }));
     fireEvent.click(importBtn);
 
     // Verify the API call has both rows with qualityProfileId=2
     await waitFor(() => {
-      const calls = (apiFetch as ReturnType<typeof vi.fn>).mock.calls as [
-        string,
-        RequestInit?,
-      ][];
+      const calls = (apiFetch as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit?][];
       const adoptCall = calls.find(
         ([url, opts]) => url === '/api/library/import' && opts?.method === 'POST',
       );
@@ -288,10 +275,7 @@ describe('ImportGridView', () => {
 
     // Verify only ITEM_1 is in the payload
     await waitFor(() => {
-      const calls = (apiFetch as ReturnType<typeof vi.fn>).mock.calls as [
-        string,
-        RequestInit?,
-      ][];
+      const calls = (apiFetch as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit?][];
       const adoptCall = calls.find(
         ([url, opts]) => url === '/api/library/import' && opts?.method === 'POST',
       );
@@ -355,7 +339,8 @@ describe('ImportGridView', () => {
       expect(
         calls.some(
           ([url]) =>
-            url === `/api/discover/search?q=${encodeURIComponent('the stand')}&contentType=audiobook`,
+            url ===
+            `/api/discover/search?q=${encodeURIComponent('the stand')}&contentType=audiobook`,
         ),
       ).toBe(true);
     });
@@ -370,10 +355,7 @@ describe('ImportGridView', () => {
     fireEvent.click(importBtn);
 
     await waitFor(() => {
-      const calls = (apiFetch as ReturnType<typeof vi.fn>).mock.calls as [
-        string,
-        RequestInit?,
-      ][];
+      const calls = (apiFetch as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit?][];
       const adoptCall = calls.find(
         ([url, opts]) => url === '/api/library/import' && opts?.method === 'POST',
       );
@@ -405,17 +387,12 @@ describe('ImportGridView', () => {
     fireEvent.change(bulkSelect, { target: { value: '2' } });
 
     // Import (only ITEM_1 is checked)
-    const importBtn = await waitFor(() =>
-      screen.getByRole('button', { name: /Import 1 item$/i }),
-    );
+    const importBtn = await waitFor(() => screen.getByRole('button', { name: /Import 1 item$/i }));
     fireEvent.click(importBtn);
 
     // Verify only ITEM_1 is imported with qualityProfileId=2
     await waitFor(() => {
-      const calls = (apiFetch as ReturnType<typeof vi.fn>).mock.calls as [
-        string,
-        RequestInit?,
-      ][];
+      const calls = (apiFetch as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit?][];
       const adoptCall = calls.find(
         ([url, opts]) => url === '/api/library/import' && opts?.method === 'POST',
       );
@@ -426,6 +403,40 @@ describe('ImportGridView', () => {
       expect(body.rows).toHaveLength(1);
       expect(body.rows[0]?.qualityProfileId).toBe(2);
       expect(body.rows[0]?.match.sourceId).toBe('OL001W');
+    });
+  });
+
+  it('scans a folder typed into the folder box', async () => {
+    renderGrid();
+    await waitFor(() => expect(screen.getByText('The First Book')).toBeTruthy());
+    fireEvent.change(screen.getByLabelText('Folder to scan'), {
+      target: { value: '/downloads/old' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Scan' }));
+    await waitFor(() => {
+      const calls = (apiFetch as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit?][];
+      const folderScan = calls.find(
+        ([u, init]) => u === '/api/library/import/scan' && typeof init?.body === 'string',
+      );
+      expect(folderScan).toBeDefined();
+      expect(JSON.parse(folderScan![1]!.body as string)).toEqual({ path: '/downloads/old' });
+    });
+  });
+
+  it('sends the mirror-folders choice with each import row (off by default)', async () => {
+    renderGrid();
+    await waitFor(() => expect(screen.getByText('The First Book')).toBeTruthy());
+    const mirror = screen.getByRole('switch', { name: 'Mirror folders as groups' });
+    expect(mirror.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(mirror);
+    expect(mirror.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: /^Import \d+ item/ }));
+    await waitFor(() => {
+      const calls = (apiFetch as ReturnType<typeof vi.fn>).mock.calls as [string, RequestInit?][];
+      const adopt = calls.find(([u]) => u === '/api/library/import');
+      expect(adopt).toBeDefined();
+      const body = JSON.parse(adopt![1]!.body as string) as { rows: { structure: string }[] };
+      expect(body.rows.every((r) => r.structure === 'mirror')).toBe(true);
     });
   });
 });

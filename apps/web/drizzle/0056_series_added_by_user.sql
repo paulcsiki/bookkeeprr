@@ -1,0 +1,1 @@
+ALTER TABLE `series` ADD `added_by_user_id` integer REFERENCES users(id) ON DELETE SET NULL;

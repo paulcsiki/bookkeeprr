@@ -1,146 +1,98 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Switch } from '@/components/ui/switch';
+import { Smartphone } from 'lucide-react';
 import { apiFetch } from '@/lib/api-fetch';
-import { cn } from '@/lib/utils';
+import { CLOUD_FEATURES_ENABLED } from '@/lib/features';
+import { Card, PageHead, Row, Toggle } from './ui';
 
-type Channel = 'email' | 'push' | 'webhook';
-
-type Prefs = {
-  eventGrabSuccess: boolean;
-  eventImportSuccess: boolean;
-  eventFailure: boolean;
-  eventUpdateAvailable: boolean;
-  channel: Channel;
+type PushPrefs = {
+  pushGrabSuccess: boolean;
+  pushImportSuccess: boolean;
+  pushFailure: boolean;
+  pushUpdateAvailable: boolean;
 };
 
-const CHANNELS: Array<{ value: Channel; label: string }> = [
-  { value: 'email', label: 'Email' },
-  { value: 'push', label: 'Push' },
-  { value: 'webhook', label: 'Webhook' },
+const ROWS: Array<{ k: keyof PushPrefs; label: string; help: string }> = [
+  {
+    k: 'pushGrabSuccess',
+    label: 'Release grabbed',
+    help: 'A download was sent to the torrent client.',
+  },
+  { k: 'pushImportSuccess', label: 'Import finished', help: 'New files landed in the library.' },
+  { k: 'pushFailure', label: 'Something failed', help: 'A grab or an import did not work.' },
+  { k: 'pushUpdateAvailable', label: 'Update available', help: 'A new server version is out.' },
 ];
 
-const EVENT_ROWS: Array<{ key: keyof Omit<Prefs, 'channel'>; label: string; sub: string }> = [
-  { key: 'eventGrabSuccess', label: 'Grab completed', sub: 'When a torrent finishes downloading' },
-  {
-    key: 'eventImportSuccess',
-    label: 'Import completed',
-    sub: 'When a file is successfully imported to the library',
-  },
-  {
-    key: 'eventFailure',
-    label: 'Grab failed',
-    sub: 'When a grab or import encounters an error',
-  },
-  {
-    key: 'eventUpdateAvailable',
-    label: 'Weekly digest',
-    sub: 'Periodic update on new volume availability',
-  },
-];
-
-async function patchPrefs(patch: Partial<Prefs>): Promise<Prefs> {
-  const r = await apiFetch('/api/auth/me/notifications', {
-    method: 'PATCH',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(patch),
-  });
-  if (!r.ok) {
-    const body = (await r.json().catch(() => ({}))) as { message?: string };
-    throw new Error(body.message ?? 'Failed to update preferences');
-  }
-  const body = (await r.json()) as { prefs: Prefs };
-  return body.prefs;
-}
-
+/**
+ * Account > Notifications: which events push to the mobile app on your paired
+ * phones. Your own choice, separate from the server's Discord / Apprise
+ * messages that admins set up in Settings > Notifications.
+ */
 export function NotificationsSection(): React.JSX.Element {
-  const [prefs, setPrefs] = useState<Prefs | null>(null);
-  const [loading, setLoading] = useState(true);
+  const qc = useQueryClient();
+  const prefs = useQuery({
+    queryKey: ['me-notifications'],
+    queryFn: async (): Promise<PushPrefs> => {
+      const r = await apiFetch('/api/auth/me/notifications');
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const body = (await r.json()) as { prefs: PushPrefs };
+      return body.prefs;
+    },
+  });
 
-  useEffect(() => {
-    apiFetch('/api/auth/me/notifications')
-      .then((r) => r.json() as Promise<{ prefs: Prefs }>)
-      .then((j) => setPrefs(j.prefs))
-      .catch(() => toast.error('Could not load notification preferences'))
-      .finally(() => setLoading(false));
-  }, []);
-
-  async function toggle(key: keyof Omit<Prefs, 'channel'>): Promise<void> {
-    if (!prefs) return;
-    const next = !prefs[key];
-    const optimistic = { ...prefs, [key]: next };
-    setPrefs(optimistic);
-    try {
-      const updated = await patchPrefs({ [key]: next });
-      setPrefs(updated);
-    } catch (err) {
-      setPrefs(prefs);
-      toast.error(err instanceof Error ? err.message : 'Failed to update');
-    }
-  }
-
-  async function setChannel(channel: Channel): Promise<void> {
-    if (!prefs) return;
-    const optimistic = { ...prefs, channel };
-    setPrefs(optimistic);
-    try {
-      const updated = await patchPrefs({ channel });
-      setPrefs(updated);
-    } catch (err) {
-      setPrefs(prefs);
-      toast.error(err instanceof Error ? err.message : 'Failed to update');
-    }
-  }
+  const save = useMutation({
+    mutationFn: async (patch: Partial<PushPrefs>): Promise<PushPrefs> => {
+      const r = await apiFetch('/api/auth/me/notifications', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (!r.ok) throw new Error('Could not save the setting');
+      const body = (await r.json()) as { prefs: PushPrefs };
+      return body.prefs;
+    },
+    onSuccess: (next) => qc.setQueryData(['me-notifications'], next),
+    onError: (err: Error) => toast.error(err.message),
+  });
 
   return (
     <>
-      {loading ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
-      ) : !prefs ? null : (
-        <div className="space-y-5">
-          <div className="divide-y divide-border rounded-md border border-border">
-            {EVENT_ROWS.map(({ key, label, sub }) => (
-              <div key={key} className="flex items-center justify-between gap-4 px-4 py-3">
-                <div>
-                  <div className="text-sm font-medium text-foreground">{label}</div>
-                  <div className="mt-0.5 text-xs text-muted-foreground">{sub}</div>
-                </div>
-                <Switch
-                  checked={prefs[key]}
-                  onCheckedChange={() => void toggle(key)}
-                  aria-label={label}
+      <PageHead
+        title="Notifications"
+        desc="What the mobile app tells you about on your paired phones. Discord and Apprise messages are set up by an admin in Settings."
+      />
+      <Card
+        title="Push to my phones"
+        icon={Smartphone}
+        desc={
+          CLOUD_FEATURES_ENABLED
+            ? 'Sent to every phone signed in to the mobile app with notifications allowed.'
+            : "Push needs the server's cloud connection, which is not available yet. Your choices are saved and apply once it is."
+        }
+      >
+        {prefs.isLoading ? (
+          <p className="px-5 py-4 text-sm text-muted-foreground">Loading...</p>
+        ) : prefs.isError || prefs.data === undefined ? (
+          <p className="px-5 py-4 text-sm text-[var(--color-err)]">
+            Could not load your notification settings.
+          </p>
+        ) : (
+          ROWS.map((row) => (
+            <Row key={row.k} label={row.label} help={row.help}>
+              <div className="flex md:justify-end">
+                <Toggle
+                  label={row.label}
+                  on={prefs.data[row.k]}
+                  disabled={save.isPending}
+                  onChange={(v) => save.mutate({ [row.k]: v })}
                 />
               </div>
-            ))}
-          </div>
-
-          {/* Channel segmented control */}
-          <div>
-            <div className="mb-2 text-xs font-medium text-muted-foreground">
-              Delivery channel
-            </div>
-            <div className="flex gap-1 rounded-md border border-border p-0.5">
-              {CHANNELS.map(({ value, label }) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => void setChannel(value)}
-                  className={cn(
-                    'flex-1 rounded px-3 py-1.5 text-xs font-medium transition-colors',
-                    prefs.channel === value
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+            </Row>
+          ))
+        )}
+      </Card>
     </>
   );
 }

@@ -3,6 +3,7 @@ import { OidcTestBody as Body } from '@/server/openapi/schemas/auth';
 import { allowInsecureRequests } from 'openid-client';
 import * as oidc from '@/server/auth/oidc/openid-client';
 import { requireAdmin } from '@/server/auth/require-admin';
+import { ownCredentialRefusal } from '@/server/auth/session-middleware';
 import { oidcConfigSetting } from '@/server/db/settings/oidc';
 
 export const dynamic = 'force-dynamic';
@@ -15,6 +16,13 @@ const MASK = '••••••••';
 export async function POST(req: Request): Promise<NextResponse> {
   const ctx = await requireAdmin(req);
   if ('status' in ctx) return NextResponse.json({ message: ctx.message }, { status: ctx.status });
+  // Who can sign in is changed only by the admin's own sign-in: a personal API
+  // key or an AI agent must not be able to open (or close) a way in.
+  const refused = ownCredentialRefusal(
+    ctx.auth,
+    'Single sign-on settings can only be tested while signed in, not with an API key or agent.',
+  );
+  if (refused !== null) return refused;
   let raw: unknown;
   try {
     raw = await req.json();

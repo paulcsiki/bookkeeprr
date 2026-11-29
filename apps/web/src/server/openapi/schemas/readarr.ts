@@ -283,9 +283,11 @@ export const ReadarrQueueRecord = z.object({
   trackedDownloadStatus: z.enum(['ok', 'warning', 'error']),
   trackedDownloadState: z.enum(['downloading', 'importing', 'imported', 'downloadFailed']),
   statusMessages: z.array(z.object({ title: z.string(), messages: z.array(z.string()) })),
-  downloadId: z.string().describe('qBittorrent torrent hash.'),
-  protocol: z.literal('torrent'),
-  downloadClient: z.literal('qBittorrent'),
+  downloadId: z
+    .string()
+    .describe('Client reference: torrent hash, or `mangaId:chapterId` for Suwayomi.'),
+  protocol: z.enum(['torrent', 'unknown']),
+  downloadClient: z.enum(['qBittorrent', 'rTorrent', 'Suwayomi']),
   indexer: z.string(),
   outputPath: z.string(),
   errorMessage: z.string().nullable(),
@@ -314,7 +316,9 @@ export const ReadarrHistoryRecord = z.object({
   bookId: z.number().int().nullable(),
   sourceTitle: z.string().describe('Release title; the file path for imports.'),
   date: z.string().describe('ISO timestamp.'),
-  downloadId: z.string().describe('qBittorrent torrent hash ("" when unknown).'),
+  downloadId: z
+    .string()
+    .describe('Client reference: torrent hash or Suwayomi `mangaId:chapterId` ("" when unknown).'),
   data: z.record(z.string(), z.unknown()),
 });
 

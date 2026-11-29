@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/server/auth/require-admin';
-import { oidcConfigSetting } from '@/server/db/settings/oidc';
+import { oidcConfigSetting, localLoginDisabledFor } from '@/server/db/settings/oidc';
 import { forwardAuthConfigSetting } from '@/server/db/settings/forward-auth';
 
 export const dynamic = 'force-dynamic';
@@ -25,11 +25,17 @@ export async function GET(req: Request): Promise<NextResponse> {
   const oidc = await oidcConfigSetting.get();
   const fwd = await forwardAuthConfigSetting.get();
 
+  // SSO only (effective value: also needs OIDC configured and no break-glass
+  // env override) turns password sign-in off.
+  const localOff = localLoginDisabledFor(oidc);
+
   const modes = [
     {
       kind: 'local' as const,
-      enabled: true,
-      summary: 'Username + password · always available',
+      enabled: !localOff,
+      summary: localOff
+        ? 'Turned off · single sign-on only'
+        : 'Username + password · always available',
     },
     {
       kind: 'oidc' as const,

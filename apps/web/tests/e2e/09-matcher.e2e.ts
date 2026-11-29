@@ -107,26 +107,29 @@ test.describe('Matcher settings', () => {
     await bobCtx.close();
   });
 
-  test('Page renders for admin and redirects non-admin to /settings', async ({ browser, page }) => {
+  test('Page renders for admin and redirects non-admin to their settings home', async ({
+    browser,
+    page,
+  }) => {
     await signIn(page, 'admin', 'hunter22');
-    await page.goto('/settings/matcher');
-    await expect(page).toHaveURL(/\/settings\/matcher$/);
-    await expect(page.getByText('Scoring weights', { exact: true })).toBeVisible();
-    await expect(page.getByText('Adult content filter', { exact: true })).toBeVisible();
+    await page.goto('/settings/matching');
+    await expect(page).toHaveURL(/\/settings\/matching$/);
+    await expect(page.getByRole('heading', { name: 'Scoring', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Adult content', exact: true })).toBeVisible();
 
     const bobCtx = await browser.newContext();
     const bobPage = await bobCtx.newPage();
     await signIn(bobPage, 'bob', 'hunter22');
-    await bobPage.goto('/settings/matcher');
-    await expect(bobPage).toHaveURL(/\/settings\/?$/);
+    await bobPage.goto('/settings/matching');
+    await expect(bobPage).toHaveURL(/\/settings\/naming$/);
     await bobCtx.close();
   });
 
   test('UI Save round-trip on the Weights card', async ({ page }) => {
     await signIn(page, 'admin', 'hunter22');
-    await page.goto('/settings/matcher');
+    await page.goto('/settings/matching');
     await page.locator('#mw-seeders').fill('9');
-    await page.getByRole('button', { name: /^Save weights$/i }).click();
+    await page.getByRole('button', { name: /^Save changes$/i }).click();
     await expect(page.getByText(/Saved weights settings/i)).toBeVisible({ timeout: 10_000 });
     await page.reload();
     await expect(page.locator('#mw-seeders')).toHaveValue('9');

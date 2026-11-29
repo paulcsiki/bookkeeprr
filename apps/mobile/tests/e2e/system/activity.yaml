@@ -7,15 +7,26 @@ env:
 # Android and flakes iOS (see library-list.yaml / calendar.yaml).
 - runFlow: { file: ../onboarding/connected.yaml }
 - tapOn: { id: 'btn-go-library' }
-# Wait for the library grid to commit, then open Activity by its tab testID —
-# the same device-proven idiom as activity-superseded.yaml.
+# Wait for the library grid to commit, then open Activity from the Home
+# header (same idiom as activity-superseded.yaml).
 - assertVisible: { id: 'screen-library-grid' }
-- assertVisible: { id: 'tab-activity' }
-- tapOn: { id: 'tab-activity' }
+# Activity is not a tab: it is the Activity button in the Home header.
+- tapOn:
+    id: 'tab-home'
+    repeat: 2
+- extendedWaitUntil:
+    visible: { id: 'home-activity-button' }
+    timeout: 10000
+- tapOn: { id: 'home-activity-button' }
 - assertVisible: { id: 'screen-activity' }
 - assertVisible: { id: 'tab-downloading' }
 - assertVisible: { id: 'queue-row-1' }
 - tapOn: { id: 'tab-history' }
 - assertVisible: { id: 'history-row-5' }
 - tapOn: { id: 'tab-blocked' }
-- assertVisible: { id: 'history-row-6' }
+# Blocked rows sit in failure-kind groups under the banner; Berserk (an import
+# problem) is the last group, below the fold on phones.
+- scrollUntilVisible:
+    element: { id: 'history-row-6' }
+    direction: DOWN
+    centerElement: true

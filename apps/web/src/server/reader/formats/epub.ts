@@ -1,5 +1,6 @@
 import { stat } from 'node:fs/promises';
-import { listEntries, readEntry } from './zip';
+import { decodeXmlAttr, epubEntryPath } from '@bookkeeprr/logic';
+import { listEntries, listEntrySizes, readEntry } from './zip';
 
 /**
  * EPUB adapter built on the pure-Node zip reader.
@@ -14,7 +15,7 @@ import { listEntries, readEntry } from './zip';
  */
 
 export type EpubSpineItem = { idx: number; href: string; id?: string; mediaType?: string };
-export type EpubTocEntry = { label: string; href: string; spineIdx?: number };
+export type EpubTocEntry = { label: string; href: string; spineIdx?: number; depth: number };
 export type EpubManifest = { opfDir: string; spine: EpubSpineItem[]; toc: EpubTocEntry[] };
 
 interface ManifestItem {
@@ -39,7 +40,7 @@ function NS_RE(name: string): RegExp {
 function attr(tag: string, name: string): string | undefined {
   const m = tag.match(new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, 'i'));
   if (!m) return undefined;
-  return m[2] !== undefined ? m[2] : m[3];
+  return decodeXmlAttr(m[2] !== undefined ? m[2] : m[3]!);
 }
 
 /** Directory portion of a zip entry path ('' when at the root). */
@@ -48,16 +49,9 @@ function dirOf(path: string): string {
   return i === -1 ? '' : path.slice(0, i);
 }
 
-/** Join opfDir + relative href into a zip entry name, normalizing `./` and `../`. */
+/** Join opfDir + relative href into a zip entry name (percent-decoded, `./` and `../` resolved). */
 function joinEntry(opfDir: string, href: string): string {
-  const raw = opfDir ? `${opfDir}/${href}` : href;
-  const parts: string[] = [];
-  for (const seg of raw.split('/')) {
-    if (seg === '' || seg === '.') continue;
-    if (seg === '..') parts.pop();
-    else parts.push(seg);
-  }
-  return parts.join('/');
+  return epubEntryPath(opfDir, href);
 }
 
 /** Strip a `#fragment` from an href. */
@@ -95,7 +89,11 @@ export async function parseEpub(path: string): Promise<EpubManifest> {
     const id = attr(tag, 'id');
     const href = attr(tag, 'href');
     if (!id || !href) continue;
-    manifest.set(id, { href, mediaType: attr(tag, 'media-type'), properties: attr(tag, 'properties') });
+    manifest.set(id, {
+      href,
+      mediaType: attr(tag, 'media-type'),
+      properties: attr(tag, 'properties'),
+    });
   }
 
   const spine: EpubSpineItem[] = [];
@@ -128,51 +126,115 @@ async function parseToc(
   if (navItem) {
     const navXml = (await readEntry(path, joinEntry(opfDir, navItem.href))).toString('utf8');
     const navDir = dirOf(joinEntry(opfDir, navItem.href));
-    // Prefer the <nav epub:type="toc">; otherwise the first <nav>.
-    const navBlock =
-      navXml.match(/<nav\b[^>]*epub:type\s*=\s*["']toc["'][^>]*>([\s\S]*?)<\/nav>/i)?.[1] ??
-      navXml.match(/<nav\b[^>]*>([\s\S]*?)<\/nav>/i)?.[1];
-    if (navBlock) {
-      const entries: EpubTocEntry[] = [];
-      for (const a of navBlock.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/gi)) {
-        const href = attr(a[0]!, 'href');
-        if (!href) continue;
-        const label = decodeXmlText(a[1]!.replace(/<[^>]*>/g, ''));
-        // nav hrefs are relative to the nav document's directory.
-        const entryName = joinEntry(navDir, stripFragment(href));
-        const spineIdx = spine.findIndex((s) => joinEntry(opfDir, s.href) === entryName);
-        entries.push({ label, href, spineIdx: spineIdx === -1 ? undefined : spineIdx });
-      }
-      return entries;
-    }
+    const entries = parseNavToc(navXml, navDir, opfDir, spine);
+    if (entries !== null) return entries;
   }
 
   // EPUB2 NCX fallback.
-  const ncxItem = [...manifest.values()].find(
-    (it) => it.mediaType === 'application/x-dtbncx+xml',
-  );
+  const ncxItem = [...manifest.values()].find((it) => it.mediaType === 'application/x-dtbncx+xml');
   if (ncxItem) {
     const ncxXml = (await readEntry(path, joinEntry(opfDir, ncxItem.href))).toString('utf8');
     const ncxDir = dirOf(joinEntry(opfDir, ncxItem.href));
-    const entries: EpubTocEntry[] = [];
-    for (const np of ncxXml.matchAll(/<navPoint\b[^>]*>([\s\S]*?)<\/navPoint>/gi)) {
-      const inner = np[1]!;
-      const label = decodeXmlText(
-        (inner.match(/<navLabel\b[^>]*>[\s\S]*?<text\b[^>]*>([\s\S]*?)<\/text>/i)?.[1] ?? '').replace(
-          /<[^>]*>/g,
-          '',
-        ),
-      );
-      const src = attr(inner.match(/<content\b[^>]*\/?>/i)?.[0] ?? '', 'src');
-      if (!src) continue;
-      const entryName = joinEntry(ncxDir, stripFragment(src));
-      const spineIdx = spine.findIndex((s) => joinEntry(opfDir, s.href) === entryName);
-      entries.push({ label, href: src, spineIdx: spineIdx === -1 ? undefined : spineIdx });
-    }
-    return entries;
+    return parseNcxToc(ncxXml, ncxDir, opfDir, spine);
   }
 
   return [];
+}
+
+/** The spine index a TOC href (relative to `baseDir`) lands in, if any. */
+function spineIndexFor(
+  baseDir: string,
+  href: string,
+  opfDir: string,
+  spine: { href: string }[],
+): number | undefined {
+  const entryName = joinEntry(baseDir, stripFragment(href));
+  const idx = spine.findIndex((s) => joinEntry(opfDir, s.href) === entryName);
+  return idx === -1 ? undefined : idx;
+}
+
+/**
+ * Parse an EPUB3 navigation document's table of contents. Prefers the
+ * `<nav epub:type="toc">`, else the first `<nav>`. Each `<a href>` becomes an
+ * entry tagged with its list nesting `depth` (0 = top-level `<ol>`). Hrefs are
+ * relative to the nav document's directory (`navDir`). Returns `null` when the
+ * document has no nav at all, so the caller can fall back to the NCX.
+ */
+export function parseNavToc(
+  navXml: string,
+  navDir: string,
+  opfDir: string,
+  spine: { href: string }[],
+): EpubTocEntry[] | null {
+  const navBlock =
+    navXml.match(/<nav\b[^>]*epub:type\s*=\s*["']toc["'][^>]*>([\s\S]*?)<\/nav>/i)?.[1] ??
+    navXml.match(/<nav\b[^>]*>([\s\S]*?)<\/nav>/i)?.[1];
+  if (navBlock === undefined) return null;
+  const entries: EpubTocEntry[] = [];
+  let olDepth = 0;
+  // Walk list open/close tags and anchors in document order.
+  for (const m of navBlock.matchAll(/<(\/?)ol\b[^>]*>|<a\b[^>]*>([\s\S]*?)<\/a>/gi)) {
+    if (m[2] === undefined) {
+      olDepth += m[1] === '/' ? -1 : 1;
+      continue;
+    }
+    const href = attr(m[0], 'href');
+    if (!href) continue;
+    const label = decodeXmlText(m[2].replace(/<[^>]*>/g, ''));
+    entries.push({
+      label,
+      href,
+      spineIdx: spineIndexFor(navDir, href, opfDir, spine),
+      depth: Math.max(0, olDepth - 1),
+    });
+  }
+  return entries;
+}
+
+/**
+ * Parse an EPUB2 NCX `navMap`. navPoints nest, so this walks open/close tags
+ * with a depth counter instead of matching `<navPoint>...</navPoint>` pairs
+ * (a non-greedy pair match ends at the first child's close tag and drops the
+ * remaining siblings). Each point's own label/content sit between its open tag
+ * and the next navPoint tag. Hrefs are relative to the NCX's directory.
+ */
+export function parseNcxToc(
+  ncxXml: string,
+  ncxDir: string,
+  opfDir: string,
+  spine: { href: string }[],
+): EpubTocEntry[] {
+  const entries: EpubTocEntry[] = [];
+  const tags = [...ncxXml.matchAll(/<(\/?)navPoint\b[^>]*>/gi)];
+  let depth = 0;
+  for (let i = 0; i < tags.length; i++) {
+    const t = tags[i]!;
+    if (t[1] === '/') {
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    const from = t.index! + t[0].length;
+    const to = tags[i + 1]?.index ?? ncxXml.length;
+    const inner = ncxXml.slice(from, to);
+    const thisDepth = depth;
+    // A self-closing navPoint has no children and no close tag.
+    if (!/\/>\s*$/.test(t[0])) depth += 1;
+    const label = decodeXmlText(
+      (inner.match(/<navLabel\b[^>]*>[\s\S]*?<text\b[^>]*>([\s\S]*?)<\/text>/i)?.[1] ?? '').replace(
+        /<[^>]*>/g,
+        '',
+      ),
+    );
+    const src = attr(inner.match(/<content\b[^>]*\/?>/i)?.[0] ?? '', 'src');
+    if (!src) continue;
+    entries.push({
+      label,
+      href: src,
+      spineIdx: spineIndexFor(ncxDir, src, opfDir, spine),
+      depth: thisDepth,
+    });
+  }
+  return entries;
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -235,4 +297,20 @@ export async function readEpubResource(
   }
   const buffer = await readEntry(path, entryName);
   return { buffer, contentType: contentTypeFor(entryName) };
+}
+
+/**
+ * Every file entry the resource route serves, with its uncompressed size from
+ * the zip central directory. Directory entries (a trailing `/`) hold no bytes
+ * and are left out. Clients unpack a book entry by entry from this list.
+ */
+export async function listEpubEntries(
+  path: string,
+): Promise<{ entries: { path: string; size: number }[]; totalBytes: number }> {
+  const served = await entrySet(path);
+  const sizes = await listEntrySizes(path);
+  const entries = sizes
+    .filter((e) => !e.name.endsWith('/') && served.has(e.name))
+    .map((e) => ({ path: e.name, size: e.size }));
+  return { entries, totalBytes: entries.reduce((n, e) => n + e.size, 0) };
 }

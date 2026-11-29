@@ -13,7 +13,38 @@
  */
 
 import type { ReaderLocator, ReaderManifest } from '@bookkeeprr/types';
-import { pageToPosition, spineToPosition } from './position';
+import { audioSec, pageToPosition, positionToPage, spineToPosition } from './position';
+
+/**
+ * A manifest re-seeded to open at a 0..1 `position` (e.g. "jump to where my
+ * other device is"), with the format's locator derived from it so every player
+ * resumes there: comics / PDF `{ page }`, EPUB `{ spineIdx, pageInItem: 0 }`,
+ * foliate `{ frac }`, audio `{ sec }`. Never mutates the input.
+ */
+export function manifestAtPosition(manifest: ReaderManifest, position: number): ReaderManifest {
+  const p = Math.max(0, Math.min(1, position));
+  let locator: ReaderLocator;
+  if (manifest.format === 'audio') {
+    locator = { sec: audioSec(p, manifest.totalSec ?? 0) };
+  } else if (manifest.format === 'epub') {
+    const count = Math.max(1, manifest.spine?.length ?? 1);
+    locator = { spineIdx: Math.min(count - 1, Math.floor(p * count)), pageInItem: 0 };
+  } else if (manifest.format === 'mobi' || manifest.format === 'azw3') {
+    locator = { frac: p };
+  } else {
+    locator = { page: positionToPage(p, Math.max(1, manifest.pageCount ?? 1)) };
+  }
+  return {
+    ...manifest,
+    progress: {
+      ...manifest.progress,
+      position: p,
+      locator,
+      finished: false,
+      restartedFromFinish: false,
+    },
+  };
+}
 
 const SPINE_RE = /^spine:(\d+)$/;
 const PAGE_RE = /^page:(\d+)$/;

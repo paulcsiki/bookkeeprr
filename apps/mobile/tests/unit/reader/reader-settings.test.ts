@@ -112,3 +112,55 @@ it('debounces rapid saves into a single write with the final values', async () =
   );
   setSpy.mockRestore();
 });
+
+describe('tablet settings', () => {
+  it('keeps a valid pages-per-screen choice and the two-column flag', async () => {
+    await AsyncStorage.setItem(
+      'bookkeeprr-reader-settings:comics',
+      JSON.stringify({ pages: 'double' }),
+    );
+    await AsyncStorage.setItem(
+      'bookkeeprr-reader-settings:text',
+      JSON.stringify({ twoColumns: false }),
+    );
+    expect((await loadReaderSettings('comics')).pages).toBe('double');
+    expect((await loadReaderSettings('text')).twoColumns).toBe(false);
+  });
+
+  it('drops an unknown pages value and a non-boolean flag', async () => {
+    await AsyncStorage.setItem(
+      'bookkeeprr-reader-settings:comics',
+      JSON.stringify({ pages: 'triple', twoColumns: 'yes' }),
+    );
+    const s = await loadReaderSettings('comics');
+    expect(s.pages).toBeUndefined();
+    expect(s.twoColumns).toBeUndefined();
+  });
+});
+
+it('round-trips the text font and drops an unknown one', async () => {
+  saveReaderSettings('text', { textFont: 'dyslexic' });
+  await flushReaderSettings();
+  expect(await loadReaderSettings('text')).toEqual({ textFont: 'dyslexic' });
+  await AsyncStorage.setItem(
+    'bookkeeprr-reader-settings:text',
+    JSON.stringify({ textFont: 'comic-sans' }),
+  );
+  expect(await loadReaderSettings('text')).toEqual({});
+});
+
+it('keeps fit, cover alone and the five fonts, and drops junk values', async () => {
+  saveReaderSettings('comics', { fit: 'width', coverAlone: false });
+  await flushReaderSettings();
+  expect(await loadReaderSettings('comics')).toEqual({ fit: 'width', coverAlone: false });
+  for (const textFont of ['book', 'serif', 'sans', 'mono', 'dyslexic'] as const) {
+    saveReaderSettings('text', { textFont });
+    await flushReaderSettings();
+    expect((await loadReaderSettings('text')).textFont).toBe(textFont);
+  }
+  await AsyncStorage.setItem(
+    'bookkeeprr-reader-settings:comics',
+    JSON.stringify({ fit: 'stretch', coverAlone: 'yes', textFont: 'comic-sans' }),
+  );
+  expect(await loadReaderSettings('comics')).toEqual({});
+});

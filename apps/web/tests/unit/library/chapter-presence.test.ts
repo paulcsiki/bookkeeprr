@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isChapterPresent } from '@/app/(app)/library/[id]/tabs/ChaptersTab';
+import { isChapterPresent } from '@/app/(app)/library/[id]/view-model';
 
 describe('isChapterPresent', () => {
   it('present when the chapter owns its own file (chapter-format series)', () => {

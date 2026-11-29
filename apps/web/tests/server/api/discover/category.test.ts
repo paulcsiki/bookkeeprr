@@ -29,6 +29,7 @@ import { malClientIdSetting } from '@/server/db/settings/mal';
 import * as mal from '@/server/integrations/mal';
 import type { MalMangaHit } from '@/server/integrations/mal';
 import { GET } from '@/app/api/discover/category/route';
+import * as browseMod from '@/server/discover/browse';
 import type { BrowseResultItem } from '@/server/discover/browse';
 
 let tmpDir: string;
@@ -267,5 +268,16 @@ describe('GET /api/discover/category', () => {
   it('rejects a missing row with 400', async () => {
     const res = await GET(categoryReq({ contentType: 'manga' }));
     expect(res.status).toBe(400);
+  });
+
+  it('redacts credentials from a 500 detail', async () => {
+    vi.spyOn(browseMod, 'getBrowseCategory').mockRejectedValue(
+      new Error('fetch failed for https://api.nytimes.com/x.json?api-key=SEKRIT'),
+    );
+    const res = await GET(categoryReq({ contentType: 'audiobook', row: 'audio-bestsellers' }));
+    expect(res.status).toBe(500);
+    const text = await res.text();
+    expect(text).not.toContain('SEKRIT');
+    expect(text).toContain('[redacted]');
   });
 });

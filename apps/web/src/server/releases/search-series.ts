@@ -1,6 +1,7 @@
 import {
   updateIndexerLastRssAt,
   parseIndexerConfig,
+  isSearchExcludedIndexer,
   type IndexerKind,
   type IndexerConfig,
 } from '@/server/db/indexers';
@@ -12,7 +13,9 @@ import { parseReleaseTitle, refineForSeries } from '@/server/parser/release';
 import { matchRelease, type MatchOpts } from '@/server/matcher';
 import { upsertReleaseByGuid, findReleaseByIndexerGuid } from '@/server/db/releases';
 import { getQualityProfile } from '@/server/db/quality-profiles';
-import { buildQuery } from '@/server/jobs/kinds/indexer-poll';
+import { buildQueries } from '@/server/jobs/kinds/indexer-poll';
+import { siblingBookTitles } from '@/server/matcher/sibling-titles';
+import type { IndexerResult } from '@/server/integrations/indexers/types';
 import { logger } from '@/server/logger';
 
 function indexerErrorMessage(err: unknown, kind: IndexerKind): string {
@@ -51,26 +54,48 @@ export async function searchReleasesForSeries(
   let upserted = 0;
 
   const profile = await getQualityProfile(series.qualityProfileId);
-  if (!profile) return { upserted, errors: [{ message: 'profile not found' }], skippedNoProfile: true };
+  if (!profile)
+    return { upserted, errors: [{ message: 'profile not found' }], skippedNoProfile: true };
 
+  const siblingTitles = await siblingBookTitles(series.id);
   for (const indexer of indexerRows) {
     const kind = indexer.kind as IndexerKind;
+    if (isSearchExcludedIndexer(kind)) continue;
     const cfg: IndexerConfig = parseIndexerConfig(indexer.configJson, kind);
     if (!cfg.contentTypes.includes(series.contentType)) continue;
     const category = cfg.categoryByContentType[series.contentType];
     if (category == null) continue;
-    const q = buildQuery(series, cfg);
-    if (q.length === 0) continue;
+    // Every distinct known title (at most three), merged by guid.
+    const queries = buildQueries(series, cfg);
+    if (queries.length === 0) continue;
+    const items = new Map<string, IndexerResult>();
+    let answered = false;
+    for (const q of queries) {
+      try {
+        for (const it of await searchIndexer(indexer, cfg, { q, category })) {
+          if (!items.has(it.guid)) items.set(it.guid, it);
+        }
+        answered = true;
+      } catch (err) {
+        const message = indexerErrorMessage(err, kind);
+        log.warn({ indexerId: indexer.id, q, err: message }, 'per-query error; continuing');
+        errors.push({ message });
+      }
+    }
+    if (!answered) continue;
     try {
-      const items = await searchIndexer(indexer, cfg, { q, category });
-      for (const item of items) {
-        const parsed = refineForSeries(parseReleaseTitle(item.title), {
-          granularity: series.granularity,
-          totalVolumes: series.totalVolumes,
-        });
+      for (const item of items.values()) {
+        const parsed = refineForSeries(parseReleaseTitle(item.title), series);
         const existing = await findReleaseByIndexerGuid(indexer.id, item.guid);
         const r = matchRelease(
-          { parsed, series, profile, raw: item, rejectedAt: existing?.rejectedAt ?? null },
+          {
+            parsed,
+            series,
+            profile,
+            raw: item,
+            rejectedAt: existing?.rejectedAt ?? null,
+            siblingTitles,
+          },
           scoring,
         );
         if (!r.matches) continue;

@@ -1,0 +1,95 @@
+appId: com.bookkeeprr.app
+# Harness-only: "Sign out everywhere" from the phone against a LIVE server.
+#
+#   1. A second phone signs in through the API (scripts/sign-in-other-phone.js)
+#      and its Bearer token is checked to work.
+#   2. This phone signs in, opens Settings > Devices and taps Sign out
+#      everywhere, then confirms the native dialog (Android: the M3 dialog's
+#      positive button; iOS: the alert's destructive button).
+#   3. The app lands back on onboarding.
+#   4. The second phone's token is now rejected (401 from /api/mobile/me,
+#      scripts/expect-token-rejected.js).
+#
+# The app's own Bearer token is not reachable from Maestro; the server test
+# (apps/web/tests/integration/auth/logout-all-mobile.test.ts) covers that the
+# calling token is revoked. Signing out everywhere revokes every session of
+# the seeded e2e user, so run it last or on its own (the harness seeds a fresh
+# DB per run). Seed: apps/web/scripts/e2e-seed-user.ts.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+# ── 1. A second phone signs in. ──
+- runScript:
+    file: scripts/sign-in-other-phone.js
+    env:
+      SERVER_URL: '${BOOKKEEPRR_E2E_SERVER_URL}'
+
+# ── 2. This phone signs in and signs out everywhere. ──
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'row-devices' }
+    centerElement: true
+    timeout: 15000
+- tapOn: { id: 'row-devices' }
+- scrollUntilVisible:
+    element: { id: 'btn-signout-everywhere' }
+    centerElement: true
+    timeout: 15000
+- tapOn: { id: 'btn-signout-everywhere' }
+- extendedWaitUntil:
+    visible: 'Sign out everywhere?'
+    timeout: 10000
+- takeScreenshot: sign-out-everywhere-01-confirm
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      # RN maps the last Alert button (the destructive one) to the positive
+      # button of the Material dialog.
+      - tapOn: { id: 'android:id/button1' }
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      # The button behind the alert carries the same label, and the order of the
+      # matches differs between iOS versions (27 puts the alert's button
+      # elsewhere): try the last match, then the first, then the alert's own
+      # position (its destructive button sits above Cancel), until the
+      # confirmation is gone.
+      - tapOn:
+          text: 'Sign out everywhere'
+          index: 1
+      - runFlow:
+          when:
+            visible: 'Sign out everywhere\?'
+          commands:
+            - tapOn:
+                text: 'Sign out everywhere'
+                index: 0
+      - runFlow:
+          when:
+            visible: 'Sign out everywhere\?'
+          commands:
+            - tapOn: { point: '50%,62%' }
+
+# ── 3. Back on onboarding. ──
+- extendedWaitUntil:
+    visible: { id: 'screen-.*(welcome|sign-in|server-url).*' }
+    timeout: 20000
+- takeScreenshot: sign-out-everywhere-02-signed-out
+
+# ── 4. The other phone's token no longer works. ──
+- runScript:
+    file: scripts/expect-token-rejected.js
+    env:
+      SERVER_URL: '${BOOKKEEPRR_E2E_SERVER_URL}'
+      TOKEN: '${output.otherPhoneToken}'

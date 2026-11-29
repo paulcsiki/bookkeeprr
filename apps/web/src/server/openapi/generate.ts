@@ -55,9 +55,7 @@ function pathParams(op: { path: string; params?: Record<string, z.ZodType> }): u
     in: 'path',
     required: true,
     schema:
-      op.params?.[name] !== undefined
-        ? toSchema(op.params[name], 'input')
-        : { type: 'string' },
+      op.params?.[name] !== undefined ? toSchema(op.params[name], 'input') : { type: 'string' },
   }));
 }
 
@@ -89,6 +87,7 @@ export function generateOpenApiDoc(ops: OperationDef[] = registry): Record<strin
       tags: [op.tag],
       summary: op.summary,
       ...(op.description ? { description: op.description } : {}),
+      ...(op.deprecated === true ? { deprecated: true } : {}),
       ...(op.open === true ? { security: [] } : {}),
       ...(op.security === 'bearer' ? { security: [{ bearerAuth: [] }] } : {}),
       parameters: [...pathParams(op), ...(op.query ? queryParams(op.query) : [])],

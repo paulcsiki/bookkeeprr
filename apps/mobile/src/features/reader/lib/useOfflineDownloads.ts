@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   enumerateOfflineReadables,
@@ -67,6 +68,8 @@ export interface OfflineVolume {
   broken: boolean;
   /** Epoch ms this volume was downloaded — drives its own TTL countdown. */
   downloadedAt: number;
+  /** EPUB pages saved as a placeholder (they load from the server online). */
+  skippedPages?: number;
 }
 
 const HUE_FOR_TYPE: Record<ContentType, number> = {
@@ -125,7 +128,7 @@ export function mapOfflineGroups(
     // an older sidecar (no seriesName, no cover) as group[0] used to label the
     // whole series row with its volume title and a blank cover. Scan the whole
     // group for the first volume that carries each field.
-    const firstWith = <T,>(pick: (e: OfflineEntry) => T | undefined): T | undefined => {
+    const firstWith = <T>(pick: (e: OfflineEntry) => T | undefined): T | undefined => {
       for (const e of group) {
         const v = pick(e);
         if (v !== undefined) return v;
@@ -147,7 +150,11 @@ export function mapOfflineGroups(
     const ct: ContentType =
       firstWith((e) => e.manifest.contentType as ContentType | undefined) ??
       meta?.contentType ??
-      (sidecar.type === 'audio' ? 'audio' : 'manga');
+      (sidecar.type === 'audio'
+        ? 'audio'
+        : sidecar.type === 'epub' || sidecar.type === 'ebook'
+          ? 'ebook'
+          : 'manga');
 
     // Prefer an on-disk cover (file://) from any volume so art renders
     // offline; otherwise any captured remote URL (online only). No library join.
@@ -162,9 +169,7 @@ export function mapOfflineGroups(
     const bytes = group.reduce((s, e) => s + e.bytes, 0);
     const lastReadAt = Math.max(0, ...group.map((e) => e.lastReadAt));
     // Soonest expiry → smallest downloadedAt across the group's volumes.
-    const downloadedAt = Math.min(
-      ...group.map((e) => e.manifest.downloadedAt ?? 0),
-    );
+    const downloadedAt = Math.min(...group.map((e) => e.manifest.downloadedAt ?? 0));
     // A group is broken only when EVERY volume is missing its files on disk.
     const broken = group.every(volumeBroken);
 
@@ -179,16 +184,16 @@ export function mapOfflineGroups(
           ? e.manifest.volumeLabel
           : undefined;
       // Compose display label: prefer "Vol. N · Title" > "Vol. N" > title > seriesName > "Volume"
-      const displayTitle =
-        vl && vt
-          ? `${vl} · ${vt}`
-          : vl ?? vt ?? seriesName ?? 'Volume';
+      const displayTitle = vl && vt ? `${vl} · ${vt}` : (vl ?? vt ?? seriesName ?? 'Volume');
       return {
         readableKey: e.readableKey,
         title: displayTitle,
         bytes: e.bytes,
         broken: volumeBroken(e),
         downloadedAt: e.manifest.downloadedAt ?? 0,
+        ...(e.manifest.skippedEntries?.length
+          ? { skippedPages: e.manifest.skippedEntries.length }
+          : {}),
       };
     });
 
@@ -233,9 +238,15 @@ export function useOfflineDownloads(): {
     queryKey: KEY,
     queryFn: enumerateOfflineReadables,
     staleTime: 30_000,
+    // A disk scan, not a request: TanStack pauses 'online' queries while the
+    // onlineManager says offline, so a cold start offline never scanned and
+    // Downloads showed "Nothing on this phone yet".
+    networkMode: 'always',
   });
 
   const removal = useMutation({
+    // Local file removal: must not pause offline either.
+    networkMode: 'always',
     mutationFn: async (keys: string[]) => {
       for (const k of keys) {
         await removeOfflineReadable(k);
@@ -253,21 +264,26 @@ export function useOfflineDownloads(): {
   // Index the persisted download metadata by safe-key so each offline entry
   // (keyed by its safe-key dirname) can recover the title/type/cover it was
   // downloaded with, even when it isn't in the current library page.
-  const metaBySafeKey = new Map<string, DownloadMeta>();
-  for (const [readableKey, entry] of Object.entries(storeDownloads)) {
-    metaBySafeKey.set(safeKey(readableKey), entry);
-  }
-
-  const offline = query.data ?? [];
-
-  // Display fields come from the sidecar (mapOfflineGroups); the store meta is a
-  // legacy-only fallback for entries downloaded before the sidecar carried
-  // title/type/cover. No live library join — the list renders fully OFFLINE.
-  const items: OfflineItem[] = mapOfflineGroups(offline, metaBySafeKey);
+  // Memoized: screens key large derivations (the Library's rows) on `items`, so a
+  // new array every render re-rendered every card on each unrelated state change.
+  const items: OfflineItem[] = useMemo(() => {
+    const metaBySafeKey = new Map<string, DownloadMeta>();
+    for (const [readableKey, entry] of Object.entries(storeDownloads)) {
+      metaBySafeKey.set(safeKey(readableKey), entry);
+    }
+    // Display fields come from the sidecar (mapOfflineGroups); the store meta is a
+    // legacy-only fallback for entries downloaded before the sidecar carried
+    // title/type/cover. No live library join - the list renders fully OFFLINE.
+    return mapOfflineGroups(query.data ?? [], metaBySafeKey);
+  }, [storeDownloads, query.data]);
 
   const totalBytes = items.reduce((s, it) => s + it.bytes, 0);
   const byType: Record<ContentType, number> = {
-    manga: 0, comic: 0, novel: 0, ebook: 0, audio: 0,
+    manga: 0,
+    comic: 0,
+    novel: 0,
+    ebook: 0,
+    audio: 0,
   };
   for (const it of items) byType[it.contentType] += it.bytes;
 

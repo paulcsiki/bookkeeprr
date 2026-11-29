@@ -4,24 +4,31 @@
  * — safe to unit-test in a node environment.
  */
 
+import { readerFontFaceCss, readerFontStack } from '@bookkeeprr/tokens/reader-fonts';
 import type { ReaderFontKey } from '../SettingsSheet';
+import { epubEntryPath } from '@bookkeeprr/logic';
 
 /**
- * The CSS `font-family` value for each font choice. `sans` and `mono` defer to
- * the app's own font variables (Geist / Geist Mono) so the reader stays inside
- * the three-font design system; `serif` and `dys` add a reading-oriented stack
- * the design system doesn't otherwise provide a token for.
+ * The CSS `font-family` value for a font choice, shared with the mobile app
+ * (`readerFontStack`). Sans and Mono are Geist and Geist Mono injected as
+ * `data:` faces (the book's iframe / blob document cannot see the app's font
+ * variables); Serif is a reading stack of system faces; Dyslexic is the
+ * bundled OpenDyslexic (the approved reader-only exception). `book` returns
+ * the empty string: no override, the publisher's fonts.
  */
-const FONT_STACK: Record<ReaderFontKey, string> = {
-  serif: 'Georgia, "Iowan Old Style", "Palatino Linotype", serif',
-  sans: 'var(--font-geist-sans), system-ui, sans-serif',
-  mono: 'var(--font-geist-mono), ui-monospace, monospace',
-  dys: '"OpenDyslexic", "Comic Sans MS", "Trebuchet MS", Verdana, system-ui, sans-serif',
-};
-
-/** Resolve a font key to its CSS `font-family` stack. */
 export function fontStack(font: ReaderFontKey): string {
-  return FONT_STACK[font];
+  return readerFontStack(font);
+}
+
+/** The `@font-face` CSS a reader document needs for a font key (empty when none). */
+export function fontFaceCss(font: ReaderFontKey): string {
+  return readerFontFaceCss(font);
+}
+
+/** A `font-family` declaration for a font key, or nothing for `book`. */
+export function fontFamilyDecl(font: ReaderFontKey, important = false): string {
+  const stack = fontStack(font);
+  return stack ? `font-family: ${stack}${important ? ' !important' : ''};` : '';
 }
 
 /** The clampable subset of text settings. */
@@ -50,17 +57,10 @@ export function clampTextSettings(s: TextSettings): TextSettings {
 
 /**
  * Join an OPF directory with an OPF-relative spine/TOC href into the zip entry
- * name the EPUB resource route serves, normalizing `./` and `../` segments.
- * Mirrors the backend's `joinEntry` so the path the iframe requests matches the
- * literal entry name the route checks.
+ * name the EPUB resource route serves: each href segment percent-decoded and
+ * `./` and `../` resolved. Same helper as the server's EPUB parser, so the
+ * path the iframe requests matches the literal entry name the route checks.
  */
 export function entryPathFor(opfDir: string | undefined, href: string): string {
-  const raw = opfDir ? `${opfDir}/${href}` : href;
-  const parts: string[] = [];
-  for (const seg of raw.split('/')) {
-    if (seg === '' || seg === '.') continue;
-    if (seg === '..') parts.pop();
-    else parts.push(seg);
-  }
-  return parts.join('/');
+  return epubEntryPath(opfDir, href);
 }

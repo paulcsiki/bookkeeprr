@@ -14,16 +14,15 @@ export type { IndexerKind, IndexerConfig, IndexerQuery, IndexerResult } from './
  * `null` for kinds we don't know how to map. Extend the switch as new kinds are
  * added.
  */
-export function buildIndexerInfoUrl(
-  kind: string,
-  baseUrl: string,
-  guid: string,
-): string | null {
+export function buildIndexerInfoUrl(kind: string, baseUrl: string, guid: string): string | null {
   switch (kind) {
     case 'nyaa':
       return `${baseUrl.replace(/\/$/, '')}/view/${guid}`;
     case 'mam':
       return `${baseUrl.replace(/\/$/, '')}/t/${guid}`;
+    case 'suwayomi':
+      // Suwayomi releases have no public details page.
+      return null;
     default:
       return null;
   }
@@ -92,6 +91,10 @@ export async function searchIndexer(
     }
     case 'manual':
       // The Manual sentinel is never searched — it only holds adopted torrents.
+      return [];
+    case 'suwayomi':
+      // Suwayomi is never searched by free text; its releases come from linked
+      // series only.
       return [];
   }
 }

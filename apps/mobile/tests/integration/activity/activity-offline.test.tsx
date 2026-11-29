@@ -22,16 +22,45 @@ jest.mock('@/auth/token-store', () => ({
 
 const mockDownloads = jest.fn();
 const mockDelMutate = jest.fn();
-jest.mock('@/api/hooks', () => ({
-  useDownloads: () => mockDownloads(),
-  useDeleteDownload: () => ({ mutate: mockDelMutate }),
+const mockDeferred = jest.fn();
+jest.mock('@/api/hooks', () => {
+  const idle = () => ({ mutate: jest.fn(), isPending: false });
+  return {
+    useDownloads: () => mockDownloads(),
+    useDeleteDownload: () => ({ mutate: mockDelMutate }),
+    useRetryDownload: idle,
+    useRetryFailedDownloads: idle,
+    useRetryRows: () => ({ retryRows: jest.fn(), pending: false }),
+    useMe: () => ({ data: { role: 'admin' } }),
+    useJobs: () => ({ data: [], isLoading: false, isError: false, refetch: jest.fn() }),
+    usePendingRemovals: (sel: (s: { ids: Set<number> }) => unknown) => sel({ ids: new Set() }),
+    usePauseDownload: idle,
+    usePauseAll: idle,
+    useClearHistory: idle,
+    useRunImport: idle,
+    useDeferredRemove: () => mockDeferred,
+  };
+});
+jest.mock('@react-navigation/native', () => ({
+  ...jest.requireActual('@react-navigation/native'),
+  useNavigation: () => ({
+    navigate: jest.fn(),
+    getParent: () => undefined,
+    addListener: () => () => undefined,
+    setParams: jest.fn(),
+    canGoBack: () => true,
+  }),
 }));
 
 // Default phone layout (portrait). The tablet test overrides this flag.
 // `mock`-prefixed so babel-jest-hoist allows it inside the factory.
 let mockLandscape = false;
 jest.mock('@/responsive/useLayout', () => ({
-  useLayout: () => ({ isLandscape: mockLandscape, isTablet: mockLandscape }),
+  useLayout: () => ({
+    isLandscape: mockLandscape,
+    isTablet: mockLandscape,
+    twoPane: mockLandscape,
+  }),
 }));
 
 import Activity from '@/screens/Activity';
@@ -60,41 +89,60 @@ function renderActivity() {
 beforeEach(() => {
   mockLandscape = false;
   mockDelMutate.mockClear();
+  mockDeferred.mockClear();
+  useConnectivity.setState({ deviceOnline: true, serverReachable: true });
   useToasts.setState({ toasts: [] });
-  mockDownloads.mockReturnValue({ data: { downloads: [DL] }, refetch: jest.fn(), dataUpdatedAt: 0 });
+  mockDownloads.mockReturnValue({
+    data: { downloads: [DL] },
+    refetch: jest.fn(),
+    dataUpdatedAt: 0,
+  });
 });
 
 it('offline + no cache: shows the offline card, not the loading text', async () => {
   setOffline();
-  mockDownloads.mockReturnValue({ data: undefined, isLoading: true, refetch: jest.fn(), dataUpdatedAt: 0 });
-  renderActivity();
+  mockDownloads.mockReturnValue({
+    data: undefined,
+    isLoading: true,
+    refetch: jest.fn(),
+    dataUpdatedAt: 0,
+  });
+  await renderActivity();
   await waitFor(() => expect(screen.getByText("You're offline")).toBeTruthy());
   expect(screen.queryByTestId('activity-loading')).toBeNull();
 });
 
-it('offline (phone): swipe-delete does not call useDeleteDownload + toasts', async () => {
+it('offline (phone): shows the offline banner and the remove confirm is gated', async () => {
   setOffline();
-  renderActivity();
-  await waitFor(() => expect(screen.getByTestId('swipe-delete-5')).toBeTruthy());
-  // The mocked ReanimatedSwipeable fires onDelete on pressing the action testID.
-  fireEvent.press(screen.getByTestId('swipe-delete-5'));
-  expect(mockDelMutate).not.toHaveBeenCalled();
+  await renderActivity();
+  await waitFor(() => expect(screen.getByTestId('activity-offline-banner')).toBeTruthy());
+  await fireEvent.press(screen.getByTestId('queue-open-5'));
+  await fireEvent.press(screen.getByTestId('queue-detail-remove'));
+  await fireEvent.press(await screen.findByTestId('remove-confirm', {}, { timeout: 3000 }));
+  expect(mockDeferred).not.toHaveBeenCalled();
   expect(useToasts.getState().toasts.at(-1)?.message).toBe('Unavailable offline');
 });
 
-it('offline (tablet-landscape): swipe-delete in the split is gated + toasts', async () => {
+it('offline (tablet-landscape): the detail pane remove confirm is gated + toasts', async () => {
   mockLandscape = true;
   setOffline();
-  renderActivity();
+  await renderActivity();
   await waitFor(() => expect(screen.getByTestId('activity-split')).toBeTruthy());
-  fireEvent.press(screen.getByTestId('swipe-delete-5'));
-  expect(mockDelMutate).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByTestId('queue-detail-remove'));
+  await fireEvent.press(await screen.findByTestId('remove-confirm'));
+  expect(mockDeferred).not.toHaveBeenCalled();
   expect(useToasts.getState().toasts.at(-1)?.message).toBe('Unavailable offline');
 });
 
-it('online (phone): swipe-delete calls useDeleteDownload (no regression)', async () => {
-  renderActivity();
-  await waitFor(() => expect(screen.getByTestId('swipe-delete-5')).toBeTruthy());
-  fireEvent.press(screen.getByTestId('swipe-delete-5'));
-  expect(mockDelMutate).toHaveBeenCalledWith('hash-5');
+it('online (phone): confirming remove hands the row to the deferred remove', async () => {
+  await renderActivity();
+  await waitFor(() => expect(screen.getByTestId('queue-open-5')).toBeTruthy());
+  expect(screen.queryByTestId('activity-offline-banner')).toBeNull();
+  await fireEvent.press(screen.getByTestId('queue-open-5'));
+  await fireEvent.press(screen.getByTestId('queue-detail-remove'));
+  await fireEvent.press(await screen.findByTestId('remove-confirm', {}, { timeout: 3000 }));
+  expect(mockDeferred).toHaveBeenCalledWith([expect.objectContaining({ id: 5 })], {
+    deleteFiles: true,
+    label: 'Download #5',
+  });
 });

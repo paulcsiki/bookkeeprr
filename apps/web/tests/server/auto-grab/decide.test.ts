@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { decideGrabs, candidatesFor, eligibleReleasesFor, type GrabDecision } from '@/server/auto-grab/decide';
+import {
+  decideGrabs,
+  candidatesFor,
+  eligibleReleasesFor,
+  type GrabDecision,
+} from '@/server/auto-grab/decide';
 import { parseReleaseTitle, refineForSeries } from '@/server/parser/release';
 import type { SeriesRow, ReleaseRow } from '@/server/db/schema';
 
@@ -94,10 +99,10 @@ describe('decideGrabs — empty cases', () => {
     expect(r).toEqual([]);
   });
 
-  it('returns [] when totalVolumes is null', () => {
+  it('returns [] when nothing (total, volume rows, releases) names a volume', () => {
     const r = decideGrabs({
       series: series({ totalVolumes: null }),
-      releases: [release(1, { score: 100 })],
+      releases: [release(1, { score: 100, targetKind: 'batch', targetLow: null, targetHigh: null })],
       ownedVolumes: new Set(),
       ownedChapters: new Set(),
       activeDownloadReleaseIds: new Set(),
@@ -108,8 +113,8 @@ describe('decideGrabs — empty cases', () => {
   it('returns [] when no releases match unowned', () => {
     const r = decideGrabs({
       series: series({ totalVolumes: 3 }),
-      releases: [release(1, { targetLow: 99, targetHigh: 99 })],
-      ownedVolumes: new Set(),
+      releases: [release(1, { targetLow: 2, targetHigh: 2 })],
+      ownedVolumes: new Set([2]),
       ownedChapters: new Set(),
       activeDownloadReleaseIds: new Set(),
     });
@@ -228,9 +233,7 @@ describe('decideGrabs — per-target', () => {
 
 describe('decideGrabs imported-release safeguard', () => {
   it('does not re-grab a synthetic-range batch that already produced an import', () => {
-    const releases = [
-      release(7, { targetKind: 'batch', targetLow: 1, targetHigh: 10, score: 5 }),
-    ];
+    const releases = [release(7, { targetKind: 'batch', targetLow: 1, targetHigh: 10, score: 5 })];
     const decisions = decideGrabs({
       series: series({ id: 1, granularity: 'volume', totalVolumes: 10 }),
       releases,
@@ -243,9 +246,7 @@ describe('decideGrabs imported-release safeguard', () => {
   });
 
   it('still grabs a fresh synthetic-range batch with no prior import', () => {
-    const releases = [
-      release(7, { targetKind: 'batch', targetLow: 1, targetHigh: 10, score: 5 }),
-    ];
+    const releases = [release(7, { targetKind: 'batch', targetLow: 1, targetHigh: 10, score: 5 })];
     const decisions = decideGrabs({
       series: series({ id: 1, granularity: 'volume', totalVolumes: 10 }),
       releases,
@@ -369,9 +370,7 @@ describe('decideGrabs — single-book series rejects multi-book packs', () => {
     // after refineForSeries. The guard must NOT exclude it — it is a valid single-book release.
     const r = decideGrabs({
       series: series({ contentType: 'ebook', granularity: 'volume', totalVolumes: 1 }),
-      releases: [
-        release(1, { score: 100, targetKind: 'batch', targetLow: 1, targetHigh: 1 }),
-      ],
+      releases: [release(1, { score: 100, targetKind: 'batch', targetLow: 1, targetHigh: 1 })],
       ownedVolumes: new Set(),
       ownedChapters: new Set(),
       activeDownloadReleaseIds: new Set(),
@@ -405,10 +404,14 @@ describe('candidatesFor — single-volume ebook: ranged batch excluded from fall
     // Scenario from I2: primary single-vol release fails (retryable), ranged batch
     // (v1-3) has a higher score and covers target 1 — must be excluded via
     // eligibleReleasesFor before candidatesFor is called, mirroring run.ts behaviour.
-    const singleVolSeries = series({ contentType: 'ebook', granularity: 'volume', totalVolumes: 1 });
+    const singleVolSeries = series({
+      contentType: 'ebook',
+      granularity: 'volume',
+      totalVolumes: 1,
+    });
     const allReleases = [
       release(1, { score: 50, targetKind: 'volume', targetLow: 1, targetHigh: 1 }), // primary
-      release(2, { score: 90, targetKind: 'batch', targetLow: 1, targetHigh: 3 }),  // multi-book pack
+      release(2, { score: 90, targetKind: 'batch', targetLow: 1, targetHigh: 3 }), // multi-book pack
     ];
     // run.ts applies eligibleReleasesFor BEFORE candidatesFor
     const filtered = eligibleReleasesFor(singleVolSeries, allReleases);
@@ -419,3 +422,119 @@ describe('candidatesFor — single-volume ebook: ranged batch excluded from fall
     expect(candidates).not.toContain(2);
   });
 });
+
+describe('decideGrabs - future monitoring floor', () => {
+  const rels = (): ReleaseRow[] => [
+    release(1, { targetKind: 'batch', targetLow: 1, targetHigh: 12, score: 90 }),
+    release(2, { targetKind: 'batch', targetLow: 11, targetHigh: 12, score: 80 }),
+    release(3, { targetKind: 'volume', targetLow: 5, targetHigh: 5, score: 70 }),
+    release(4, { targetKind: 'volume', targetLow: 11, targetHigh: 11, score: 60 }),
+  ];
+  const run = (over: Partial<SeriesRow>, floor?: number | null) =>
+    decideGrabs({
+      series: series({ totalVolumes: 12, ...over }),
+      releases: rels(),
+      ownedVolumes: new Set(),
+      ownedChapters: new Set(),
+      activeDownloadReleaseIds: new Set(),
+      ...(floor === undefined ? {} : { futureFloor: floor }),
+    });
+
+  it('future floor 10 targets only 11+, batch 11-12 eligible, 1-12 not', () => {
+    const d = run({ monitoring: 'future', futureFloor: 10 });
+    expect(d).toEqual([{ releaseId: 2, reason: 'batch-covers-all', targets: [11, 12] }]);
+  });
+
+  it('future floor 10 never grabs a backlog single', () => {
+    const d = decideGrabs({
+      series: series({ totalVolumes: 12, monitoring: 'future', futureFloor: 10 }),
+      releases: [rels()[2]!, rels()[3]!],
+      ownedVolumes: new Set(),
+      ownedChapters: new Set(),
+      activeDownloadReleaseIds: new Set(),
+    });
+    expect(d.map((x) => x.targets)).toEqual([[11]]);
+  });
+
+  it('null floor under future yields no decisions', () => {
+    expect(run({ monitoring: 'future', futureFloor: null })).toEqual([]);
+  });
+
+  it('input.futureFloor overrides the row', () => {
+    expect(run({ monitoring: 'future', futureFloor: null }, 10)).toHaveLength(1);
+  });
+
+  it('all and missing are unchanged and ignore the floor', () => {
+    for (const monitoring of ['all', 'missing'] as const) {
+      const d = run({ monitoring, futureFloor: 10 });
+      expect(d).toEqual([{ releaseId: 1, reason: 'batch-covers-all', targets: expect.any(Array) }]);
+      expect((d[0] as GrabDecision).targets).toHaveLength(12);
+    }
+  });
+
+  it('fallback candidates respect the floor', async () => {
+    const { futureEligibleReleases } = await import('@/server/auto-grab/decide');
+    const s = series({ totalVolumes: 12, monitoring: 'future', futureFloor: 10 });
+    const filtered = futureEligibleReleases(s, rels(), 10);
+    const c = candidatesFor(
+      { releaseId: 4, reason: 'best-per-target', targets: [11] },
+      filtered,
+      new Set(),
+    );
+    expect(c).toEqual([4, 2]);
+  });
+});
+
+describe('decideGrabs - wanted volumes beyond the provider total', () => {
+  const base = {
+    ownedVolumes: new Set<number>(),
+    ownedChapters: new Set<number>(),
+    activeDownloadReleaseIds: new Set<number>(),
+  };
+
+  it('a volume series with no provider total wants up to the highest volume row', () => {
+    const owned = new Set(Array.from({ length: 11 }, (_, i) => i + 1));
+    const r = decideGrabs({
+      ...base,
+      series: series({ totalVolumes: null }),
+      releases: [release(1, { targetLow: 12, targetHigh: 12, score: 50 })],
+      ownedVolumes: owned,
+      volumeNumbers: Array.from({ length: 12 }, (_, i) => i + 1),
+    });
+    expect(r).toEqual([{ releaseId: 1, reason: 'best-per-target', targets: [12] }]);
+  });
+
+  it('wants a volume a stored single-volume release covers above every other known number', () => {
+    const owned = new Set(Array.from({ length: 12 }, (_, i) => i + 1));
+    const r = decideGrabs({
+      ...base,
+      series: series({ totalVolumes: null }),
+      releases: [release(1, { targetLow: 13, targetHigh: 13, score: 50 })],
+      ownedVolumes: owned,
+      volumeNumbers: Array.from({ length: 12 }, (_, i) => i + 1),
+    });
+    expect(r.map((d) => d.targets)).toEqual([[13]]);
+  });
+
+  it('future monitoring grabs above a frozen floor up to that max', () => {
+    const r = decideGrabs({
+      ...base,
+      series: series({ totalVolumes: 12, monitoring: 'future' }),
+      futureFloor: 12,
+      releases: [release(1, { targetLow: 13, targetHigh: 13, score: 50 })],
+      volumeNumbers: Array.from({ length: 12 }, (_, i) => i + 1),
+    });
+    expect(r.map((d) => d.targets)).toEqual([[13]]);
+  });
+
+  it('a single-book series never widens past its one book', () => {
+    const r = decideGrabs({
+      ...base,
+      series: series({ contentType: 'ebook', totalVolumes: 1 }),
+      ownedVolumes: new Set([1]),
+      releases: [release(1, { targetLow: 2, targetHigh: 2, score: 50 })],
+    });
+    expect(r).toEqual([]);
+  });
+});
+

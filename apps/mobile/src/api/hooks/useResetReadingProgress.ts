@@ -19,6 +19,7 @@ export function useResetReadingProgress() {
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['continue-reading'] });
+      void qc.invalidateQueries({ queryKey: ['dashboard'] });
     },
   });
 }

@@ -54,7 +54,9 @@ describe('buildAuditMetadata', () => {
   });
 
   it('preserves non-object metadata under details', () => {
-    const m = buildAuditMetadata(row({ clientIp: '1.2.3.4', metadataJson: JSON.stringify([1, 2]) }));
+    const m = buildAuditMetadata(
+      row({ clientIp: '1.2.3.4', metadataJson: JSON.stringify([1, 2]) }),
+    );
     expect(m).toEqual({ ip: '1.2.3.4', details: [1, 2] });
   });
 

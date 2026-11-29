@@ -4,15 +4,36 @@ import { insertSeries } from '@/server/db/series';
 import * as dal from '@/server/db/book-series';
 
 let h: SeedHandle;
-beforeEach(async () => { h = await seedDb({ skipDefaultSeries: true }); });
-afterEach(() => { h.cleanup(); });
+beforeEach(async () => {
+  h = await seedDb({ skipDefaultSeries: true });
+});
+afterEach(() => {
+  h.cleanup();
+});
 
 async function ebook(title: string): Promise<number> {
-  return insertSeries({ contentType: 'ebook', status: 'finished', rootPath: `/tmp/${title}`,
-    qualityProfileId: h.qpId, titleEnglish: title });
+  return insertSeries({
+    contentType: 'ebook',
+    status: 'finished',
+    rootPath: `/tmp/${title}`,
+    qualityProfileId: h.qpId,
+    titleEnglish: title,
+  });
 }
 
 describe('book-series DAL', () => {
+  it('delete opts auto members out of detection and leaves manual members alone', async () => {
+    const bs = await dal.createBookSeries({ name: 'Saga', contentType: 'ebook', source: 'manual' });
+    const a = await ebook('Auto One');
+    const m = await ebook('Manual One');
+    await dal.addMember(bs.id, a, { linkSource: 'auto' });
+    await dal.addMember(bs.id, m, { linkSource: 'manual' });
+    await dal.deleteBookSeries(bs.id);
+    const { getSeries } = await import('@/server/db/series');
+    expect((await getSeries(a))?.collectionOptOut).toBe(true);
+    expect((await getSeries(m))?.collectionOptOut).toBe(false);
+  });
+
   it('creates, lists with memberCount, and reads detail in position order', async () => {
     const bs = await dal.createBookSeries({ name: 'HDM', contentType: 'ebook', source: 'manual' });
     const s2 = await ebook('The Subtle Knife');
@@ -25,14 +46,24 @@ describe('book-series DAL', () => {
     expect(list[0]!.memberCount).toBe(2);
 
     const detail = await dal.getBookSeries(bs.id);
-    expect(detail!.members.map((m) => m.series.titleEnglish)).toEqual(['Northern Lights', 'The Subtle Knife']);
+    expect(detail!.members.map((m) => m.series.titleEnglish)).toEqual([
+      'Northern Lights',
+      'The Subtle Knife',
+    ]);
   });
 
   it('rejects a content-type mismatch member', async () => {
     const bs = await dal.createBookSeries({ name: 'A', contentType: 'ebook', source: 'manual' });
-    const audio = await insertSeries({ contentType: 'audiobook', status: 'finished', rootPath: '/tmp/a',
-      qualityProfileId: h.qpId, titleEnglish: 'Audio' });
-    await expect(dal.addMember(bs.id, audio, { linkSource: 'manual' })).rejects.toThrow(/content type/);
+    const audio = await insertSeries({
+      contentType: 'audiobook',
+      status: 'finished',
+      rootPath: '/tmp/a',
+      qualityProfileId: h.qpId,
+      titleEnglish: 'Audio',
+    });
+    await expect(dal.addMember(bs.id, audio, { linkSource: 'manual' })).rejects.toThrow(
+      /content type/,
+    );
   });
 
   it('does not downgrade a manual link to auto', async () => {
@@ -68,11 +99,17 @@ describe('book-series DAL', () => {
   });
 
   it('replaceEntries swaps entries without touching members', async () => {
-    const bs = await dal.createBookSeries({ name: 'A', contentType: 'ebook', source: 'googlebooks' });
+    const bs = await dal.createBookSeries({
+      name: 'A',
+      contentType: 'ebook',
+      source: 'googlebooks',
+    });
     const s = await ebook('Book');
     await dal.addMember(bs.id, s, { linkSource: 'auto' });
-    await dal.replaceEntries(bs.id, [{ position: 1, title: 'Book', externalRef: 'r1' },
-      { position: 2, title: 'Sequel', externalRef: 'r2' }]);
+    await dal.replaceEntries(bs.id, [
+      { position: 1, title: 'Book', externalRef: 'r1' },
+      { position: 2, title: 'Sequel', externalRef: 'r2' },
+    ]);
     await dal.replaceEntries(bs.id, [{ position: 1, title: 'Book', externalRef: 'r1' }]);
     const detail = await dal.getBookSeries(bs.id);
     expect(detail!.entries).toHaveLength(1);
@@ -85,7 +122,9 @@ describe('book-series DAL', () => {
     // Start as an auto link so the auto re-add is allowed to update position.
     await dal.addMember(bs.id, s, { position: 1, linkSource: 'auto' });
     // Re-add with a new position — must not throw, must update position, linkSource stays auto.
-    await expect(dal.addMember(bs.id, s, { position: 5, linkSource: 'auto' })).resolves.toBeUndefined();
+    await expect(
+      dal.addMember(bs.id, s, { position: 5, linkSource: 'auto' }),
+    ).resolves.toBeUndefined();
     const detail = await dal.getBookSeries(bs.id);
     expect(detail!.members[0]!.member.position).toBe(5);
     expect(detail!.members[0]!.member.linkSource).toBe('auto');
@@ -93,11 +132,28 @@ describe('book-series DAL', () => {
 
   describe('listBookSeries — cover fallback', () => {
     it('falls back to first member cover (by position, nulls last) when saga coverUrl is null', async () => {
-      const s1 = await insertSeries({ contentType: 'ebook', status: 'finished', rootPath: '/t/s1',
-        qualityProfileId: h.qpId, titleEnglish: 'S1', coverUrl: 'https://example.com/s1.jpg' });
-      const s2 = await insertSeries({ contentType: 'ebook', status: 'finished', rootPath: '/t/s2',
-        qualityProfileId: h.qpId, titleEnglish: 'S2', coverUrl: 'https://example.com/s2.jpg' });
-      const bs = await dal.createBookSeries({ name: 'Saga Fallback', contentType: 'ebook', source: 'manual', coverUrl: null });
+      const s1 = await insertSeries({
+        contentType: 'ebook',
+        status: 'finished',
+        rootPath: '/t/s1',
+        qualityProfileId: h.qpId,
+        titleEnglish: 'S1',
+        coverUrl: 'https://example.com/s1.jpg',
+      });
+      const s2 = await insertSeries({
+        contentType: 'ebook',
+        status: 'finished',
+        rootPath: '/t/s2',
+        qualityProfileId: h.qpId,
+        titleEnglish: 'S2',
+        coverUrl: 'https://example.com/s2.jpg',
+      });
+      const bs = await dal.createBookSeries({
+        name: 'Saga Fallback',
+        contentType: 'ebook',
+        source: 'manual',
+        coverUrl: null,
+      });
       // s2 at position 1, s1 at position 2 — first member is s2
       await dal.addMember(bs.id, s2, { position: 1, linkSource: 'manual' });
       await dal.addMember(bs.id, s1, { position: 2, linkSource: 'manual' });
@@ -109,10 +165,20 @@ describe('book-series DAL', () => {
     });
 
     it('saga own coverUrl wins over member cover', async () => {
-      const s = await insertSeries({ contentType: 'ebook', status: 'finished', rootPath: '/t/s3',
-        qualityProfileId: h.qpId, titleEnglish: 'S3', coverUrl: 'https://example.com/member.jpg' });
-      const bs = await dal.createBookSeries({ name: 'Saga Own Cover', contentType: 'ebook', source: 'manual',
-        coverUrl: 'https://example.com/saga.jpg' });
+      const s = await insertSeries({
+        contentType: 'ebook',
+        status: 'finished',
+        rootPath: '/t/s3',
+        qualityProfileId: h.qpId,
+        titleEnglish: 'S3',
+        coverUrl: 'https://example.com/member.jpg',
+      });
+      const bs = await dal.createBookSeries({
+        name: 'Saga Own Cover',
+        contentType: 'ebook',
+        source: 'manual',
+        coverUrl: 'https://example.com/saga.jpg',
+      });
       await dal.addMember(bs.id, s, { position: 1, linkSource: 'manual' });
 
       const list = await dal.listBookSeries({ contentType: 'ebook' });
@@ -122,9 +188,20 @@ describe('book-series DAL', () => {
     });
 
     it('returns null when neither saga nor members have a cover', async () => {
-      const s = await insertSeries({ contentType: 'ebook', status: 'finished', rootPath: '/t/s4',
-        qualityProfileId: h.qpId, titleEnglish: 'S4', coverUrl: null });
-      const bs = await dal.createBookSeries({ name: 'Saga No Covers', contentType: 'ebook', source: 'manual', coverUrl: null });
+      const s = await insertSeries({
+        contentType: 'ebook',
+        status: 'finished',
+        rootPath: '/t/s4',
+        qualityProfileId: h.qpId,
+        titleEnglish: 'S4',
+        coverUrl: null,
+      });
+      const bs = await dal.createBookSeries({
+        name: 'Saga No Covers',
+        contentType: 'ebook',
+        source: 'manual',
+        coverUrl: null,
+      });
       await dal.addMember(bs.id, s, { position: 1, linkSource: 'manual' });
 
       const list = await dal.listBookSeries({ contentType: 'ebook' });

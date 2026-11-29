@@ -56,14 +56,11 @@ afterEach(() => h.cleanup());
 
 function putReq(body: unknown): { req: NextRequest; key: string } {
   const key = `page:file:${fileId}`;
-  const req = new NextRequest(
-    `http://localhost/api/reader/progress/${encodeURIComponent(key)}`,
-    {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json', cookie },
-      body: JSON.stringify(body),
-    },
-  );
+  const req = new NextRequest(`http://localhost/api/reader/progress/${encodeURIComponent(key)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify(body),
+  });
   return { req, key };
 }
 

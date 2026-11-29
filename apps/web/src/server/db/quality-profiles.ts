@@ -1,6 +1,6 @@
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, count, eq, ne } from 'drizzle-orm';
 import { getDb } from './client';
-import { qualityProfiles, type QualityProfileRow } from './schema';
+import { qualityProfiles, series, type QualityProfileRow } from './schema';
 import { withWriteLock } from './write-lock';
 
 export async function listQualityProfiles(): Promise<QualityProfileRow[]> {
@@ -59,10 +59,7 @@ export async function setDefaultQualityProfile(id: number): Promise<void> {
   await withWriteLock(() =>
     db.transaction((tx) => {
       tx.update(qualityProfiles).set({ isDefault: false }).run();
-      tx.update(qualityProfiles)
-        .set({ isDefault: true })
-        .where(eq(qualityProfiles.id, id))
-        .run();
+      tx.update(qualityProfiles).set({ isDefault: true }).where(eq(qualityProfiles.id, id)).run();
     }),
   );
 }
@@ -109,4 +106,58 @@ export async function seedDefaultQualityProfile(): Promise<number> {
   const existing = await listQualityProfiles();
   if (existing.length > 0) return existing[0]!.id;
   return insertQualityProfile({ name: 'Default' });
+}
+
+export type QualityProfilePatch = {
+  name?: string;
+  preferCompleteBatches?: boolean;
+  preferredGroupsJson?: string;
+  preferredLanguagesJson?: string;
+  minSizeMb?: number | null;
+  maxSizeMb?: number | null;
+};
+
+export async function updateQualityProfile(id: number, patch: QualityProfilePatch): Promise<void> {
+  if (Object.keys(patch).length === 0) return;
+  await withWriteLock(() =>
+    getDb().update(qualityProfiles).set(patch).where(eq(qualityProfiles.id, id)),
+  );
+}
+
+export async function deleteQualityProfile(id: number): Promise<void> {
+  await withWriteLock(() => getDb().delete(qualityProfiles).where(eq(qualityProfiles.id, id)));
+}
+
+/** Ids of the series using this profile. */
+export async function listSeriesIdsUsingQualityProfile(
+  id: number,
+  opts: { monitoredOnly?: boolean } = {},
+): Promise<number[]> {
+  const rows = await getDb()
+    .select({ id: series.id })
+    .from(series)
+    .where(
+      opts.monitoredOnly
+        ? and(eq(series.qualityProfileId, id), ne(series.monitoring, 'none'))
+        : eq(series.qualityProfileId, id),
+    );
+  return rows.map((r) => r.id);
+}
+
+/** How many series use this profile. */
+export async function countSeriesUsingQualityProfile(id: number): Promise<number> {
+  const [row] = await getDb()
+    .select({ n: count() })
+    .from(series)
+    .where(eq(series.qualityProfileId, id));
+  return Number(row?.n ?? 0);
+}
+
+/** The API shape of a profile: the row without the deprecated `preferOriginals`. */
+export function toApiQualityProfile(
+  row: QualityProfileRow,
+): Omit<QualityProfileRow, 'preferOriginals'> {
+  const { preferOriginals: _deprecated, ...rest } = row;
+  void _deprecated;
+  return rest;
 }

@@ -1,31 +1,9 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createRef } from 'react';
-import { render, screen, fireEvent, renderHook, act } from '@testing-library/react';
-import type { ReaderManifest } from '@bookkeeprr/types';
-import { ReaderTopBar } from '@/components/reader/ReaderTopBar';
+import { renderHook, act } from '@testing-library/react';
 import { useReaderEscape } from '@/components/reader/hooks/useReaderEscape';
 import { useFullscreen } from '@/components/reader/hooks/useFullscreen';
-
-function pagedManifest(): ReaderManifest {
-  return {
-    readableKey: 'page:file:1',
-    contentType: 'ebook',
-    reader: 'text',
-    format: 'epub',
-    title: 'The Lantern of the Deep',
-    author: 'Wren Castellan',
-    seriesId: 1,
-    pageCount: 300,
-    progress: {
-      readableKey: 'page:file:1',
-      position: 0,
-      locator: null,
-      finished: false,
-      restartedFromFinish: false,
-    },
-  };
-}
 
 describe('useReaderEscape', () => {
   it('Escape closes an open overlay first, then exits on the second press', () => {
@@ -34,8 +12,7 @@ describe('useReaderEscape', () => {
     let overlayOpen = true;
 
     const { rerender } = renderHook(
-      ({ open }: { open: boolean }) =>
-        useReaderEscape({ overlayOpen: open, closeOverlay, onExit }),
+      ({ open }: { open: boolean }) => useReaderEscape({ overlayOpen: open, closeOverlay, onExit }),
       { initialProps: { open: overlayOpen } },
     );
 
@@ -188,39 +165,5 @@ describe('useFullscreen', () => {
       document.dispatchEvent(new Event('fullscreenchange'));
     });
     expect(result.current.fullscreen).toBe(true);
-  });
-});
-
-describe('ReaderTopBar bookmark control', () => {
-  it('renders the bookmark as an icon button (no solid blob) and toggles fill when active', () => {
-    const m = pagedManifest();
-    const { rerender } = render(
-      <ReaderTopBar manifest={m} bookmarked={false} onBookmark={vi.fn()} />,
-    );
-    const btn = screen.getByLabelText('Bookmark');
-    // Idle: transparent background (not a permanent accent blob).
-    expect(btn.style.background).toBe('transparent');
-    expect(btn.getAttribute('aria-pressed')).toBe('false');
-
-    rerender(<ReaderTopBar manifest={m} bookmarked onBookmark={vi.fn()} />);
-    const active = screen.getByLabelText('Bookmark');
-    // Active: subtle accent tint via color-mix, not the page-colored solid fill.
-    expect(active.style.background).toContain('color-mix');
-    expect(active.getAttribute('aria-pressed')).toBe('true');
-  });
-
-  it('shows the shrink glyph and calls onFullscreen when fullscreen', () => {
-    const onFullscreen = vi.fn();
-    const m = pagedManifest();
-    render(
-      <ReaderTopBar
-        manifest={m}
-        bookmarked={false}
-        onFullscreen={onFullscreen}
-        fullscreen
-      />,
-    );
-    fireEvent.click(screen.getByLabelText('Fullscreen'));
-    expect(onFullscreen).toHaveBeenCalledTimes(1);
   });
 });

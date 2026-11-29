@@ -40,12 +40,7 @@ import {
   type DonutSegment,
 } from '@/components/dashboard';
 import { Cover } from '@/components/Cover';
-import type {
-  ProfileData,
-  ProfileContinueItem,
-  ProfileFinishedItem,
-  ProfileMember,
-} from './data';
+import type { ProfileData, ProfileContinueItem, ProfileFinishedItem } from './data';
 import type { ActivityFeedItem } from '@/server/db/activity-events';
 
 const TYPE_ORDER: ContentType[] = ['manga', 'comic', 'light_novel', 'ebook', 'audiobook'];
@@ -219,7 +214,9 @@ export function CurrentlyReading({
                 {(() => {
                   const vl = volumeLabel(b.contentType, b.volumeNumber, b.volumeTitle);
                   return vl ? (
-                    <div className="font-mono text-[10.5px] tabular-nums text-muted-foreground">{vl}</div>
+                    <div className="font-mono text-[10.5px] tabular-nums text-muted-foreground">
+                      {vl}
+                    </div>
                   ) : null;
                 })()}
                 <div className="mt-2 flex items-center gap-2.5">
@@ -246,11 +243,7 @@ export function CurrentlyReading({
 }
 
 // ── activity timeline ────────────────────────────────────────
-export function ActivityTimeline({
-  items,
-}: {
-  items: ActivityFeedItem[];
-}): React.JSX.Element {
+export function ActivityTimeline({ items }: { items: ActivityFeedItem[] }): React.JSX.Element {
   return (
     <Card>
       <CardHead icon={Activity} title="Recent activity" />
@@ -289,7 +282,10 @@ export function ActivityTimeline({
                         {verb.v}
                       </span>{' '}
                       {a.seriesId != null ? (
-                        <Link href={`/library/${a.seriesId}`} className="font-medium text-foreground">
+                        <Link
+                          href={`/library/${a.seriesId}`}
+                          className="font-medium text-foreground"
+                        >
                           {title}
                         </Link>
                       ) : (
@@ -413,11 +409,7 @@ export function ProfileHeatmap({ data }: { data: ProfileData }): React.JSX.Eleme
 }
 
 // ── recently finished shelf ──────────────────────────────────
-export function FinishedShelf({
-  items,
-}: {
-  items: ProfileFinishedItem[];
-}): React.JSX.Element {
+export function FinishedShelf({ items }: { items: ProfileFinishedItem[] }): React.JSX.Element {
   return (
     <section>
       <SectionHead icon={CheckCircle2} title="Recently finished" />
@@ -440,7 +432,9 @@ export function FinishedShelf({
               {(() => {
                 const vl = volumeLabel(b.contentType, b.volumeNumber, b.volumeTitle);
                 return vl ? (
-                  <span className="font-mono text-[9.5px] tabular-nums text-muted-foreground truncate">{vl}</span>
+                  <span className="font-mono text-[9.5px] tabular-nums text-muted-foreground truncate">
+                    {vl}
+                  </span>
                 ) : null;
               })()}
             </div>
@@ -448,46 +442,6 @@ export function FinishedShelf({
         </div>
       )}
     </section>
-  );
-}
-
-// ── member strip ─────────────────────────────────────────────
-export function MemberStrip({
-  members,
-  currentId,
-}: {
-  members: ProfileMember[];
-  currentId: number;
-}): React.JSX.Element {
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="mr-1 font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
-        Members
-      </span>
-      {members.map((m) => {
-        const on = m.id === currentId;
-        return (
-          <Link
-            key={m.id}
-            href={`/profile/${m.id}`}
-            className={`inline-flex items-center gap-2 rounded-full py-[5px] pl-[5px] pr-3 ${
-              on ? 'border border-primary/40 bg-primary/10' : 'border border-border bg-card'
-            }`}
-          >
-            <Avatar
-              email={m.name}
-              name={m.name}
-              size={22}
-              avatarUrl={m.avatarUrl}
-              variant={colorFromSeed(m.name)}
-            />
-            <span className={`text-xs font-medium ${on ? 'text-primary' : 'text-foreground/80'}`}>
-              {firstName(m.name)}
-            </span>
-          </Link>
-        );
-      })}
-    </div>
   );
 }
 

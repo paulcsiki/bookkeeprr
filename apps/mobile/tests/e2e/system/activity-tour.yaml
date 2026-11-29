@@ -1,0 +1,90 @@
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+# Activity redesign tour on the fetch-mock fixtures (busy queue with paused,
+# stalling and importing rows, three failure kinds, history, tasks). Takes a
+# screenshot per view and of the detail and remove sheets for the design check;
+# the PNGs land in the run's flows/*/artifacts/. Harness / manual only.
+- runFlow: { file: ../onboarding/connected.yaml }
+- tapOn: { id: 'btn-go-library' }
+- assertVisible: { id: 'screen-library-grid' }
+- tapOn:
+    id: 'tab-home'
+    repeat: 2
+- extendedWaitUntil:
+    visible: { id: 'home-activity-button' }
+    timeout: 10000
+- tapOn: { id: 'home-activity-button' }
+- extendedWaitUntil:
+    visible: { id: 'queue-row-1' }
+    timeout: 10000
+- assertVisible: { id: 'activity-queue-summary' }
+- assertVisible: { id: 'queue-pause-1' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: activity-01-queue
+
+# Queue item sheet, then the remove confirm (cancelled).
+- tapOn: { id: 'queue-open-1' }
+- extendedWaitUntil:
+    visible: { id: 'queue-detail-remove' }
+    timeout: 5000
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: activity-02-detail
+- tapOn: { id: 'queue-detail-remove' }
+- extendedWaitUntil:
+    visible: { id: 'remove-confirm' }
+    timeout: 5000
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: activity-03-remove
+# Dismiss from the scrim above the sheet (the scrim has no a11y node on iOS).
+- tapOn: { point: '50%,12%' }
+- extendedWaitUntil:
+    notVisible: { id: 'remove-confirm' }
+    timeout: 5000
+- waitForAnimationToEnd: { timeout: 3000 }
+
+- tapOn: { id: 'tab-blocked' }
+- extendedWaitUntil:
+    visible: { id: 'btn-retry-all-failed' }
+    timeout: 5000
+- assertVisible: { id: 'failure-group-stalled' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: activity-04-blocked
+
+- tapOn: { id: 'tab-history' }
+- extendedWaitUntil:
+    visible: { id: 'history-row-5' }
+    timeout: 5000
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: activity-05-history
+
+- tapOn: { id: 'tab-tasks' }
+- extendedWaitUntil:
+    visible: { id: 'task-row-41' }
+    timeout: 5000
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: activity-06-tasks
+
+# Remove a queue row for real and see the Undo toast.
+- tapOn: { id: 'tab-downloading' }
+- extendedWaitUntil:
+    visible: { id: 'queue-row-1' }
+    timeout: 5000
+- tapOn: { id: 'queue-open-1' }
+- extendedWaitUntil:
+    visible: { id: 'queue-detail-remove' }
+    timeout: 5000
+- tapOn: { id: 'queue-detail-remove' }
+- extendedWaitUntil:
+    visible: { id: 'remove-confirm' }
+    timeout: 5000
+- tapOn: { id: 'remove-confirm' }
+- extendedWaitUntil:
+    visible: '(?i)undo'
+    timeout: 5000
+- takeScreenshot: activity-07-undo
+- extendedWaitUntil:
+    notVisible: { id: 'queue-row-1' }
+    timeout: 5000

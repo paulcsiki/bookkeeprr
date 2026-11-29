@@ -66,6 +66,9 @@ export async function POST(req: Request): Promise<NextResponse> {
     issuer: cfg.issuer,
     next: nextParam,
     returnTo: validatedReturnTo,
+    // `remember=0` ("Keep me signed in" off) gives a browser-session cookie;
+    // the mobile hand-off always remembers.
+    remember: validatedReturnTo !== null || url.searchParams.get('remember') !== '0',
   });
 
   return new NextResponse(null, {
@@ -75,4 +78,13 @@ export async function POST(req: Request): Promise<NextResponse> {
       'set-cookie': buildOidcPendingSetCookie(pending),
     },
   });
+}
+
+/**
+ * GET: the same flow, so a client that can only open a URL (the mobile app's
+ * in-app browser: `/api/auth/oidc/start?return_to=bookkeeprr://...`) can go
+ * straight to the IdP instead of through the web sign-in page.
+ */
+export async function GET(req: Request): Promise<NextResponse> {
+  return POST(req);
 }

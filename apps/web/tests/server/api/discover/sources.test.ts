@@ -30,34 +30,36 @@ afterEach(async () => {
 });
 
 describe('GET /api/discover/sources', () => {
-  it('returns all 5 sources, comicvine unconfigured when no api key', async () => {
-    const res = await GET();
+  it('returns all 7 sources, comicvine unconfigured when no api key', async () => {
+    const res = await GET(new Request('http://localhost/api/discover/sources'));
     expect(res.status).toBe(200);
-    const body = await res.json() as { sources: DiscoverSource[] };
-    expect(body.sources).toHaveLength(5);
+    const body = (await res.json()) as { sources: DiscoverSource[] };
+    expect(body.sources).toHaveLength(7);
     const ids = body.sources.map((s) => s.id);
     expect(ids).toContain('anilist');
     expect(ids).toContain('mangadex');
     expect(ids).toContain('comicvine');
     expect(ids).toContain('openlibrary');
     expect(ids).toContain('audnex');
+    expect(ids).toContain('mal');
+    expect(ids).toContain('novelupdates');
     const cv = body.sources.find((s) => s.id === 'comicvine')!;
     expect(cv.configured).toBe(false);
   });
 
   it('returns comicvine configured=true when api key is set', async () => {
     await comicVineApiKeySetting.set('my-api-key');
-    const res = await GET();
+    const res = await GET(new Request('http://localhost/api/discover/sources'));
     expect(res.status).toBe(200);
-    const body = await res.json() as { sources: DiscoverSource[] };
+    const body = (await res.json()) as { sources: DiscoverSource[] };
     const cv = body.sources.find((s) => s.id === 'comicvine')!;
     expect(cv.configured).toBe(true);
   });
 
-  it('non-comicvine sources always configured=true', async () => {
-    const res = await GET();
-    const body = await res.json() as { sources: DiscoverSource[] };
-    const others = body.sources.filter((s) => s.id !== 'comicvine');
+  it('sources without a credential requirement are always configured', async () => {
+    const res = await GET(new Request('http://localhost/api/discover/sources'));
+    const body = (await res.json()) as { sources: DiscoverSource[] };
+    const others = body.sources.filter((s) => !['comicvine', 'mal', 'novelupdates'].includes(s.id));
     for (const s of others) {
       expect(s.configured).toBe(true);
     }

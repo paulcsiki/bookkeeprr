@@ -52,10 +52,10 @@ describe('solveGet', () => {
   it('honours a custom maxTimeoutMs', async () => {
     const spy = vi.fn(
       async (_input: RequestInfo | URL, _init?: RequestInit) =>
-        new Response(
-          JSON.stringify({ status: 'ok', solution: { response: 'x' } }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        ),
+        new Response(JSON.stringify({ status: 'ok', solution: { response: 'x' } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
     );
     global.fetch = spy as unknown as typeof fetch;
     await solveGet('http://fs:8191', 'https://x', { maxTimeoutMs: 12000 });

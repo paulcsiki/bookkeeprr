@@ -1,12 +1,13 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { getDb } from '@/server/db/client';
-import { libraryFiles, volumes, chapters } from '@/server/db/schema';
+import { ownedChapterNumbers } from '@/server/db/chapter-ownership';
+import { chapters, libraryFiles, volumes } from '@/server/db/schema';
 import type { ReleaseRow, SeriesRow } from '@/server/db/schema';
 import { getSeries } from '@/server/db/series';
 import { listActiveDownloadsForSeries, updateDownload } from '@/server/db/downloads';
 import { rangeCovers } from '@/server/auto-grab/decide';
-import { deleteTorrent } from '@/server/integrations/qbittorrent';
-import { qbtConnectionSetting, isQbtConfigured } from '@/server/db/settings/qbt';
+import { getDownloadClient } from '@/server/download-clients';
+import type { DownloadClientKind } from '@/server/db/downloads';
 import { recordAuditEvent } from '@/server/audit/record';
 import { logger } from '@/server/logger';
 
@@ -56,11 +57,11 @@ export async function cancelRedundantSiblingDownloads(
     const series = await getSeries(seriesId);
     if (!series) return { superseded: 0 };
 
-    const owned = await loadOwnedSet(series);
+    const owned = await loadOwnedSets(series);
 
     const rows = await listActiveDownloadsForSeries(seriesId, CANCELABLE);
-    const cfg = await qbtConnectionSetting.get();
-    const qbtReady = isQbtConfigured(cfg);
+    // Per-client "is it configured" cache so each client is checked once.
+    const ready = new Map<DownloadClientKind, boolean>();
 
     for (const { download, release } of rows) {
       if (download.id === importedDownloadId) continue;
@@ -72,19 +73,36 @@ export async function cancelRedundantSiblingDownloads(
       // The targets this release covers that are NOT yet owned. A `rangeCovers`
       // re-check guards against any off-by-one between the enumerated integers
       // and the stored low/high.
-      const unownedCover = targets.filter((t) => !owned.has(t) && rangeCovers(release, t));
+      // In a volume series a chapter release's numbers are chapter numbers:
+      // compare them with owned chapters, never with owned volume numbers.
+      const ownedSet =
+        series.granularity === 'volume' && release.targetKind === 'chapter'
+          ? owned.chapters
+          : owned.targets;
+      const unownedCover = targets.filter((t) => !ownedSet.has(t) && rangeCovers(release, t));
       if (unownedCover.length > 0) continue; // still useful → spare
 
       // Redundant: covers only already-owned targets.
-      if (qbtReady) {
-        try {
-          await deleteTorrent(cfg, download.qbtHash, { deleteFiles: true });
-        } catch (err) {
-          log.warn(
-            { err: (err as Error).message, downloadId: download.id, qbtHash: download.qbtHash },
-            'redundant torrent delete failed; continuing',
-          );
+      // Remove from the owning client (best-effort); an unconfigured or
+      // unavailable client leaves the row superseded without a remote remove.
+      try {
+        const client = getDownloadClient(download.client);
+        let isReady = ready.get(download.client);
+        if (isReady === undefined) {
+          isReady = await client.isConfigured();
+          ready.set(download.client, isReady);
         }
+        if (isReady) await client.remove(download.clientRef, { deleteFiles: true });
+      } catch (err) {
+        log.warn(
+          {
+            err: (err as Error).message,
+            downloadId: download.id,
+            client: download.client,
+            clientRef: download.clientRef,
+          },
+          'redundant download remove failed; continuing',
+        );
       }
 
       await updateDownload(download.id, { status: 'superseded' });
@@ -94,7 +112,8 @@ export async function cancelRedundantSiblingDownloads(
           supersededDownloadId: download.id,
           byDownloadId: importedDownloadId,
           releaseId: release.id,
-          qbtHash: download.qbtHash,
+          client: download.client,
+          clientRef: download.clientRef,
         },
         'cancelled redundant download',
       );
@@ -112,27 +131,33 @@ export async function cancelRedundantSiblingDownloads(
 }
 
 /**
- * The owned target set per series granularity: volume numbers (volume series)
- * or chapter numberSorts (chapter series), reusing the `auto-grab/run.ts` join
- * query pattern. Reflects current library_files, including the just-imported
- * targets.
+ * Owned sets reflecting current library_files (including the just-imported
+ * targets). `targets` is per series granularity: volume numbers (volume
+ * series) or chapter numberSorts (chapter series). `chapters` is only used
+ * for chapter releases in a volume series: chapters with a chapter file plus
+ * every chapter mapped to a volume that has a volume file.
  */
-async function loadOwnedSet(series: SeriesRow): Promise<Set<number>> {
-  const owned = new Set<number>();
-  if (series.granularity === 'volume') {
-    const rows = await getDb()
-      .select({ number: volumes.number })
-      .from(libraryFiles)
-      .innerJoin(volumes, eq(libraryFiles.volumeId, volumes.id))
-      .where(eq(libraryFiles.seriesId, series.id));
-    rows.forEach((r) => owned.add(r.number));
-  } else {
-    const rows = await getDb()
-      .select({ numberSort: chapters.numberSort })
-      .from(libraryFiles)
-      .innerJoin(chapters, eq(libraryFiles.chapterId, chapters.id))
-      .where(eq(libraryFiles.seriesId, series.id));
-    rows.forEach((r) => owned.add(r.numberSort));
+async function loadOwnedSets(
+  series: SeriesRow,
+): Promise<{ targets: Set<number>; chapters: Set<number> }> {
+  if (series.granularity !== 'volume') {
+    return { targets: await ownedChapterNumbers(series), chapters: new Set() };
   }
-  return owned;
+  const db = getDb();
+  const volRows = await db
+    .select({ id: volumes.id, number: volumes.number })
+    .from(libraryFiles)
+    .innerJoin(volumes, eq(libraryFiles.volumeId, volumes.id))
+    .where(eq(libraryFiles.seriesId, series.id));
+  const targets = new Set(volRows.map((r) => r.number));
+  const chaptersOwned = await ownedChapterNumbers({ id: series.id, ownedThroughChapter: null });
+  const ownedVolumeIds = [...new Set(volRows.map((r) => r.id))];
+  if (ownedVolumeIds.length > 0) {
+    const mapped = await db
+      .select({ numberSort: chapters.numberSort })
+      .from(chapters)
+      .where(and(eq(chapters.seriesId, series.id), inArray(chapters.volumeId, ownedVolumeIds)));
+    for (const c of mapped) chaptersOwned.add(c.numberSort);
+  }
+  return { targets, chapters: chaptersOwned };
 }

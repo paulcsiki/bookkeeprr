@@ -6,7 +6,7 @@ import {
 import { createReplayRun, getInProgressReplayRun } from '@/server/db/replay-runs';
 import { enqueueJob } from '@/server/db/jobs';
 import { recordAuditEvent } from '@/server/audit/record';
-import { extractProxyIp, extractClientIp } from '@/server/auth/forward-auth/peer';
+import { extractPeerIp, extractClientIp } from '@/server/auth/forward-auth/peer';
 import type { UserRow } from '@/server/db/schema';
 import { logger } from '@/server/logger';
 
@@ -47,7 +47,7 @@ export async function maybeAutoEnqueueReplay(
         triggeredByFields: changedFields,
       },
       context: {
-        peerIp: extractProxyIp(req),
+        peerIp: extractPeerIp(req),
         clientIp: extractClientIp(req),
         userAgent: req.headers.get('user-agent'),
       },

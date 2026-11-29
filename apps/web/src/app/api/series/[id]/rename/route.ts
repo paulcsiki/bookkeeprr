@@ -9,10 +9,7 @@ export const dynamic = 'force-dynamic';
 
 type Ctx = { params: Promise<{ id: string }> };
 
-async function gate(
-  req: Request,
-  ctx: Ctx,
-): Promise<{ seriesId: number } | NextResponse> {
+async function gate(req: Request, ctx: Ctx): Promise<{ seriesId: number } | NextResponse> {
   const admin = await requireAdmin(req);
   if ('status' in admin) {
     return NextResponse.json({ message: admin.message }, { status: admin.status });

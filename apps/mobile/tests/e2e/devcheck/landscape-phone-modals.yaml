@@ -1,0 +1,49 @@
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+# Device check (iPhone simulator is the one that matters): the Search overlay
+# and the Reader are native modals outside the app's side padding on iOS; in
+# landscape their chrome must clear the notch side. Look at the lpm-* shots.
+#   scripts/mobile-e2e-mac.sh --platform ios --flows devcheck/landscape-phone-modals
+- runFlow: { file: ../onboarding/connected.yaml }
+- tapOn: { id: 'btn-go-library' }
+- assertVisible: { id: 'screen-library-grid' }
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'tab-search' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn: { id: 'library-search-bar' }
+- waitForAnimationToEnd
+- takeScreenshot: lpm-01-search
+- assertVisible: { id: 'search-input' }
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'search-close' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- tapOn:
+    id: 'tab-home'
+    repeat: 2
+- extendedWaitUntil:
+    visible: { id: 'continue-reading-rail' }
+    timeout: 10000
+- tapOn: { id: 'continue-card-1' }
+- assertVisible: { id: 'reader-comics' }
+- assertVisible: { id: 'reader-back' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: lpm-02-reader
+- setOrientation: PORTRAIT

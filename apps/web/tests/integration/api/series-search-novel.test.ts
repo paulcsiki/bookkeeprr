@@ -39,7 +39,11 @@ describe('GET /api/series/search — light_novel dispatch', () => {
     try {
       const res = await GET(req('contentType=light_novel&q=Re%3AZero'));
       expect(res.status).toBe(200);
-      await expectShape(SeriesSearchResponse, res, 'GET /api/series/search?contentType=light_novel');
+      await expectShape(
+        SeriesSearchResponse,
+        res,
+        'GET /api/series/search?contentType=light_novel',
+      );
       const body = await res.json();
       expect(body.contentType).toBe('light_novel');
       expect(body.results).toHaveLength(2);

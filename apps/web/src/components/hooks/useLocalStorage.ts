@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 export function useLocalStorage<T>(key: string, initial: T): [T, (v: T) => void] {
   const [value, setValue] = useState<T>(initial);
@@ -17,14 +17,18 @@ export function useLocalStorage<T>(key: string, initial: T): [T, (v: T) => void]
     }
   }, [key]);
 
-  const update = (v: T): void => {
-    setValue(v);
-    try {
-      window.localStorage.setItem(key, JSON.stringify(v));
-    } catch {
-      // ignore quota issues
-    }
-  };
+  // Stable across renders so callers can list it in effect deps.
+  const update = useCallback(
+    (v: T): void => {
+      setValue(v);
+      try {
+        window.localStorage.setItem(key, JSON.stringify(v));
+      } catch {
+        // ignore quota issues
+      }
+    },
+    [key],
+  );
 
   return [value, update];
 }

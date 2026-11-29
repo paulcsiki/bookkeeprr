@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
-import { syncProwlarr } from '@/server/indexers/prowlarr-sync';
+import { clearProwlarrAutoDisabled, syncProwlarr } from '@/server/indexers/prowlarr-sync';
 import { prowlarrConnectionSetting } from '@/server/db/settings/prowlarr';
 import {
   listIndexers,
@@ -16,7 +16,10 @@ beforeEach(async () => {
   h = await seedDb();
   await prowlarrConnectionSetting.set({ url: 'http://prowlarr:9696', apiKey: 'KEY' });
 });
-afterEach(() => { h.cleanup(); vi.restoreAllMocks(); });
+afterEach(() => {
+  h.cleanup();
+  vi.restoreAllMocks();
+});
 
 function mockRemote(list: { id: number; name: string; enable: boolean; categories: number[] }[]) {
   vi.spyOn(prowlarr, 'listProwlarrIndexers').mockResolvedValue(list);
@@ -60,7 +63,8 @@ describe('syncProwlarr', () => {
     mockRemote([{ id: 1, name: 'Books', enable: true, categories: [7020] }]);
     await syncProwlarr();
     const id = (await listIndexers()).find((x) => x.kind === 'torznab')!.id;
-    mockRemote([]); await syncProwlarr(); // disabled
+    mockRemote([]);
+    await syncProwlarr(); // disabled
     mockRemote([{ id: 1, name: 'Books', enable: true, categories: [7020] }]);
     await syncProwlarr();
     expect((await getIndexer(id))!.enabled).toBe(true);
@@ -84,11 +88,93 @@ describe('syncProwlarr', () => {
 
   it('leaves a manual (non-managed) torznab row untouched', async () => {
     const manualId = await insertIndexer({
-      kind: 'torznab', name: 'Manual', baseUrl: 'http://x/api', enabled: true,
-      configJson: { kind: 'torznab', queryTemplate: '{title}', contentTypes: ['ebook'], categoryByContentType: { ebook: '7020' }, apiKey: 'M', pollIntervalSeconds: 900 },
+      kind: 'torznab',
+      name: 'Manual',
+      baseUrl: 'http://x/api',
+      enabled: true,
+      configJson: {
+        kind: 'torznab',
+        queryTemplate: '{title}',
+        contentTypes: ['ebook'],
+        categoryByContentType: { ebook: '7020' },
+        apiKey: 'M',
+        pollIntervalSeconds: 900,
+      },
     });
     mockRemote([]);
     await syncProwlarr();
     expect((await getIndexer(manualId))!.enabled).toBe(true);
+  });
+
+  it('never re-enables a row the user disabled', async () => {
+    mockRemote([{ id: 1, name: 'Books', enable: true, categories: [7020] }]);
+    await syncProwlarr();
+    const id = (await listIndexers()).find((x) => x.kind === 'torznab')!.id;
+    // The admin disables it in bookkeeprr (the PATCH route's write).
+    await updateIndexer(id, { enabled: false });
+
+    await syncProwlarr();
+    expect((await getIndexer(id))!.enabled).toBe(false);
+  });
+
+  it('keeps user-edited content types, categories and query template', async () => {
+    mockRemote([{ id: 1, name: 'Books', enable: true, categories: [7020, 3030] }]);
+    await syncProwlarr();
+    const row = (await listIndexers()).find((x) => x.kind === 'torznab')!;
+    const cfg0 = parseIndexerConfig(row.configJson, 'torznab');
+    if (cfg0.kind !== 'torznab') throw new Error('expected torznab');
+    await updateIndexer(row.id, {
+      configJson: {
+        ...cfg0,
+        contentTypes: ['ebook'],
+        categoryByContentType: { ebook: '7020' },
+        queryTemplate: '{title} epub',
+      },
+    });
+
+    await syncProwlarr();
+    const cfg1 = parseIndexerConfig((await getIndexer(row.id))!.configJson, 'torznab');
+    if (cfg1.kind !== 'torznab') throw new Error('expected torznab');
+    expect(cfg1.contentTypes).toEqual(['ebook']);
+    expect(cfg1.categoryByContentType).toEqual({ ebook: '7020' });
+    expect(cfg1.queryTemplate).toBe('{title} epub');
+  });
+
+  it('still follows Prowlarr category changes on a row the user did not edit', async () => {
+    mockRemote([{ id: 1, name: 'Books', enable: true, categories: [7020] }]);
+    await syncProwlarr();
+    const id = (await listIndexers()).find((x) => x.kind === 'torznab')!.id;
+    mockRemote([{ id: 1, name: 'Books', enable: true, categories: [7020, 3030] }]);
+    await syncProwlarr();
+    const cfg = parseIndexerConfig((await getIndexer(id))!.configJson, 'torznab');
+    if (cfg.kind !== 'torznab') throw new Error('expected torznab');
+    expect(cfg.categoryByContentType).toEqual({
+      ebook: '7020',
+      light_novel: '7020',
+      audiobook: '3030',
+    });
+  });
+
+  it('enables a row first added while disabled in Prowlarr once Prowlarr enables it', async () => {
+    mockRemote([{ id: 1, name: 'Books', enable: false, categories: [7020] }]);
+    await syncProwlarr();
+    const id = (await listIndexers()).find((x) => x.kind === 'torznab')!.id;
+    expect((await getIndexer(id))!.enabled).toBe(false);
+    mockRemote([{ id: 1, name: 'Books', enable: true, categories: [7020] }]);
+    await syncProwlarr();
+    expect((await getIndexer(id))!.enabled).toBe(true);
+  });
+
+  it('an explicit enable/disable by the user hands the flag back to the user', async () => {
+    mockRemote([{ id: 1, name: 'Books', enable: true, categories: [7020] }]);
+    await syncProwlarr();
+    const id = (await listIndexers()).find((x) => x.kind === 'torznab')!.id;
+    mockRemote([]);
+    await syncProwlarr(); // sync disabled it
+    // The admin toggles it in bookkeeprr (PATCH { enabled } clears sync's claim).
+    await clearProwlarrAutoDisabled(id);
+    mockRemote([{ id: 1, name: 'Books', enable: true, categories: [7020] }]);
+    await syncProwlarr();
+    expect((await getIndexer(id))!.enabled).toBe(false);
   });
 });

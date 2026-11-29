@@ -74,7 +74,7 @@ describe('InAppBanner', () => {
         <InAppBanner />
       </ThemeProvider>,
     );
-    act(() => {
+    await act(() => {
       __emitForegroundMessage({ data: { foo: 'bar' } });
     });
     expect(queryByTestId('in-app-banner')).toBeNull();

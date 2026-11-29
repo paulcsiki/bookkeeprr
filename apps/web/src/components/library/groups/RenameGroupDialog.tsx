@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
+import { promptRenameFiles, RENAME_ALL_HREF } from '@/components/library/rename-prompt';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -62,6 +63,8 @@ export function RenameGroupDialog({ group, open, onOpenChange }: Props): React.J
         throw new Error(body.message ?? body.error ?? `HTTP ${r.status}`);
       }
       toast.success(`Renamed to "${trimmed}"`);
+      const updated = (await r.json().catch(() => ({}))) as { misplacedFiles?: number };
+      promptRenameFiles(updated.misplacedFiles, RENAME_ALL_HREF, (h) => router.push(h));
       onOpenChange(false);
       router.refresh();
     } catch (err) {
@@ -77,7 +80,7 @@ export function RenameGroupDialog({ group, open, onOpenChange }: Props): React.J
         <DialogHeader>
           <DialogTitle className="font-display">Rename group</DialogTitle>
           <DialogDescription>
-            Folders on disk re-route on the next rename pass.
+            Files on disk stay where they are until you rename them.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-2">

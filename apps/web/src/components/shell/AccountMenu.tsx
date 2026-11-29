@@ -1,35 +1,68 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { User, Bell, Contrast, LogOut, ChevronDown } from 'lucide-react';
-import { Avatar, AppearanceDialog, colorFromSeed } from '@bookkeeprr/ui';
+import { User, Palette, LogOut, ChevronDown, Smartphone, BookOpenCheck } from 'lucide-react';
+import { Avatar, AppearanceDialog } from '@bookkeeprr/ui';
 import { apiFetch } from '@/lib/api-fetch';
+import { onMeChanged } from '@/lib/me-events';
+import { selfAvatarEmail, selfAvatarVariant } from '@/lib/self-avatar';
+import { avatarEmailFor } from '@/lib/avatar-email';
+import { MobileAppDialog } from '@/components/shell/MobileAppDialog';
 
-type Me = { id: number; username: string; email?: string; displayName?: string | null; role: 'admin' | 'user'; avatarUrl?: string | null } | null;
+type Me = {
+  id: number;
+  username: string;
+  email?: string | null;
+  displayName?: string | null;
+  role: 'admin' | 'user';
+  avatarUrl?: string | null;
+  authSource?: 'local' | 'oidc' | 'forward_auth';
+} | null;
+
+const itemCls =
+  'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[14.5px] text-foreground hover:bg-[var(--color-hover)]';
 
 export function AccountMenu(): React.JSX.Element | null {
   const [me, setMe] = useState<Me>(null);
   const [open, setOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
+  const load = useCallback((isCancelled: () => boolean = () => false) => {
+    apiFetch('/api/auth/me')
+      .then(async (r) =>
+        r.ok ? ((await r.json().catch(() => null)) as { user: Me } | null) : null,
+      )
+      .then((j) => {
+        if (!isCancelled() && j !== null) setMe(j.user ?? null);
+      })
+      .catch(() => {
+        /* no-auth: hide */
+      });
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
-    apiFetch('/api/auth/me')
-      .then((r) => r.json() as Promise<{ user: Me }>)
-      .then((j) => { if (!cancelled) setMe(j.user); })
-      .catch(() => { /* no-auth — hide */ });
-    return () => { cancelled = true; };
-  }, []);
+    load(() => cancelled);
+    // The Profile page announces name / email / photo changes.
+    const off = onMeChanged(() => load(() => cancelled));
+    return () => {
+      cancelled = true;
+      off();
+    };
+  }, [load]);
 
   useEffect(() => {
     if (!open) return;
     function onPointerDown(e: PointerEvent): void {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     }
-    function onKey(e: KeyboardEvent): void { if (e.key === 'Escape') setOpen(false); }
+    function onKey(e: KeyboardEvent): void {
+      if (e.key === 'Escape') setOpen(false);
+    }
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKey);
     return () => {
@@ -49,7 +82,8 @@ export function AccountMenu(): React.JSX.Element | null {
 
   if (me === null) return null;
 
-  const email = me.email ?? `${me.username}@local`;
+  const email = selfAvatarEmail(me);
+  const variant = selfAvatarVariant(me);
   const shownName = me.displayName?.trim() || me.username;
   const firstName = shownName.split(/[\s._-]+/)[0] ?? shownName;
 
@@ -61,79 +95,117 @@ export function AccountMenu(): React.JSX.Element | null {
         aria-expanded={open}
         aria-label="Account menu"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center gap-2 rounded-full border border-transparent py-0.5 pl-1.5 pr-2.5 hover:border-border hover:bg-card"
+        className="inline-flex h-11 items-center gap-2.5 rounded-xl pl-1 pr-2.5 transition hover:bg-[var(--color-hover)]"
       >
-        <Avatar email={email} name={shownName} size={30} avatarUrl={me.avatarUrl} variant={colorFromSeed(email)} />
-        <span className="text-sm font-medium text-foreground/80">{firstName}</span>
+        <Avatar
+          email={email}
+          name={shownName}
+          size={36}
+          avatarUrl={me.avatarUrl}
+          variant={variant}
+        />
+        <span className="hidden text-[14.5px] font-medium text-foreground sm:inline">
+          {firstName}
+        </span>
         <ChevronDown
-          className={`h-3.5 w-3.5 text-muted-foreground transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
+          className={`size-3.5 text-muted-foreground transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
+          aria-hidden
         />
       </button>
       {open && (
         <div
           role="menu"
-          className="absolute right-0 z-50 mt-2 w-[272px] overflow-hidden rounded-lg border border-border bg-popover shadow-xl"
+          className="absolute right-0 z-50 mt-2 w-[268px] overflow-hidden rounded-xl border border-border bg-popover shadow-2xl"
         >
-          <div className="flex items-start gap-3 border-b border-border p-4">
-            <Avatar email={email} name={shownName} size={42} avatarUrl={me.avatarUrl} variant={colorFromSeed(email)} />
+          <div className="flex items-center gap-3 border-b border-border p-4">
+            <Avatar
+              email={email}
+              name={shownName}
+              size={40}
+              avatarUrl={me.avatarUrl}
+              variant={variant}
+            />
             <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-semibold text-foreground">{shownName}</div>
-              <div className="truncate font-mono text-[10.5px] text-muted-foreground">{email}</div>
+              <div className="truncate text-[15.5px] font-semibold text-foreground">
+                {shownName}
+              </div>
+              {/* Your own sign-in email, shown plainly (only ever to yourself). */}
+              <div
+                data-testid="account-menu-email"
+                className="truncate font-mono text-[12.5px] text-muted-foreground"
+              >
+                {avatarEmailFor(me) ?? me.username}
+              </div>
               <span
-                className={`mt-2 inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.1em] ${
+                className={`mt-1.5 inline-flex rounded-full px-2 py-[3px] font-mono text-[10px] font-semibold uppercase tracking-[0.12em] ${
                   me.role === 'admin'
-                    ? 'border-primary/35 bg-primary/10 text-primary'
-                    : 'border-border bg-muted text-muted-foreground'
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-[var(--color-elevated-2)] text-foreground'
                 }`}
               >
-                <span
-                  aria-hidden
-                  className={`h-[5px] w-[5px] rounded-full ${me.role === 'admin' ? 'bg-primary' : 'bg-muted-foreground'}`}
-                />
                 {me.role}
               </span>
             </div>
           </div>
           <div className="p-1.5">
             <Link
+              href="/profile"
+              role="menuitem"
+              onClick={() => setOpen(false)}
+              className={itemCls}
+            >
+              <BookOpenCheck className="size-4 text-muted-foreground" aria-hidden /> Profile
+            </Link>
+            <Link
               href="/account"
               role="menuitem"
               onClick={() => setOpen(false)}
-              className="flex items-center gap-3 rounded px-2.5 py-2 text-sm text-foreground hover:bg-muted"
+              className={itemCls}
             >
-              <User className="h-3.5 w-3.5 text-muted-foreground" /> Account settings
-            </Link>
-            <Link
-              href="/settings/notifications"
-              role="menuitem"
-              onClick={() => setOpen(false)}
-              className="flex items-center gap-3 rounded px-2.5 py-2 text-sm text-foreground hover:bg-muted"
-            >
-              <Bell className="h-3.5 w-3.5 text-muted-foreground" /> Notifications
+              <User className="size-4 text-muted-foreground" aria-hidden /> Account settings
             </Link>
             <button
               type="button"
               role="menuitem"
-              onClick={() => { setOpen(false); setAppearanceOpen(true); }}
-              className="flex w-full items-center gap-3 rounded px-2.5 py-2 text-left text-sm text-foreground hover:bg-muted"
+              onClick={() => {
+                setOpen(false);
+                setMobileOpen(true);
+              }}
+              className={itemCls}
             >
-              <Contrast className="h-3.5 w-3.5 text-muted-foreground" /> Appearance
+              <Smartphone className="size-4 text-muted-foreground" aria-hidden /> Mobile app
             </button>
-            <div className="my-1.5 mx-2 h-px bg-border" />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                setAppearanceOpen(true);
+              }}
+              className={itemCls}
+            >
+              <Palette className="size-4 text-muted-foreground" aria-hidden /> Appearance
+            </button>
+          </div>
+          <div className="border-t border-border p-1.5">
             <button
               type="button"
               role="menuitem"
               disabled={loggingOut}
               onClick={() => void logout()}
-              className="flex w-full items-center gap-3 rounded px-2.5 py-2 text-left text-sm text-[var(--color-err)] hover:bg-[var(--color-err)]/10"
+              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[14.5px] text-[var(--color-err)] hover:bg-[var(--color-hover)]"
             >
-              <LogOut className="h-3.5 w-3.5" /> {loggingOut ? 'Signing out…' : 'Sign out'}
+              <LogOut className="size-4" aria-hidden /> {loggingOut ? 'Signing out...' : 'Sign out'}
             </button>
           </div>
         </div>
       )}
+      <MobileAppDialog open={mobileOpen} onOpenChange={setMobileOpen} />
       {appearanceOpen && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-6" onClick={() => setAppearanceOpen(false)}>
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-6"
+          onClick={() => setAppearanceOpen(false)}
+        >
           <div className="w-full max-w-md" onClick={(e) => e.stopPropagation()}>
             <AppearanceDialog open onOpenChange={setAppearanceOpen} />
           </div>

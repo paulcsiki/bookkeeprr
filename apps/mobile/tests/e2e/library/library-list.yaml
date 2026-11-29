@@ -15,14 +15,21 @@ env:
 # and empty states, but reaching it confirms navigation landed on
 # LibraryHome rather than the AddSeries modal that Android job 1223
 # captured), then on grid-card-1 which only renders once MSW data
-# arrives. btn-filter only exists in the AppBar of the data state.
+# arrives.
 - assertVisible: { id: 'screen-library-grid' }
 - extendedWaitUntil:
     visible: { id: 'grid-card-1' }
     timeout: 10000
-# View toggle lives inside FilterSheet, not on the library screen:
-# tap btn-filter → tap filter-view-list → btn-filter-apply to dismiss.
-- tapOn: { id: 'btn-filter' }
-- tapOn: { id: 'filter-view-list' }
-- tapOn: { id: 'btn-filter-apply' }
+# The grid / list toggle sits on the result line (next to the sort label).
+- tapOn: { id: 'library-view-list' }
 - assertVisible: { id: 'screen-library-list' }
+- assertVisible: { id: 'list-row-1' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: library-list-status
+# And back again from the sort-and-filter sheet's View control.
+- tapOn: { id: 'btn-filter' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: library-filter-sheet
+- tapOn: { id: 'filter-view-grid' }
+- tapOn: { id: 'btn-filter-apply' }
+- assertVisible: { id: 'screen-library-grid' }

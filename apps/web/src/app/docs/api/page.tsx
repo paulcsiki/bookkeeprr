@@ -3,8 +3,7 @@ import { ApiReference } from './ApiReference';
 
 export const metadata: Metadata = {
   title: 'API Reference — bookkeeprr',
-  description:
-    'OpenAPI reference for the bookkeeprr REST API and the Readarr-compatible surface.',
+  description: 'OpenAPI reference for the bookkeeprr REST API and the Readarr-compatible surface.',
 };
 
 // Standalone, chrome-less route — opened in a new tab from the sidebar's

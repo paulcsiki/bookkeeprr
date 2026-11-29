@@ -6,9 +6,10 @@ import { loadProfileData } from '@/app/(app)/profile/[userId]/data';
 export const dynamic = 'force-dynamic';
 
 /**
- * A household member's read-only profile dossier as JSON — the same payload the
- * web `/profile/[userId]` page assembles server-side. Consumed by the mobile
- * app's profile screen. Activity timestamps are serialized to ISO strings and
+ * The signed-in user's own read-only profile dossier as JSON - the same payload
+ * the web `/profile/[userId]` page assembles server-side. Consumed by the mobile
+ * app's profile screen. Profiles are private: any other user id answers 404,
+ * the same as an unknown one, so it reveals nothing about other members. Activity timestamps are serialized to ISO strings and
  * the unbounded `meta` blob is dropped (mirrors /api/dashboard's feed shaping).
  */
 export async function GET(
@@ -28,6 +29,8 @@ export async function GET(
   if (!Number.isInteger(userId) || userId <= 0) {
     return NextResponse.json({ error: 'invalid user id' }, { status: 400 });
   }
+
+  if (userId !== viewerId) return NextResponse.json({ error: 'not found' }, { status: 404 });
 
   const data = await loadProfileData(userId, viewerId);
   if (data === null) return NextResponse.json({ error: 'not found' }, { status: 404 });

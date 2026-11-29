@@ -1,0 +1,39 @@
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn: { id: 'btn-update-dismiss', optional: true }
+- extendedWaitUntil: { visible: { id: 'screen-library-grid' }, timeout: 30000 }
+# Downloads Select mode hides the bar and the bar returns afterwards.
+- tapOn: { id: 'tab-library' }
+- scrollUntilVisible: { element: { id: 'grid-card-2' }, timeout: 20000 }
+- tapOn: { id: 'grid-card-2' }
+- extendedWaitUntil: { visible: { id: 'btn-volumes' }, timeout: 15000 }
+- tapOn: { id: 'btn-volumes' }
+- scrollUntilVisible: { element: { id: 'vol-2' }, timeout: 10000, centerElement: true }
+- tapOn: { id: 'vol-2' }
+- extendedWaitUntil: { visible: { id: 'volume-action-download' }, timeout: 10000 }
+- tapOn: { id: 'volume-action-download' }
+- extendedWaitUntil: { notVisible: { id: 'volume-action-download' }, timeout: 15000 }
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil: { visible: { id: 'screen-settings' }, timeout: 10000 }
+- scrollUntilVisible: { element: { id: 'row-downloads' }, centerElement: true }
+- tapOn: { id: 'row-downloads' }
+- extendedWaitUntil: { visible: { id: 'download-group-s-2' }, timeout: 30000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: hide-01-downloads
+- assertVisible: { id: 'tab-home' }
+- tapOn: { id: 'downloads-more' }
+- extendedWaitUntil: { visible: { id: 'downloads-action-select' }, timeout: 10000 }
+- tapOn: { id: 'downloads-action-select' }
+- extendedWaitUntil: { visible: { id: 'downloads-select-bar' }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: hide-02-select-mode
+- assertNotVisible: { id: 'tab-home' }
+- tapOn: { id: 'back-button' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: hide-03-after
+- assertVisible: { id: 'tab-home' }

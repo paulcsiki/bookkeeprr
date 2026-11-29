@@ -9,9 +9,37 @@ import {
   type CSSProperties,
 } from 'react';
 import type { SpineItem } from '@bookkeeprr/types';
-import { entryPathFor, fontStack } from './lib/text-settings';
+import { entryPathFor, fontFaceCss, fontFamilyDecl } from './lib/text-settings';
 import { epubColumnPageCount } from './lib/position';
 import type { ReaderFontKey, ReaderPageMode } from './SettingsSheet';
+
+/**
+ * Scroll-mode page turns. `page(dir)` scrolls one screen and reports `moved`,
+ * `edge` when already at the top (dir -1) or bottom (dir 1) of the item, or
+ * `pending` when the item has not loaded yet (the turn is a no-op).
+ */
+/**
+ * Keep the iframe's `#rd-font` element equal to the chosen font's face rules:
+ * created when a face is needed, rewritten when the font changed (Sans to
+ * Mono), removed when the font has none.
+ */
+export function syncFontFace(doc: Document, faceCss: string): void {
+  const face = doc.getElementById('rd-font') as HTMLStyleElement | null;
+  if (faceCss && !face) {
+    const el = doc.createElement('style');
+    el.id = 'rd-font';
+    el.textContent = faceCss;
+    doc.head.appendChild(el);
+  } else if (faceCss && face) {
+    if (face.textContent !== faceCss) face.textContent = faceCss;
+  } else if (face) {
+    face.remove();
+  }
+}
+
+export interface EpubScrollNav {
+  page: (dir: 1 | -1) => 'moved' | 'edge' | 'pending';
+}
 
 export interface EpubIframeProps {
   fileId: number;
@@ -34,6 +62,8 @@ export interface EpubIframeProps {
   onScrollPos?: (pos: number) => void;
   /** Seed the scroll offset to this 0..1 position when entering scroll mode. */
   scrollSeed?: number;
+  /** Receives the scroll-mode page-turn handle. */
+  scrollNavRef?: { current: EpubScrollNav | null };
   /**
    * The active reader page-theme key. The `--reader-*` custom properties live
    * on the parent's `data-reader-theme` element and do NOT cross into the
@@ -91,6 +121,7 @@ export function EpubIframe({
   onTap,
   onScrollPos,
   scrollSeed,
+  scrollNavRef,
   themeKey,
 }: EpubIframeProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -124,7 +155,7 @@ export function EpubIframe({
 
     const vw = container.clientWidth;
     const vh = container.clientHeight;
-    const stack = fontStack(fontKey);
+    const fontDecl = fontFamilyDecl(fontKey);
 
     // The `--reader-*` tokens are defined on the parent's themed element and
     // do not cross the iframe boundary. Resolve them from the nearest
@@ -143,6 +174,11 @@ export function EpubIframe({
       rootVars = `:root { ${decls} }`;
     }
 
+    // The dyslexic font's @font-face (data: URLs) lives in its own element so
+    // the large rule is written once, not on every re-measure.
+    const faceCss = fontFaceCss(fontKey);
+    syncFontFace(doc, faceCss);
+
     let style = doc.getElementById('rd-inject') as HTMLStyleElement | null;
     if (!style) {
       style = doc.createElement('style');
@@ -154,7 +190,7 @@ export function EpubIframe({
       ${rootVars}
       html, body { margin: 0; }
       body {
-        font-family: ${stack};
+        ${fontDecl}
         font-size: ${fontSize}px;
         line-height: ${lineH};
         color: var(--reader-ink, #1a1a1a);
@@ -246,6 +282,35 @@ export function EpubIframe({
     win.addEventListener('scroll', onScroll, { passive: true });
     return () => win.removeEventListener('scroll', onScroll);
   }, [loaded, paged]);
+
+  // Scroll-mode page turns for keys / the parent's Next and Prev. Only at the
+  // real top or bottom of the item does a turn fall through to the parent
+  // (next / previous item, or finishing the book).
+  useEffect(() => {
+    if (!scrollNavRef) return;
+    const handle: EpubScrollNav = {
+      page: (dir) => {
+        const iframe = iframeRef.current;
+        const doc = iframe?.contentDocument;
+        if (!loaded || !iframe || !doc) return 'pending';
+        const el = doc.scrollingElement ?? doc.documentElement;
+        if (!el) return 'pending';
+        const view = iframe.clientHeight;
+        const max = el.scrollHeight - view;
+        // One pixel of slack for sub-pixel scroll positions.
+        if (dir > 0 ? el.scrollTop >= max - 1 : el.scrollTop <= 1) return 'edge';
+        const stepPx = Math.max(1, Math.round(view * 0.9));
+        el.scrollTop = Math.max(0, Math.min(max, el.scrollTop + dir * stepPx));
+        // Report the new offset (a programmatic scroll may not fire `scroll`).
+        if (max > 0) onScrollPosRef.current?.(el.scrollTop / max);
+        return 'moved';
+      },
+    };
+    scrollNavRef.current = handle;
+    return () => {
+      if (scrollNavRef.current === handle) scrollNavRef.current = null;
+    };
+  }, [scrollNavRef, loaded]);
 
   // Tap-zone nav from the overlay (paged) — left third prev, right third next,
   // middle toggles chrome.

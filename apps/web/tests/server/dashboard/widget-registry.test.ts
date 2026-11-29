@@ -149,7 +149,17 @@ describe('page widget selection from prefs', () => {
   it('renders only enabled widgets in the stored order', () => {
     const prefs: DashboardPrefs = {
       // custom order: recent first, then a wide+rail pair, others disabled
-      order: ['recent', 'leaderboard', 'format', 'continue', 'personal', 'goals', 'feed', 'releases', 'server'],
+      order: [
+        'recent',
+        'leaderboard',
+        'format',
+        'continue',
+        'personal',
+        'goals',
+        'feed',
+        'releases',
+        'server',
+      ],
       enabled: {
         ...Object.fromEntries(WIDGET_IDS.map((id) => [id, false])),
         recent: true,

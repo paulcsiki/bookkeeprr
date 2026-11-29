@@ -2,6 +2,8 @@ import { defineConfig, devices } from '@playwright/test';
 
 const PORT = Number(process.env.BOOKKEEPRR_E2E_PORT ?? 13000);
 const BASE_URL = `http://localhost:${PORT}`;
+// Host port of the mock OAuth2 server (see tests/e2e/helpers/ports.ts).
+const OAUTH_PORT = process.env.BOOKKEEPRR_E2E_OAUTH_PORT ?? '18080';
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -23,12 +25,14 @@ export default defineConfig({
       name: 'chromium',
       use: {
         ...devices['Desktop Chrome'],
-        // Map host.docker.internal:18080 → 127.0.0.1:18080 in chrome so the
+        // Map host.docker.internal:<oauth port> → 127.0.0.1:<oauth port> in chrome so the
         // OIDC code-flow's IdP redirect lands on the host-side port. The
         // bookkeeprr container reaches the same URL via the host-gateway
         // extra_hosts mapping in docker-compose.e2e.yml.
         launchOptions: {
-          args: ['--host-resolver-rules=MAP host.docker.internal:18080 127.0.0.1:18080'],
+          args: [
+            `--host-resolver-rules=MAP host.docker.internal:${OAUTH_PORT} 127.0.0.1:${OAUTH_PORT}`,
+          ],
         },
       },
     },

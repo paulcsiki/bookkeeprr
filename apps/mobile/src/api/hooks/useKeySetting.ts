@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/auth/AuthContext';
 import { createApiClient, ApiError } from '@/api/client';
+import { invalidateDiscover } from './invalidateDiscover';
 import { keyResponse, KeyTestResult } from '@/api/schemas';
 
 /**
@@ -37,7 +38,10 @@ export function useSaveKeySetting(getPath: string, putPath: string, field: strin
       const client = createApiClient(state.creds, { onAuthFail: () => signOut() });
       return client.put(putPath, { [field]: value });
     },
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['key-setting', getPath] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['key-setting', getPath] });
+      invalidateDiscover(qc);
+    },
   });
 }
 

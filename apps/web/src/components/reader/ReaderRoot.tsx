@@ -1,16 +1,7 @@
 'use client';
 
-import {
-  useEffect,
-  useMemo,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from 'react';
-import {
-  resolveAutoTheme,
-  type ReaderThemeKey,
-} from './lib/reader-theme';
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { resolveAutoTheme, type ReaderThemeKey } from './lib/reader-theme';
 import {
   loadReaderSettings,
   saveReaderSettings,
@@ -98,9 +89,7 @@ export function ReaderRoot({
     return () => mql.removeEventListener('change', onChange);
   }, [auto]);
 
-  const effectiveTheme: ReaderThemeKey = auto
-    ? resolveAutoTheme(prefersDark)
-    : themeKey;
+  const effectiveTheme: ReaderThemeKey = auto ? resolveAutoTheme(prefersDark) : themeKey;
 
   const ctx = useMemo<ReaderThemeState>(
     () => ({

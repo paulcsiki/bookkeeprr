@@ -9,6 +9,7 @@ export async function GET(req: Request): Promise<NextResponse> {
   const parsed = CalendarQuery.safeParse({
     from: url.searchParams.get('from') ?? undefined,
     to: url.searchParams.get('to') ?? undefined,
+    units: url.searchParams.get('units') ?? undefined,
   });
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.message }, { status: 400 });
@@ -21,6 +22,6 @@ export async function GET(req: Request): Promise<NextResponse> {
   if (toExclusive <= from) {
     return NextResponse.json({ error: 'to must be after from' }, { status: 400 });
   }
-  const entries = await listCalendarEntries(from, toExclusive);
+  const entries = await listCalendarEntries(from, toExclusive, { units: parsed.data.units });
   return NextResponse.json({ entries });
 }

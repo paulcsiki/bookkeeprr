@@ -1,5 +1,60 @@
 # Changelog
 
+## v1.2.0 - 2026-11-29
+
+### Security
+
+- **This release includes a security fix. Please update.**
+- Running bookkeeprr behind a reverse proxy? See the [reverse proxy guide](https://github.com/paulcsiki/bookkeeprr/blob/main/docs/deploy.md#reverse-proxy) after updating
+
+### Added
+
+- Built-in MCP server with OAuth: connect AI agents such as Claude Code or claude.ai to your library, with read-only or full access, and manage them under Account, AI agents
+- rTorrent support alongside qBittorrent, with remote path mapping and guarded switching
+- Suwayomi: link series to a source, browse it in Discover and review matches
+- Collections: group books, convert standalone books into one, match or delete a collection
+- Move a misfiled file to another title from the series page
+- One library import flow for every content type, with folders mirrored as groups
+- Rename prompts after a title, group or template change
+- Subscribe to the release calendar from any calendar app
+- The calendar covers chapters, comic issues and single books
+- Admins can create, edit and delete quality profiles
+- Live download state on volumes and chapters, plus a per-series Activity filter
+- Choose monitoring when adding a series; future monitoring explains itself and offers Monitor all
+- Dyslexic font and fit-to-screen for PDFs in the readers
+- Failed webhook deliveries retry and show their last error
+- Optional first-run setup token (`BOOKKEEPRR_SETUP_TOKEN`) guards a fresh install
+- Admins can unlock a user's sign-in or reset their two-factor
+- Right-click row actions on volumes and users
+- Release search names the indexers it searched and which failed
+- Configurable download stall timeout
+- The reader names the browser tab after the open title and volume
+
+### Changed
+
+- Settings are regrouped and restyled, with merged pages for metadata sources, sign-in and API access
+- Accounts are email and password; screens say Email, not username
+- Background searches cover every known title, rotating through them
+- Matching is smarter for light novels, single books and comic issue numbers
+- Media servers are asked to rescan after every library change
+- Integration settings are readable by admins only
+
+### Fixed
+
+- Signed-in browser sessions no longer act as the system API key, which caused a login redirect loop ([#2](https://github.com/paulcsiki/bookkeeprr/pull/2) by [@mannixteam](https://github.com/mannixteam))
+- The audiobook reader has its scrubber back and comic readers show chapter ticks
+- Reopening an EPUB keeps your place, and the reading streak counts your whole history
+- Files in per-type library folders outside the media root open in the reader
+- Library health scan no longer blacklists missing files or scans unavailable folders
+- Re-routing a file keeps sibling files apart and fails fast when a file is missing
+- A stalled download is retried once, then the release is rejected
+- Torrent client credentials no longer appear in grab and import errors
+- Discover names failed providers and respects the content type
+- Library folder cards show their covers again
+- Reader controls fade and slide again, and the comics page resizes smoothly when they show and hide
+- The profile breadcrumb shows your name instead of a number
+- Many layout, keyboard and copy fixes across Activity, Calendar and Settings
+
 ## v1.1.1 - 2026-07-05
 
 ### Fixed

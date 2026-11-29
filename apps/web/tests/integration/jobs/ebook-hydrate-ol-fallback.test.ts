@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
+import { insertVolume } from '@/server/db/volumes';
 import { ebookHydrateDescriptor } from '@/server/jobs/kinds/ebook-hydrate';
 import { insertSeries, getSeries } from '@/server/db/series';
 import * as googleBooks from '@/server/integrations/googlebooks';
@@ -15,6 +16,13 @@ import * as ol from '@/server/integrations/openlibrary';
 let h: SeedHandle;
 beforeEach(async () => {
   h = await seedDb({ skipDefaultSeries: true });
+  // No test reaches OpenLibrary or Google Books: every lookup defaults to
+  // "nothing found" and tests override the ones they exercise.
+  vi.spyOn(ol, 'getWork').mockResolvedValue(null);
+  vi.spyOn(ol, 'getWorkEdition').mockResolvedValue({ isbn: null, pages: null });
+  vi.spyOn(ol, 'getEditionByIsbn').mockResolvedValue(null);
+  vi.spyOn(googleBooks, 'lookupByIsbn').mockResolvedValue(null);
+  vi.spyOn(gbClient, 'getVolume').mockResolvedValue(null);
 });
 afterEach(() => {
   h.cleanup();
@@ -238,6 +246,9 @@ describe('OL-by-ISBN fallback (C)', () => {
       pageCount: 300,
       startYear: 1995,
     });
+    // The single volume already has its release date, so the calendar date
+    // lookup (which also reads the edition by ISBN) has nothing to do either.
+    await insertVolume({ seriesId: id, number: 1, releaseDate: new Date('1995-01-01') });
 
     vi.spyOn(googleBooks, 'lookupByIsbn').mockResolvedValue(null);
 
@@ -289,10 +300,12 @@ describe('lookupByIsbn API key wire-up in ebook-hydrate', () => {
     });
 
     let calledWithKey: string | null | undefined;
-    const gbSpy = vi.spyOn(googleBooks, 'lookupByIsbn').mockImplementation(async (_isbn, apiKey) => {
-      calledWithKey = apiKey;
-      return { description: 'Test', pageCount: null, coverUrl: null };
-    });
+    const gbSpy = vi
+      .spyOn(googleBooks, 'lookupByIsbn')
+      .mockImplementation(async (_isbn, apiKey) => {
+        calledWithKey = apiKey;
+        return { description: 'Test', pageCount: null, coverUrl: null };
+      });
 
     await ebookHydrateDescriptor.handler({ seriesId: id }, 1);
 

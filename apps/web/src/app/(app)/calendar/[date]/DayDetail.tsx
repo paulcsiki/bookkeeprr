@@ -5,31 +5,23 @@ import { useMemo, useState } from 'react';
 import { ContentTypePill } from '@/components/ContentTypePill';
 import { Cover } from '@/components/Cover';
 import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
 import type { ContentType } from '@/server/content-type';
 import type { CalendarEntry } from '@/server/db/calendar';
-import { TYPE_LABEL } from '../lib';
-
-type Filter = 'all' | ContentType;
-
-const FILTER_ORDER: readonly ContentType[] = [
-  'manga',
-  'light_novel',
-  'comic',
-  'ebook',
-  'audiobook',
-];
+import { FilterChips } from '../FilterChips';
+import { type TypeFilter, unitLabelBesideTitle, unmonitoredClass } from '../lib';
+import { cn } from '@/lib/utils';
 
 type Props = {
   entries: CalendarEntry[];
+  initialType?: ContentType;
 };
 
-export function DayDetail({ entries }: Props): React.JSX.Element {
-  const [filter, setFilter] = useState<Filter>('all');
+export function DayDetail({ entries, initialType }: Props): React.JSX.Element {
+  const [filter, setFilter] = useState<TypeFilter>(initialType ?? 'all');
 
   const counts = useMemo(() => {
-    const m = new Map<ContentType, number>();
-    for (const e of entries) m.set(e.contentType, (m.get(e.contentType) ?? 0) + 1);
+    const m: Partial<Record<ContentType, number>> = {};
+    for (const e of entries) m[e.contentType] = (m[e.contentType] ?? 0) + 1;
     return m;
   }, [entries]);
 
@@ -41,24 +33,12 @@ export function DayDetail({ entries }: Props): React.JSX.Element {
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-7 py-3.5">
-        <FilterPill
-          label={`All · ${entries.length}`}
-          active={filter === 'all'}
-          onClick={() => setFilter('all')}
-          variant="primary"
+        <FilterChips
+          counts={counts}
+          total={entries.length}
+          selected={filter}
+          onSelect={setFilter}
         />
-        {FILTER_ORDER.map((t) => {
-          const n = counts.get(t) ?? 0;
-          if (n === 0) return null;
-          return (
-            <FilterPill
-              key={t}
-              label={`${TYPE_LABEL[t]} · ${n}`}
-              active={filter === t}
-              onClick={() => setFilter(t)}
-            />
-          );
-        })}
         <span className="ml-auto font-mono text-[11px] uppercase tracking-[0.06em] text-muted-foreground">
           Sorted by · series
         </span>
@@ -71,7 +51,7 @@ export function DayDetail({ entries }: Props): React.JSX.Element {
       ) : (
         <ul className="py-2">
           {filtered.map((e) => (
-            <ReleaseRow key={e.volumeId} entry={e} />
+            <ReleaseRow key={e.key} entry={e} />
           ))}
         </ul>
       )}
@@ -79,41 +59,24 @@ export function DayDetail({ entries }: Props): React.JSX.Element {
   );
 }
 
-function FilterPill({
-  label,
-  active,
-  onClick,
-  variant,
-}: {
-  label: string;
-  active: boolean;
-  onClick: () => void;
-  variant?: 'primary';
-}): React.JSX.Element {
-  const isPrimaryActive = active && variant === 'primary';
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        'inline-flex h-7 items-center rounded-full border px-3 font-mono text-[11px] uppercase tracking-[0.10em] transition-colors',
-        isPrimaryActive
-          ? 'border-transparent bg-primary text-primary-foreground'
-          : active
-            ? 'border-primary/40 bg-primary/10 text-primary'
-            : 'border-border text-muted-foreground hover:border-input hover:text-foreground',
-      )}
-    >
-      {label}
-    </button>
-  );
-}
-
 function MonitorStatus({
   monitoring,
+  preFloor,
 }: {
   monitoring: CalendarEntry['monitoring'];
+  preFloor?: CalendarEntry['preFloor'];
 }): React.JSX.Element {
+  if (preFloor === true) {
+    return (
+      <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-muted-foreground">
+        <span
+          className="h-1.5 w-1.5 rounded-full"
+          style={{ backgroundColor: 'var(--color-warn)' }}
+        />
+        Not a target (before the Future only start)
+      </span>
+    );
+  }
   if (monitoring === 'none') {
     return (
       <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-muted-foreground">
@@ -135,11 +98,15 @@ function MonitorStatus({
 
 function ReleaseRow({ entry }: { entry: CalendarEntry }): React.JSX.Element {
   const byline = [entry.author, entry.publisher].filter(Boolean).join(' · ');
+  const unit = unitLabelBesideTitle(entry);
   return (
     <li>
       <Link
         href={`/library/${entry.seriesId}` as const}
-        className="grid grid-cols-[58px_1fr_auto] items-center gap-5 border-t border-border px-7 py-3.5 first:border-t-0 hover:bg-hover"
+        className={cn(
+          'grid grid-cols-[58px_1fr_auto] items-center gap-5 border-t border-border px-7 py-3.5 first:border-t-0 hover:bg-hover',
+          unmonitoredClass(entry),
+        )}
       >
         <div className="relative aspect-[2/3] w-[58px] overflow-hidden rounded-md border border-border bg-muted">
           <Cover
@@ -152,8 +119,8 @@ function ReleaseRow({ entry }: { entry: CalendarEntry }): React.JSX.Element {
         </div>
         <div className="min-w-0">
           <div className="font-display text-base font-semibold leading-tight tracking-tight">
-            {entry.seriesTitle}{' '}
-            <span className="text-muted-foreground">· v{entry.volumeNumber}</span>
+            {entry.seriesTitle}
+            {unit && <span className="text-muted-foreground"> · {unit}</span>}
           </div>
           {byline && (
             <div className="mt-1 font-mono text-[11px] uppercase tracking-[0.04em] text-muted-foreground">
@@ -162,7 +129,7 @@ function ReleaseRow({ entry }: { entry: CalendarEntry }): React.JSX.Element {
           )}
           <div className="mt-2 flex flex-wrap items-center gap-2.5">
             <ContentTypePill type={entry.contentType} />
-            <MonitorStatus monitoring={entry.monitoring} />
+            <MonitorStatus monitoring={entry.monitoring} preFloor={entry.preFloor} />
             {entry.volumeTitle && (
               <span className="truncate text-[12px] text-foreground/70">{entry.volumeTitle}</span>
             )}

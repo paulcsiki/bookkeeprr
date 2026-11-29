@@ -54,7 +54,7 @@ test.describe('Discover page', () => {
     };
 
     expect(Array.isArray(body.sources), 'expected sources to be an array').toBe(true);
-    expect(body.sources.length, 'expected exactly 5 sources').toBe(5);
+    expect(body.sources.length, 'expected exactly 7 sources').toBe(7);
 
     const ids = body.sources.map((s) => s.id);
     expect(ids).toContain('anilist');
@@ -62,6 +62,8 @@ test.describe('Discover page', () => {
     expect(ids).toContain('comicvine');
     expect(ids).toContain('openlibrary');
     expect(ids).toContain('audnex');
+    expect(ids).toContain('mal');
+    expect(ids).toContain('novelupdates');
 
     // Each source must have id (string), label (string), configured (boolean).
     for (const source of body.sources) {
@@ -100,9 +102,11 @@ test.describe('Discover page', () => {
           inLib?: boolean;
         }>;
       }>;
+      providerErrors: Array<{ provider: string; contentType: string | null; message: string }>;
     };
 
     expect(Array.isArray(body.rows), 'expected rows to be an array').toBe(true);
+    expect(Array.isArray(body.providerErrors), 'expected providerErrors to be an array').toBe(true);
     expect(body.rows.length, 'expected exactly 3 rows').toBe(3);
 
     const ids = body.rows.map((r) => r.id);

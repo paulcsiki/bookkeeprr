@@ -42,6 +42,8 @@ export interface ReaderPalette {
   sel: string;
   /** Theme accent (`--reader-accent`). */
   accent: string;
+  /** Surface around a page: comic margins, webtoon gutters (`--reader-backdrop`). */
+  backdrop: string;
 }
 
 /**
@@ -62,6 +64,7 @@ const BASE: Record<ReaderThemeKey, Omit<ReaderPalette, 'accent'>> = {
     line: 'hsl(38 14% 84%)',
     line2: 'hsl(38 12% 78%)',
     sel: 'hsl(45 90% 62% / 0.34)',
+    backdrop: '#ebe6db',
   },
   sepia: {
     page: '#f3e7cf',
@@ -73,6 +76,7 @@ const BASE: Record<ReaderThemeKey, Omit<ReaderPalette, 'accent'>> = {
     line: 'hsl(33 32% 76%)',
     line2: 'hsl(33 28% 70%)',
     sel: 'hsl(35 80% 55% / 0.34)',
+    backdrop: '#e6d6b6',
   },
   dark: {
     page: 'hsl(240 8% 12%)',
@@ -84,6 +88,7 @@ const BASE: Record<ReaderThemeKey, Omit<ReaderPalette, 'accent'>> = {
     line: 'hsl(240 6% 20%)',
     line2: 'hsl(240 6% 26%)',
     sel: 'hsl(263 70% 60% / 0.32)',
+    backdrop: 'hsl(240 9% 7%)',
   },
   oled: {
     page: '#000000',
@@ -95,8 +100,23 @@ const BASE: Record<ReaderThemeKey, Omit<ReaderPalette, 'accent'>> = {
     line: 'hsl(240 6% 15%)',
     line2: 'hsl(240 6% 22%)',
     sel: 'hsl(263 70% 60% / 0.34)',
+    backdrop: '#000000',
   },
 };
+
+/**
+ * The two optical filters painted above the page (mirrors the web
+ * `ReaderRoot`): a black dimmer for brightness and a warm multiply for warmth.
+ * They are filters, not theme colours, so they do not change per theme. Alpha
+ * is applied by the overlay's opacity.
+ */
+export const READER_DIM_OVERLAY = 'rgb(0, 0, 0)';
+export const READER_WARM_OVERLAY = 'rgb(255, 170, 90)';
+
+/** The swatch ink each theme previews in the Display sheet ("Aa"). */
+export function readerSwatch(key: ReaderThemeKey): { page: string; ink: string } {
+  return { page: BASE[key].page, ink: BASE[key].ink };
+}
 
 /**
  * Resolve a reader-page palette for `key`. `primary` is the active app accent

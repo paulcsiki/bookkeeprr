@@ -81,8 +81,13 @@ export function shouldRefreshProfile(s: ProfileState, now: number): boolean {
 }
 
 const EMPTY: ProfileState = {
-  id: null, username: null, displayName: null, email: null,
-  avatarUrl: null, avatarLocalPath: null, fetchedAt: 0,
+  id: null,
+  username: null,
+  displayName: null,
+  email: null,
+  avatarUrl: null,
+  avatarLocalPath: null,
+  fetchedAt: 0,
 };
 
 interface ProfileStore extends ProfileState {
@@ -96,6 +101,14 @@ export const useProfile = create<ProfileStore>((set) => ({
   setAvatar: (localPath) => set((s) => reduceSetAvatar(s, localPath)),
 }));
 
+/**
+ * Forget the cached profile (sign-in / sign-out), so a new account never sees
+ * the previous account's name, avatar or id. Persisted empty like any change.
+ */
+export function resetProfile(): void {
+  useProfile.setState({ ...EMPTY });
+}
+
 /** Non-React snapshot for the refresh side-effect. */
 export function profileSnapshot(): ProfileState {
   return useProfile.getState();
@@ -104,8 +117,13 @@ export function profileSnapshot(): ProfileState {
 // Persist on every change (advisory; fire-and-forget).
 useProfile.subscribe((s) => {
   const persisted: ProfileState = {
-    id: s.id, username: s.username, displayName: s.displayName, email: s.email,
-    avatarUrl: s.avatarUrl, avatarLocalPath: s.avatarLocalPath, fetchedAt: s.fetchedAt,
+    id: s.id,
+    username: s.username,
+    displayName: s.displayName,
+    email: s.email,
+    avatarUrl: s.avatarUrl,
+    avatarLocalPath: s.avatarLocalPath,
+    fetchedAt: s.fetchedAt,
   };
   void AsyncStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(persisted));
 });

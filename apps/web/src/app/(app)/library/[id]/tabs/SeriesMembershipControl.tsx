@@ -14,13 +14,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { apiFetch } from '@/lib/api-fetch';
+import { errorMessage } from '@/lib/api-error';
 import type { SeriesRow, BookSeriesRow } from '@/server/db/schema';
 import type { BookSeriesSummary } from '@bookkeeprr/types';
 
@@ -48,9 +44,7 @@ export function SeriesMembershipControl({
   const [currentBookSeriesId, setCurrentBookSeriesId] = useState<number | null>(
     initialBookSeries?.id ?? null,
   );
-  const [position, setPosition] = useState<string>(
-    initialBookSeries != null ? '' : '',
-  );
+  const [position, setPosition] = useState<string>(initialBookSeries != null ? '' : '');
 
   const [createOpen, setCreateOpen] = useState(false);
   const [newSeriesName, setNewSeriesName] = useState('');
@@ -66,26 +60,21 @@ export function SeriesMembershipControl({
   });
 
   const assignMutation = useMutation({
-    mutationFn: async ({
-      bookSeriesId,
-      pos,
-    }: {
-      bookSeriesId: number;
-      pos: number | null;
-    }) => {
+    mutationFn: async ({ bookSeriesId, pos }: { bookSeriesId: number; pos: number | null }) => {
       const r = await apiFetch(`/api/book-series/${bookSeriesId}/members`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ seriesId: series.id, position: pos }),
       });
-      if (!r.ok) {
-        const body = (await r.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error ?? `HTTP ${r.status}`);
-      }
-      return bookSeriesId;
+      if (!r.ok) throw new Error(await errorMessage(r, 'Could not add to collection'));
+      const body = (await r.json().catch(() => ({}))) as {
+        moved?: Array<{ fromBookSeriesId: number }>;
+      };
+      return { bookSeriesId, movedFrom: (body.moved ?? []).map((m) => m.fromBookSeriesId) };
     },
-    onSuccess: (bookSeriesId) => {
-      toast.success('Added to series');
+    onSuccess: ({ bookSeriesId, movedFrom }) => {
+      const fromName = data?.bookSeries.find((bs) => movedFrom.includes(bs.id))?.name;
+      toast.success(fromName ? `Moved from ${fromName}` : 'Added to collection');
       setCurrentBookSeriesId(bookSeriesId);
       void qc.invalidateQueries({ queryKey: ['book-series'] });
       router.refresh();
@@ -95,17 +84,13 @@ export function SeriesMembershipControl({
 
   const removeMutation = useMutation({
     mutationFn: async (bookSeriesId: number) => {
-      const r = await apiFetch(
-        `/api/book-series/${bookSeriesId}/members/${series.id}`,
-        { method: 'DELETE' },
-      );
-      if (!r.ok) {
-        const body = (await r.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error ?? `HTTP ${r.status}`);
-      }
+      const r = await apiFetch(`/api/book-series/${bookSeriesId}/members/${series.id}`, {
+        method: 'DELETE',
+      });
+      if (!r.ok) throw new Error(await errorMessage(r, 'Could not remove from collection'));
     },
     onSuccess: () => {
-      toast.success('Removed from series');
+      toast.success('Removed from collection');
       setCurrentBookSeriesId(null);
       setPosition('');
       void qc.invalidateQueries({ queryKey: ['book-series'] });
@@ -121,10 +106,7 @@ export function SeriesMembershipControl({
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ name, contentType: series.contentType }),
       });
-      if (!r.ok) {
-        const body = (await r.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error ?? `HTTP ${r.status}`);
-      }
+      if (!r.ok) throw new Error(await errorMessage(r, 'Could not create collection'));
       return (await r.json()) as BookSeriesSummary;
     },
     onSuccess: (created) => {
@@ -150,14 +132,11 @@ export function SeriesMembershipControl({
   }
 
   const isBusy =
-    isLoading ||
-    assignMutation.isPending ||
-    removeMutation.isPending ||
-    createMutation.isPending;
+    isLoading || assignMutation.isPending || removeMutation.isPending || createMutation.isPending;
 
   return (
     <div data-testid="series-membership-control" className="space-y-2">
-      <Label>Book series</Label>
+      <Label htmlFor="series-membership-select">Collection</Label>
 
       <div className="flex gap-2 items-end">
         <div className="flex-1">
@@ -166,7 +145,7 @@ export function SeriesMembershipControl({
             onValueChange={handleSelectChange}
             disabled={isBusy}
           >
-            <SelectTrigger>
+            <SelectTrigger id="series-membership-select">
               <SelectValue placeholder="None" />
             </SelectTrigger>
             <SelectContent>
@@ -179,7 +158,7 @@ export function SeriesMembershipControl({
                   </span>
                 </SelectItem>
               ))}
-              <SelectItem value={CREATE_VALUE}>Create new series…</SelectItem>
+              <SelectItem value={CREATE_VALUE}>New collection…</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -206,7 +185,7 @@ export function SeriesMembershipControl({
           disabled={isBusy}
           onClick={() => removeMutation.mutate(currentBookSeriesId)}
         >
-          {removeMutation.isPending ? 'Removing…' : 'Remove from series'}
+          {removeMutation.isPending ? 'Removing…' : 'Remove from collection'}
         </Button>
       )}
 
@@ -214,11 +193,11 @@ export function SeriesMembershipControl({
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Create book series</DialogTitle>
+            <DialogTitle>New collection</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 pt-2">
             <div className="space-y-2">
-              <Label htmlFor="new-series-name">Series name</Label>
+              <Label htmlFor="new-series-name">Collection name</Label>
               <Input
                 id="new-series-name"
                 value={newSeriesName}

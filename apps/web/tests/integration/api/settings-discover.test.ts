@@ -1,11 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
+import { requestWith, sessionCookie } from '../helpers/sessions';
 import { expectShape } from '../../helpers/assert-spec';
 import { ErrorResponse, MessageResponse } from '@/server/openapi/schemas/common';
-import {
-  DiscoverSettingsResponse,
-  SettingsOkResponse,
-} from '@/server/openapi/schemas/settings';
+import { DiscoverSettingsResponse, SettingsOkResponse } from '@/server/openapi/schemas/settings';
 import { discoverTrendingSourceSetting } from '@/server/db/settings/discover';
 import { GET, PUT } from '@/app/api/settings/discover/route';
 import { insertUser } from '@/server/db/users';
@@ -42,7 +40,7 @@ async function userCookie(): Promise<string> {
 
 describe('GET/PUT /api/settings/discover', () => {
   it('GET returns the default trending source (anilist)', async () => {
-    const res = await GET();
+    const res = await GET(requestWith(await sessionCookie('admin', 'reader-admin')));
     await expectShape(DiscoverSettingsResponse, res, 'GET /api/settings/discover');
     const body = await res.json();
     expect(body.trendingSource).toBe('anilist');
@@ -50,7 +48,7 @@ describe('GET/PUT /api/settings/discover', () => {
 
   it('GET returns the stored trending source', async () => {
     await discoverTrendingSourceSetting.set('mal');
-    const res = await GET();
+    const res = await GET(requestWith(await sessionCookie('admin', 'reader-admin')));
     const body = await res.json();
     expect(body.trendingSource).toBe('mal');
   });
@@ -105,5 +103,19 @@ describe('GET/PUT /api/settings/discover', () => {
     );
     expect(res.status).toBe(400);
     await expectShape(ErrorResponse, res, 'PUT /api/settings/discover (400)');
+  });
+});
+
+describe('GET /api/settings/discover is admin-only', () => {
+  it('401 without a session', async () => {
+    const res = await GET(requestWith(null));
+    expect(res.status).toBe(401);
+    await expectShape(MessageResponse, res, 'GET /api/settings/discover (401)');
+  });
+
+  it('403 for a member', async () => {
+    const res = await GET(requestWith(await sessionCookie('user', 'reader-member')));
+    expect(res.status).toBe(403);
+    await expectShape(MessageResponse, res, 'GET /api/settings/discover (403)');
   });
 });

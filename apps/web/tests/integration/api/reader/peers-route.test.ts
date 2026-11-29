@@ -66,10 +66,7 @@ describe('GET /api/reader/progress/<key>/peers', () => {
   it('returns 400 when selfDeviceId is missing', async () => {
     const key = `page:file:${fx.cbzFileId}`;
     const res = await PEERS_GET(
-      reqGet(
-        `http://localhost/api/reader/progress/${encodeURIComponent(key)}/peers`,
-        cookieA,
-      ),
+      reqGet(`http://localhost/api/reader/progress/${encodeURIComponent(key)}/peers`, cookieA),
       keyCtx(key),
     );
     expect(res.status).toBe(400);
@@ -79,10 +76,7 @@ describe('GET /api/reader/progress/<key>/peers', () => {
 
   it('returns 400 for an invalid readableKey', async () => {
     const res = await PEERS_GET(
-      reqGet(
-        'http://localhost/api/reader/progress/garbage/peers?selfDeviceId=aaa',
-        cookieA,
-      ),
+      reqGet('http://localhost/api/reader/progress/garbage/peers?selfDeviceId=aaa', cookieA),
       keyCtx('garbage'),
     );
     expect(res.status).toBe(400);
@@ -128,12 +122,22 @@ describe('GET /api/reader/progress/<key>/peers', () => {
 
     // device-aaa at 20%
     await KEY_PUT(
-      reqPut(baseUrl, cookieA, { ...baseBody, position: 0.2, deviceId: 'device-aaa', deviceName: 'iPhone' }),
+      reqPut(baseUrl, cookieA, {
+        ...baseBody,
+        position: 0.2,
+        deviceId: 'device-aaa',
+        deviceName: 'iPhone',
+      }),
       keyCtx(key),
     );
     // device-bbb at 60%
     await KEY_PUT(
-      reqPut(baseUrl, cookieA, { ...baseBody, position: 0.6, deviceId: 'device-bbb', deviceName: 'iPad' }),
+      reqPut(baseUrl, cookieA, {
+        ...baseBody,
+        position: 0.6,
+        deviceId: 'device-bbb',
+        deviceName: 'iPad',
+      }),
       keyCtx(key),
     );
 
@@ -173,10 +177,7 @@ describe('GET /api/reader/progress/<key>/peers', () => {
     };
 
     // Write a legacy row (no deviceId)
-    await KEY_PUT(
-      reqPut(baseUrl, cookieA, { ...baseBody, position: 0.8 }),
-      keyCtx(key),
-    );
+    await KEY_PUT(reqPut(baseUrl, cookieA, { ...baseBody, position: 0.8 }), keyCtx(key));
 
     const res = await PEERS_GET(
       reqGet(`${baseUrl}/peers?selfDeviceId=device-aaa`, cookieA),

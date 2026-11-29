@@ -15,12 +15,24 @@ vi.mock('@/server/db/settings/googlebooks', () => ({
 vi.mock('@/server/integrations/itunes', () => ({
   searchAudiobooks: vi.fn(),
 }));
+vi.mock('@/server/integrations/anilist/cache', () => ({
+  searchMangaCached: vi.fn(),
+}));
+vi.mock('@/server/integrations/comicvine/client', () => ({
+  searchVolumes: vi.fn(),
+}));
+vi.mock('@/server/db/settings/comicvine', () => ({
+  comicVineApiKeySetting: { get: vi.fn().mockResolvedValue('') },
+}));
 
 import * as ol from '@/server/integrations/openlibrary';
 import * as gb from '@/server/integrations/googlebooks';
 import * as itunes from '@/server/integrations/itunes';
 import { googleBooksApiKeySetting } from '@/server/db/settings/googlebooks';
 import { matchScanItem } from '@/server/importer/match-candidate';
+import * as anilist from '@/server/integrations/anilist/cache';
+import * as comicvine from '@/server/integrations/comicvine/client';
+import { comicVineApiKeySetting } from '@/server/db/settings/comicvine';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -34,7 +46,9 @@ afterEach(() => {
 // Helper
 // ---------------------------------------------------------------------------
 
-function makeHit(overrides: Partial<OpenLibrarySearchHit> & { olid: string; title: string }): OpenLibrarySearchHit {
+function makeHit(
+  overrides: Partial<OpenLibrarySearchHit> & { olid: string; title: string },
+): OpenLibrarySearchHit {
   return {
     author: null,
     firstPublishYear: null,
@@ -44,7 +58,9 @@ function makeHit(overrides: Partial<OpenLibrarySearchHit> & { olid: string; titl
   };
 }
 
-function makeGbHit(overrides: Partial<GoogleBooksSearchHit> & { gbid: string; title: string }): GoogleBooksSearchHit {
+function makeGbHit(
+  overrides: Partial<GoogleBooksSearchHit> & { gbid: string; title: string },
+): GoogleBooksSearchHit {
   return {
     author: null,
     year: null,
@@ -60,8 +76,19 @@ function makeGbHit(overrides: Partial<GoogleBooksSearchHit> & { gbid: string; ti
 
 it('ranks the title-leading book first', async () => {
   vi.mocked(ol.searchBooks).mockResolvedValue([
-    makeHit({ olid: 'OL1W', title: 'Northern Lights', author: 'Philip Pullman', firstPublishYear: 1995, coverUrl: 'https://covers.openlibrary.org/nl.jpg' }),
-    makeHit({ olid: 'OL2W', title: 'Science of His Dark Materials', author: 'Mary Gribbin', firstPublishYear: 2003 }),
+    makeHit({
+      olid: 'OL1W',
+      title: 'Northern Lights',
+      author: 'Philip Pullman',
+      firstPublishYear: 1995,
+      coverUrl: 'https://covers.openlibrary.org/nl.jpg',
+    }),
+    makeHit({
+      olid: 'OL2W',
+      title: 'Science of His Dark Materials',
+      author: 'Mary Gribbin',
+      firstPublishYear: 2003,
+    }),
   ]);
 
   const r = await matchScanItem({
@@ -111,7 +138,12 @@ it('returns best:null when provider returns empty array', async () => {
 
 it('preserves ScanItem fields on the returned MatchedItem', async () => {
   vi.mocked(ol.searchBooks).mockResolvedValue([
-    makeHit({ olid: 'OL1W', title: 'Northern Lights', author: 'Philip Pullman', firstPublishYear: 1995 }),
+    makeHit({
+      olid: 'OL1W',
+      title: 'Northern Lights',
+      author: 'Philip Pullman',
+      firstPublishYear: 1995,
+    }),
   ]);
 
   const item = {
@@ -131,7 +163,14 @@ it('preserves ScanItem fields on the returned MatchedItem', async () => {
 
 it('maps OL hits to Candidate shape with source=openlibrary', async () => {
   vi.mocked(ol.searchBooks).mockResolvedValue([
-    makeHit({ olid: 'OL42W', title: 'Atomic Habits', author: 'James Clear', firstPublishYear: 2018, isbn: '9780735211292', coverUrl: 'https://example.com/cover.jpg' }),
+    makeHit({
+      olid: 'OL42W',
+      title: 'Atomic Habits',
+      author: 'James Clear',
+      firstPublishYear: 2018,
+      isbn: '9780735211292',
+      coverUrl: 'https://example.com/cover.jpg',
+    }),
   ]);
 
   const r = await matchScanItem({
@@ -149,7 +188,12 @@ it('maps OL hits to Candidate shape with source=openlibrary', async () => {
 
 it('alternatives are capped at 4', async () => {
   const hits: OpenLibrarySearchHit[] = Array.from({ length: 10 }, (_, i) =>
-    makeHit({ olid: `OL${i}W`, title: i === 0 ? 'Dune' : `Dune noise ${i}`, author: 'Frank Herbert', firstPublishYear: 1965 + i }),
+    makeHit({
+      olid: `OL${i}W`,
+      title: i === 0 ? 'Dune' : `Dune noise ${i}`,
+      author: 'Frank Herbert',
+      firstPublishYear: 1965 + i,
+    }),
   );
   vi.mocked(ol.searchBooks).mockResolvedValue(hits);
 
@@ -171,11 +215,23 @@ it('alternatives are capped at 4', async () => {
 
 it('deduplicates GB hit that matches OL title+author — OL entry kept; GB cover grafted when OL cover is null', async () => {
   vi.mocked(ol.searchBooks).mockResolvedValue([
-    makeHit({ olid: 'OL1W', title: 'Atomic Habits', author: 'James Clear', firstPublishYear: 2018, coverUrl: null }),
+    makeHit({
+      olid: 'OL1W',
+      title: 'Atomic Habits',
+      author: 'James Clear',
+      firstPublishYear: 2018,
+      coverUrl: null,
+    }),
   ]);
   vi.mocked(googleBooksApiKeySetting.get).mockResolvedValue('fake-api-key');
   vi.mocked(gb.searchVolumes).mockResolvedValue([
-    makeGbHit({ gbid: 'GB1', title: 'Atomic Habits', author: 'James Clear', year: 2018, coverUrl: 'https://books.google.com/cover.jpg' }),
+    makeGbHit({
+      gbid: 'GB1',
+      title: 'Atomic Habits',
+      author: 'James Clear',
+      year: 2018,
+      coverUrl: 'https://books.google.com/cover.jpg',
+    }),
   ]);
 
   const r = await matchScanItem({
@@ -199,7 +255,14 @@ it('returns GB hit as best when OL throws', async () => {
   vi.mocked(ol.searchBooks).mockRejectedValue(new Error('OL network error'));
   vi.mocked(googleBooksApiKeySetting.get).mockResolvedValue('fake-api-key');
   vi.mocked(gb.searchVolumes).mockResolvedValue([
-    makeGbHit({ gbid: 'GB42', title: 'Dune', author: 'Frank Herbert', year: 1965, isbn: '9780441013593', coverUrl: 'https://books.google.com/dune.jpg' }),
+    makeGbHit({
+      gbid: 'GB42',
+      title: 'Dune',
+      author: 'Frank Herbert',
+      year: 1965,
+      isbn: '9780441013593',
+      coverUrl: 'https://books.google.com/dune.jpg',
+    }),
   ]);
 
   const r = await matchScanItem({
@@ -284,10 +347,38 @@ it('ranks the actual title first for an "Author - Title" folder — not the newe
   // must prefer the title match over the year-descending fallback.
   const base = { collectionId: null, collectionName: null, trackName: null, description: null };
   vi.mocked(itunes.searchAudiobooks).mockResolvedValue([
-    { id: '1', title: 'The Stand (Unabridged)', author: 'Stephen King', releaseYear: 2012, coverUrl: 'https://c/1.jpg', ...base },
-    { id: '2', title: 'The Body (Unabridged)', author: 'Stephen King', releaseYear: 2026, coverUrl: 'https://c/2.jpg', ...base },
-    { id: '3', title: 'The Stand - Das letzte Gefecht (ungekürzt)', author: 'Stephen King', releaseYear: 2014, coverUrl: 'https://c/3.jpg', ...base },
-    { id: '4', title: 'The Life of Chuck (Unabridged)', author: 'Stephen King', releaseYear: 2025, coverUrl: 'https://c/4.jpg', ...base },
+    {
+      id: '1',
+      title: 'The Stand (Unabridged)',
+      author: 'Stephen King',
+      releaseYear: 2012,
+      coverUrl: 'https://c/1.jpg',
+      ...base,
+    },
+    {
+      id: '2',
+      title: 'The Body (Unabridged)',
+      author: 'Stephen King',
+      releaseYear: 2026,
+      coverUrl: 'https://c/2.jpg',
+      ...base,
+    },
+    {
+      id: '3',
+      title: 'The Stand - Das letzte Gefecht (ungekürzt)',
+      author: 'Stephen King',
+      releaseYear: 2014,
+      coverUrl: 'https://c/3.jpg',
+      ...base,
+    },
+    {
+      id: '4',
+      title: 'The Life of Chuck (Unabridged)',
+      author: 'Stephen King',
+      releaseYear: 2025,
+      coverUrl: 'https://c/4.jpg',
+      ...base,
+    },
   ]);
 
   const r = await matchScanItem({
@@ -310,16 +401,39 @@ it('matches an "Author - Title - Edition tag" folder to the bare product title',
   // edition tag must not prevent the title match.
   const base = { collectionId: null, collectionName: null, trackName: null, description: null };
   vi.mocked(itunes.searchAudiobooks).mockResolvedValue([
-    { id: '1', title: "Harry Potter and the Philosopher's Stone", author: 'J.K. Rowling', releaseYear: 2024, coverUrl: 'https://c/1.jpg', ...base },
-    { id: '2', title: "Harry Potter and the Philosopher's Stone by J.K. Rowling (Book Analysis)", author: 'Bright Summaries', releaseYear: 2022, coverUrl: 'https://c/2.jpg', ...base },
-    { id: '3', title: "Cognitive Dominance: A Brain Surgeon's Quest to Out-Think Fear (Unabridged)", author: 'Mark McLaughlin, MD & Shawn Coyne', releaseYear: 2025, coverUrl: 'https://c/3.jpg', ...base },
+    {
+      id: '1',
+      title: "Harry Potter and the Philosopher's Stone",
+      author: 'J.K. Rowling',
+      releaseYear: 2024,
+      coverUrl: 'https://c/1.jpg',
+      ...base,
+    },
+    {
+      id: '2',
+      title: "Harry Potter and the Philosopher's Stone by J.K. Rowling (Book Analysis)",
+      author: 'Bright Summaries',
+      releaseYear: 2022,
+      coverUrl: 'https://c/2.jpg',
+      ...base,
+    },
+    {
+      id: '3',
+      title: "Cognitive Dominance: A Brain Surgeon's Quest to Out-Think Fear (Unabridged)",
+      author: 'Mark McLaughlin, MD & Shawn Coyne',
+      releaseYear: 2025,
+      coverUrl: 'https://c/3.jpg',
+      ...base,
+    },
   ]);
 
   const r = await matchScanItem({
     path: "/media/audiobooks/J.K. Rowling - Harry Potter and the Philosopher's Stone - Headphone Surround",
     detectedTitle: "J K Rowling - Harry Potter and the Philosopher's Stone - Headphone Surround",
     contentType: 'audiobook',
-    files: ["/media/audiobooks/J.K. Rowling - Harry Potter and the Philosopher's Stone - Headphone Surround/book.m4b"],
+    files: [
+      "/media/audiobooks/J.K. Rowling - Harry Potter and the Philosopher's Stone - Headphone Surround/book.m4b",
+    ],
     sizeBytes: 1,
   });
 
@@ -334,8 +448,22 @@ it('returns best:null when nothing title-matches; alternatives keep provider ord
   // the dropdown (no newest-first reshuffle).
   const base = { collectionId: null, collectionName: null, trackName: null, description: null };
   vi.mocked(itunes.searchAudiobooks).mockResolvedValue([
-    { id: '1', title: 'Some Plausible First Hit', author: 'Author A', releaseYear: 2010, coverUrl: 'https://c/1.jpg', ...base },
-    { id: '2', title: 'Unrelated Newest Noise', author: 'Author B', releaseYear: 2026, coverUrl: 'https://c/2.jpg', ...base },
+    {
+      id: '1',
+      title: 'Some Plausible First Hit',
+      author: 'Author A',
+      releaseYear: 2010,
+      coverUrl: 'https://c/1.jpg',
+      ...base,
+    },
+    {
+      id: '2',
+      title: 'Unrelated Newest Noise',
+      author: 'Author B',
+      releaseYear: 2026,
+      coverUrl: 'https://c/2.jpg',
+      ...base,
+    },
   ]);
 
   const r = await matchScanItem({
@@ -355,8 +483,20 @@ it('does not pre-fill a containing anthology as best for a short-story file', as
   // has the anthologies it appeared in. Matching the file to a 700-page
   // anthology would create a wrong series — the row must show "no match".
   vi.mocked(ol.searchBooks).mockResolvedValue([
-    makeHit({ olid: 'OL1W', title: 'The Mammoth Book of Best New SF 21', author: 'Gardner Dozois', firstPublishYear: 2008, coverUrl: 'https://c/1.jpg' }),
-    makeHit({ olid: 'OL2W', title: 'Wizards', author: 'Jack Dann', firstPublishYear: 2007, coverUrl: 'https://c/2.jpg' }),
+    makeHit({
+      olid: 'OL1W',
+      title: 'The Mammoth Book of Best New SF 21',
+      author: 'Gardner Dozois',
+      firstPublishYear: 2008,
+      coverUrl: 'https://c/1.jpg',
+    }),
+    makeHit({
+      olid: 'OL2W',
+      title: 'Wizards',
+      author: 'Jack Dann',
+      firstPublishYear: 2007,
+      coverUrl: 'https://c/2.jpg',
+    }),
   ]);
   // GB off for this test — implementations set by earlier tests survive clearAllMocks.
   vi.mocked(googleBooksApiKeySetting.get).mockResolvedValue('');
@@ -386,4 +526,51 @@ it('does NOT use iTunes for a book (ebook) item', async () => {
 
   expect(ol.searchBooks).toHaveBeenCalled();
   expect(itunes.searchAudiobooks).not.toHaveBeenCalled();
+});
+
+it('matches a manga folder against AniList', async () => {
+  vi.mocked(anilist.searchMangaCached).mockResolvedValue([
+    {
+      anilistId: 30664,
+      titleEnglish: 'Akira',
+      titleRomaji: 'Akira',
+      titleNative: null,
+      coverUrl: 'https://s4.anilist.co/x.jpg',
+      status: 'finished',
+      format: 'MANGA',
+      startYear: 1982,
+    },
+  ]);
+  const r = await matchScanItem({
+    path: '/media/comics/Akira',
+    detectedTitle: 'Akira',
+    contentType: 'manga',
+    files: ['/media/comics/Akira/Akira v01.cbz'],
+    sizeBytes: 1,
+  });
+  expect(r.best).toMatchObject({ source: 'anilist', sourceId: '30664', status: 'finished' });
+  expect(vi.mocked(ol.searchBooks)).not.toHaveBeenCalled();
+});
+
+it('matches a comic folder against ComicVine when a key is set', async () => {
+  vi.mocked(comicVineApiKeySetting.get).mockResolvedValueOnce('key');
+  vi.mocked(comicvine.searchVolumes).mockResolvedValue([
+    {
+      comicvineId: 4050,
+      name: 'Saga',
+      publisher: 'Image',
+      startYear: 2012,
+      issueCount: 60,
+      coverUrl: null,
+      description: null,
+    },
+  ]);
+  const r = await matchScanItem({
+    path: '/media/comics/Image/Saga (2012)',
+    detectedTitle: 'Saga',
+    contentType: 'comic',
+    files: ['/media/comics/Image/Saga (2012)/Saga 001.cbz'],
+    sizeBytes: 1,
+  });
+  expect(r.best).toMatchObject({ source: 'comicvine', sourceId: '4050', author: 'Image' });
 });

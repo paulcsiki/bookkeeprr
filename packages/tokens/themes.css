@@ -37,6 +37,6 @@
 }
 .theme-ink {
   --color-primary: hsl(0 0% 12%);
-  --color-ring: hsl(0 0% 12% / 0.40);
+  --color-ring: hsl(0 0% 12% / 0.4);
   --color-primary-foreground: hsl(0 0% 98%);
 }

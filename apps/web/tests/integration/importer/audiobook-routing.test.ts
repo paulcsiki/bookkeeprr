@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { routeFiles, routeFilesWithExtract } from '@/server/importer/routing';
 import type { ReleaseRow } from '@/server/db/schema';
-import type { QbtFile } from '@/server/integrations/qbittorrent';
+import type { PayloadFile } from '@/server/download-clients/types';
 
 function fakeRelease(over: Partial<ReleaseRow> = {}): ReleaseRow {
   return {
@@ -31,11 +31,12 @@ function fakeRelease(over: Partial<ReleaseRow> = {}): ReleaseRow {
     grabAttempts: 0,
     rejectedAt: null,
     rejectionReason: null,
+    stallCount: 0,
     ...over,
   };
 }
 
-const file = (name: string, size = 1000): QbtFile => ({ name, size, progress: 1 });
+const file = (name: string, size = 1000): PayloadFile => ({ name, size });
 
 describe('routeFiles — audiobook short-circuit', () => {
   it('routes single .m4b to volume 1', () => {
@@ -98,7 +99,7 @@ describe('routeFilesWithExtract — audiobook content type', () => {
     const result = await routeFilesWithExtract(
       fakeRelease({ targetKind: 'volume', targetLow: 1, targetHigh: 1 }),
       'volume',
-      [{ name: 'Project Hail Mary.m4b', size: 14, progress: 1 }],
+      [{ name: 'Project Hail Mary.m4b', size: 14 }],
       () => m4b,
       'audiobook',
     );
@@ -114,7 +115,7 @@ describe('routeFilesWithExtract — audiobook content type', () => {
     const result = await routeFilesWithExtract(
       fakeRelease({ targetKind: 'volume', targetLow: 1, targetHigh: 1 }),
       'volume',
-      mp3s.map((name) => ({ name, size: 8, progress: 1 })),
+      mp3s.map((name) => ({ name, size: 8 })),
       (f) => join(testDir, f.name),
       'audiobook',
     );
@@ -131,8 +132,8 @@ describe('routeFilesWithExtract — audiobook content type', () => {
       fakeRelease(),
       'volume',
       [
-        { name: 'book.m4b', size: 5, progress: 1 },
-        { name: 'companion.pdf', size: 3, progress: 1 },
+        { name: 'book.m4b', size: 5 },
+        { name: 'companion.pdf', size: 3 },
       ],
       (f) => join(testDir, f.name),
       'audiobook',

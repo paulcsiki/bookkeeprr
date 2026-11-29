@@ -4,6 +4,11 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DiscoverClient } from '@/app/(app)/discover/DiscoverClient';
 
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
+}));
+
 // Capture every IntersectionObserver instance so a test can fire its callback
 // manually (jsdom has no layout, so observers never naturally "intersect").
 const observers: Array<{ cb: IntersectionObserverCallback }> = [];
@@ -101,17 +106,23 @@ describe('Discover category (See all) infinite scroll', () => {
     renderWithQuery(<DiscoverClient />);
 
     // Wait for the browse row + its "See all" button.
-    await waitFor(() => {
-      expect(screen.queryByText(/See all/)).toBeTruthy();
-    }, { timeout: 5000 });
+    await waitFor(
+      () => {
+        expect(screen.queryByText(/See all/)).toBeTruthy();
+      },
+      { timeout: 5000 },
+    );
     fireEvent.click(screen.getByText(/See all/));
 
     // Category header + first page tiles render. (Each tile renders its title
     // twice: the visible label + the Cover fallback's title span — so assert on
     // the count being non-zero rather than a single match.)
-    await waitFor(() => {
-      expect(screen.queryAllByText('Page1 Title').length).toBeGreaterThan(0);
-    }, { timeout: 5000 });
+    await waitFor(
+      () => {
+        expect(screen.queryAllByText('Page1 Title').length).toBeGreaterThan(0);
+      },
+      { timeout: 5000 },
+    );
     // Second page not yet fetched.
     expect(screen.queryAllByText('Page2 Title').length).toBe(0);
 
@@ -119,14 +130,14 @@ describe('Discover category (See all) infinite scroll', () => {
     // into view → fetchNextPage → page 2.
     await waitFor(() => expect(observers.length).toBeGreaterThan(0), { timeout: 5000 });
     for (const o of observers) {
-      o.cb(
-        [{ isIntersecting: true } as IntersectionObserverEntry],
-        {} as IntersectionObserver,
-      );
+      o.cb([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
     }
 
-    await waitFor(() => {
-      expect(screen.queryAllByText('Page2 Title').length).toBeGreaterThan(0);
-    }, { timeout: 5000 });
+    await waitFor(
+      () => {
+        expect(screen.queryAllByText('Page2 Title').length).toBeGreaterThan(0);
+      },
+      { timeout: 5000 },
+    );
   }, 30000);
 });

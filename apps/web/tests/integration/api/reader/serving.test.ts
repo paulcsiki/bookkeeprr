@@ -12,6 +12,7 @@ import { insertLibraryFile } from '@/server/db/library-files';
 import { seedReaderFixtures, type ReaderFixtures } from './fixtures-helper';
 import { GET as COMICS_GET } from '@/app/api/reader/comics/[fileId]/page/[n]/route';
 import { GET as EPUB_GET } from '@/app/api/reader/epub/[fileId]/resource/route';
+import { GET as ENTRIES_GET } from '@/app/api/reader/epub/[fileId]/entries/route';
 import { GET as PDF_GET } from '@/app/api/reader/pdf/[fileId]/route';
 import { GET as AUDIO_GET } from '@/app/api/reader/audio/[fileId]/route';
 import { GET as EBOOK_GET } from '@/app/api/reader/ebook/[fileId]/download/route';
@@ -96,6 +97,9 @@ describe('reader content-serving routes', () => {
     );
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toMatch(/xhtml|html/);
+    // Book content is untrusted: never sniffed, never allowed to run scripts.
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('content-security-policy')).toContain("script-src 'none'");
     const body = Buffer.from(await res.arrayBuffer()).toString('utf8');
     expect(body).toContain('<');
   });
@@ -292,5 +296,80 @@ describe('reader content-serving routes', () => {
       comicsCtx(outsideFileId, '0'),
     );
     expect(res.status).toBe(403);
+  });
+
+  describe('GET epub entries', () => {
+    const entriesReq = (id: number, cookie: string | null) =>
+      ENTRIES_GET(reqGet(`http://localhost/api/reader/epub/${id}/entries`, cookie), fileCtx(id));
+
+    it('lists every file entry with its uncompressed size, matching the resource route', async () => {
+      const res = await entriesReq(fx.epubFileId, cookieA);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        entries: { path: string; size: number }[];
+        totalBytes: number;
+      };
+      const names = body.entries.map((e) => e.path);
+      expect(names).toContain('OEBPS/ch1.xhtml');
+      expect(names.every((n) => !n.endsWith('/'))).toBe(true);
+      expect(body.totalBytes).toBe(body.entries.reduce((n, e) => n + e.size, 0));
+      // Every listed entry downloads with exactly the listed size.
+      for (const e of body.entries) {
+        const r = await EPUB_GET(
+          reqGet(
+            `http://localhost/api/reader/epub/${fx.epubFileId}/resource?path=${encodeURIComponent(e.path)}`,
+            cookieA,
+          ),
+          fileCtx(fx.epubFileId),
+        );
+        expect(r.status).toBe(200);
+        expect(r.headers.get('content-length')).toBe(String(e.size));
+        expect((await r.arrayBuffer()).byteLength).toBe(e.size);
+      }
+    });
+
+    it('accepts a mobile Bearer token', async () => {
+      const { token } = await issueMobileToken(userAId);
+      const res = ENTRIES_GET(
+        new NextRequest(`http://localhost/api/reader/epub/${fx.epubFileId}/entries`, {
+          headers: { authorization: `Bearer ${token}` },
+        }),
+        fileCtx(fx.epubFileId),
+      );
+      expect((await res).status).toBe(200);
+    });
+
+    it('401 with no auth, 404 for an unknown file, 415 for a file that is not an EPUB', async () => {
+      expect((await entriesReq(fx.epubFileId, null)).status).toBe(401);
+      expect((await entriesReq(999999, cookieA)).status).toBe(404);
+      const notEpub = await entriesReq(fx.pdfEbookFileId, cookieA);
+      expect(notEpub.status).toBe(415);
+      expect(notEpub.headers.get('content-type')).toMatch(/json/);
+    });
+
+    it('403 for a file outside the library', async () => {
+      const outsidePath = join(h.tmpDir, 'outside.epub');
+      writeFileSync(outsidePath, 'PK\x03\x04 not really a zip');
+      const volId = await insertVolume({ seriesId: fx.ebookSeriesId, number: 98 });
+      const id = await insertLibraryFile({
+        seriesId: fx.ebookSeriesId,
+        volumeId: volId,
+        path: outsidePath,
+        sizeBytes: 20,
+      });
+      expect((await entriesReq(id, cookieA)).status).toBe(403);
+    });
+  });
+
+  it('GET epub resource answers a missing entry with a JSON 404, never a 200 error body', async () => {
+    const res = await EPUB_GET(
+      reqGet(
+        `http://localhost/api/reader/epub/${fx.epubFileId}/resource?path=OEBPS/nope.xhtml`,
+        cookieA,
+      ),
+      fileCtx(fx.epubFileId),
+    );
+    expect(res.status).toBe(404);
+    expect(res.headers.get('content-type')).toMatch(/json/);
   });
 });

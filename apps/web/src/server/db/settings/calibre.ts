@@ -25,5 +25,10 @@ const DEFAULT: CalibreConfig = {
 export const calibreSetting = defineSetting('calibre', CalibreSchema, DEFAULT);
 
 export function isCalibreConfigured(cfg: CalibreConfig): boolean {
-  return cfg.enabled && cfg.baseUrl !== null && cfg.baseUrl.length > 0;
+  return cfg.enabled && hasCalibreConnection(cfg);
+}
+
+/** A URL is saved (on or off): enough to test the connection. */
+export function hasCalibreConnection(cfg: CalibreConfig): boolean {
+  return cfg.baseUrl !== null && cfg.baseUrl.length > 0;
 }

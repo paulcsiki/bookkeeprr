@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
+import { adminCookie } from '../../helpers/auth';
 import * as alClient from '@/server/integrations/anilist/client';
 import { insertScanMatch, getScanMatchByPath } from '@/server/db/scan-matches';
 import { POST } from '@/app/api/scan/groups/[dirHash]/match/route';
@@ -9,8 +10,10 @@ import { ErrorResponse } from '@/server/openapi/schemas/common';
 import { ScanGroupMatchResponse } from '@/server/openapi/schemas/scan';
 
 let h: SeedHandle;
+let admin: string;
 beforeEach(async () => {
   h = await seedDb({ anilistId: 999 });
+  admin = await adminCookie();
   vi.restoreAllMocks();
 });
 afterEach(() => h.cleanup());
@@ -18,7 +21,7 @@ afterEach(() => h.cleanup());
 function req(body: unknown): Request {
   return new Request('http://x/match', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', cookie: admin },
     body: JSON.stringify(body),
   });
 }

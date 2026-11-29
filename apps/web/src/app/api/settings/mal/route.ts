@@ -4,9 +4,12 @@ import { malClientIdSetting } from '@/server/db/settings/mal';
 import { requireAdmin } from '@/server/auth/require-admin';
 import { recordAuditEvent } from '@/server/audit/record';
 import { shallowDiff } from '@/server/audit/diff';
-import { extractProxyIp, extractClientIp } from '@/server/auth/forward-auth/peer';
+import { extractPeerIp, extractClientIp } from '@/server/auth/forward-auth/peer';
 
-export async function GET(): Promise<Response> {
+/** Admin only, like the settings page it serves. */
+export async function GET(req: Request): Promise<Response> {
+  const ctx = await requireAdmin(req);
+  if ('status' in ctx) return NextResponse.json({ message: ctx.message }, { status: ctx.status });
   const clientId = await malClientIdSetting.get();
   return NextResponse.json({ clientId: clientId.length > 0 ? '****' : '' });
 }
@@ -42,7 +45,7 @@ export async function PUT(req: Request): Promise<Response> {
       ),
     },
     context: {
-      peerIp: extractProxyIp(req),
+      peerIp: extractPeerIp(req),
       clientIp: extractClientIp(req),
       userAgent: req.headers.get('user-agent'),
     },

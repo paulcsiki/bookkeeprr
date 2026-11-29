@@ -5,7 +5,9 @@ import { parseFilename } from '@/server/parser/filename';
 import { contentTypeForFiles } from '@/server/scanner/formats';
 import { proposeForDirectory, type ScanProposal } from '@/server/scanner/match';
 import { getSeriesByAniListId } from '@/server/db/series';
+import { listAllLibraryFilePaths } from '@/server/db/library-files';
 import {
+  deleteScanMatch,
   getScanMatchByPath,
   insertScanMatch,
   updateScanMatchByPath,
@@ -50,6 +52,11 @@ export const libraryScanDescriptor: JobKindDescriptor<
       (r) => !deduped.some((other) => other !== r && r.startsWith(other.replace(/\/+$/, '') + '/')),
     );
 
+    // Files already in the library are never proposed again (an earlier scan's
+    // pending row for one is dropped): confirming them would only create an
+    // empty duplicate series.
+    const tracked = new Set(await listAllLibraryFilePaths());
+
     const dirCache = new Map<string, ScanProposal | null>();
     let scanned = 0;
     let matched = 0;
@@ -58,8 +65,18 @@ export const libraryScanDescriptor: JobKindDescriptor<
       let rootScanned = 0;
       let rootMatched = 0;
       try {
-        for await (const { directory, files } of walk(root)) {
+        for await (const { directory, files: walked } of walk(root)) {
           const dir = basename(directory);
+          const files: string[] = [];
+          for (const file of walked) {
+            if (!tracked.has(file)) {
+              files.push(file);
+              continue;
+            }
+            const stale = await getScanMatchByPath(file);
+            if (stale?.status === 'pending') await deleteScanMatch(stale.id);
+          }
+          if (files.length === 0) continue;
           // Detect the directory's content type from its files' extensions, then
           // query the matching metadata source (AniList / OpenLibrary / Audnex)
           // — not AniList for everything, which only ever recognised manga.

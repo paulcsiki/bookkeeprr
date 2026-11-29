@@ -64,11 +64,13 @@ beforeEach(async () => {
 
 describe('downloadReadable store action', () => {
   it('transitions queued -> downloading -> done with localPaths', async () => {
-    mockDownload.mockImplementation(async (args: { onProgress?: (p: number, b: number) => void }) => {
-      // queued already; drive a progress tick then complete.
-      args.onProgress?.(50, 1024);
-      return { ok: true, localPaths: ['/d/page-0', '/d/page-1', '/d/page-2'] };
-    });
+    mockDownload.mockImplementation(
+      async (args: { onProgress?: (p: number, b: number) => void }) => {
+        // queued already; drive a progress tick then complete.
+        args.onProgress?.(50, 1024);
+        return { ok: true, localPaths: ['/d/page-0', '/d/page-1', '/d/page-2'] };
+      },
+    );
 
     const p = downloadReadableAction(KEY, { title: 'Berserk', ...creds });
     // Immediately after kickoff the entry is queued.
@@ -86,11 +88,13 @@ describe('downloadReadable store action', () => {
 
   it('records progress on the way through downloading', async () => {
     let captured: number | null = null;
-    mockDownload.mockImplementation(async (args: { onProgress?: (p: number, b: number) => void }) => {
-      args.onProgress?.(40, 512);
-      captured = useReaderDownloads.getState().getDownload(KEY)?.pct ?? null;
-      return { ok: true, localPaths: ['/d/page-0'] };
-    });
+    mockDownload.mockImplementation(
+      async (args: { onProgress?: (p: number, b: number) => void }) => {
+        args.onProgress?.(40, 512);
+        captured = useReaderDownloads.getState().getDownload(KEY)?.pct ?? null;
+        return { ok: true, localPaths: ['/d/page-0'] };
+      },
+    );
     await downloadReadableAction(KEY, { title: 'x', ...creds });
     expect(captured).toBe(40);
     expect(useReaderDownloads.getState().getDownload(KEY)?.state).toBe('done');
@@ -106,6 +110,14 @@ describe('downloadReadable store action', () => {
     expect(useReaderDownloads.getState().getDownload(KEY)?.state).toBe('paused');
   });
 
+  it('retries used up: the entry pauses and keeps why', async () => {
+    mockDownload.mockResolvedValue({ ok: false, reason: 'size-mismatch' });
+    await downloadReadableAction(KEY, { title: 'x', ...creds });
+    const entry = useReaderDownloads.getState().getDownload(KEY);
+    expect(entry?.state).toBe('paused');
+    expect(entry?.failReason).toBe('size-mismatch');
+  });
+
   it('pauses (and never calls download) when the manifest fetch keeps throwing', async () => {
     mockGet.mockRejectedValue(new Error('boom'));
     const res = await downloadReadableAction(KEY, { title: 'x', ...creds });
@@ -115,12 +127,33 @@ describe('downloadReadable store action', () => {
     expect(useReaderDownloads.getState().getDownload(KEY)?.state).toBe('paused');
   });
 
-  it('does NOT retry a terminal epub-offline-unsupported result, and wipes', async () => {
-    mockDownload.mockResolvedValue({ ok: false, reason: 'epub-offline-unsupported' });
+  it('does NOT retry a terminal unsafe-epub result, and wipes', async () => {
+    mockDownload.mockResolvedValue({ ok: false, reason: 'unsafe-epub' });
     const res = await downloadReadableAction(KEY, { title: 'x', ...creds });
-    expect(res).toEqual({ ok: false, reason: 'epub-offline-unsupported' });
+    expect(res).toEqual({ ok: false, reason: 'unsafe-epub' });
     expect(mockDownload).toHaveBeenCalledTimes(1); // terminal — no retry
     expect(useReaderDownloads.getState().getDownload(KEY)).toBeUndefined();
+  });
+
+  it.each(['epub-server-outdated', 'epub-file-missing', 'forbidden', 'unsupported-readable'])(
+    'treats %s as terminal: no retry, entry wiped',
+    async (reason) => {
+      mockDownload.mockResolvedValue({ ok: false, reason });
+      const res = await downloadReadableAction(KEY, { title: 'x', ...creds });
+      expect(res).toEqual({ ok: false, reason });
+      expect(mockDownload).toHaveBeenCalledTimes(1);
+      expect(useReaderDownloads.getState().getDownload(KEY)).toBeUndefined();
+    },
+  );
+
+  it('an EPUB that does not fit fails the entry without retrying', async () => {
+    mockDownload.mockResolvedValue({ ok: false, reason: 'insufficient-storage' });
+    const res = await downloadReadableAction(KEY, { title: 'x', ...creds });
+    expect(res).toEqual({ ok: false, reason: 'insufficient-storage' });
+    expect(mockDownload).toHaveBeenCalledTimes(1);
+    const entry = useReaderDownloads.getState().getDownload(KEY);
+    expect(entry?.state).toBe('error');
+    expect(entry?.failReason).toBe('insufficient-storage');
   });
 
   it('passes the fetched manifest + creds to the offline downloader', async () => {
@@ -193,7 +226,10 @@ describe('resumeInterruptedDownloads', () => {
         },
       },
     });
-    mockDownload.mockResolvedValue({ ok: true, localPaths: ['/d/page-0', '/d/page-1', '/d/page-2'] });
+    mockDownload.mockResolvedValue({
+      ok: true,
+      localPaths: ['/d/page-0', '/d/page-1', '/d/page-2'],
+    });
 
     await resumeInterruptedDownloads(creds);
 
@@ -242,7 +278,10 @@ describe('resumeInterruptedDownloads', () => {
         },
       },
     });
-    mockDownload.mockResolvedValue({ ok: true, localPaths: ['/d/page-0', '/d/page-1', '/d/page-2'] });
+    mockDownload.mockResolvedValue({
+      ok: true,
+      localPaths: ['/d/page-0', '/d/page-1', '/d/page-2'],
+    });
 
     await resumeInterruptedDownloads(creds);
 
@@ -359,14 +398,12 @@ describe('pauseInFlightForBackground', () => {
     // A normally-completing download must not leave a registered cancel behind:
     // after it settles, a background-pause finds nothing to cancel.
     let secondCancel = false;
-    mockDownload.mockImplementation(
-      async (args: { onTask?: (cancel: () => void) => void }) => {
-        args.onTask?.(() => {
-          secondCancel = true;
-        });
-        return { ok: true, localPaths: ['/d/page-0'] };
-      },
-    );
+    mockDownload.mockImplementation(async (args: { onTask?: (cancel: () => void) => void }) => {
+      args.onTask?.(() => {
+        secondCancel = true;
+      });
+      return { ok: true, localPaths: ['/d/page-0'] };
+    });
     await downloadReadableAction(KEY, { title: 'Berserk', ...creds });
     expect(useReaderDownloads.getState().getDownload(KEY)?.state).toBe('done');
 

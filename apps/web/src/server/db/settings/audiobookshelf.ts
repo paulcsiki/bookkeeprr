@@ -23,8 +23,12 @@ const DEFAULT: AudiobookshelfConfig = {
 export const audiobookshelfSetting = defineSetting('audiobookshelf', AudiobookshelfSchema, DEFAULT);
 
 export function isAudiobookshelfConfigured(cfg: AudiobookshelfConfig): boolean {
+  return cfg.enabled && hasAudiobookshelfConnection(cfg);
+}
+
+/** URL, token and library are saved (on or off): enough to test the connection. */
+export function hasAudiobookshelfConnection(cfg: AudiobookshelfConfig): boolean {
   return (
-    cfg.enabled &&
     cfg.baseUrl !== null &&
     cfg.baseUrl.length > 0 &&
     cfg.apiToken !== null &&

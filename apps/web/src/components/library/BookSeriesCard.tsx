@@ -19,7 +19,6 @@ type Props = {
  * stacked-spine visual (see globals.css `.lib-card.book-series`).
  *
  * Links to `/library/series/${id}` (Task 13 will build that route).
- * Token reference: docs/design/bookkeeprr-design-system.html lines 589-664.
  */
 export function BookSeriesCard({
   bookSeries,

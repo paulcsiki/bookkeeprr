@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { apiFetch } from '@/lib/api-fetch';
+import { errorMessage } from '@/lib/api-error';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/field';
 import {
@@ -37,8 +38,7 @@ export function ResetPasswordDialog({ target, onClose, onDone }: Props): React.J
         body: JSON.stringify({ newPassword, mustChangePassword: true }),
       });
       if (!r.ok) {
-        const body = (await r.json()) as { message: string };
-        toast.error(body.message);
+        toast.error(await errorMessage(r, 'Could not reset the password'));
         return;
       }
       toast.success('Password reset; user must change on next login');
@@ -56,8 +56,10 @@ export function ResetPasswordDialog({ target, onClose, onDone }: Props): React.J
         <AlertDialogHeader>
           <AlertDialogTitle>Reset password for {target?.username}</AlertDialogTitle>
           <AlertDialogDescription>
-            Sets a new temporary password and forces the user to change it on next login. Their
-            existing sessions are revoked.
+            Sets a new temporary password and forces the user to change it on next login. They are
+            signed out everywhere (web sessions, mobile apps and AI agents) and their calendar feed
+            link is replaced, so calendar apps need the new link. Personal API keys are not revoked.
+            Resetting your own password keeps this browser signed in.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="my-3">
@@ -75,7 +77,7 @@ export function ResetPasswordDialog({ target, onClose, onDone }: Props): React.J
         <AlertDialogFooter>
           <AlertDialogCancel onClick={onClose}>Cancel</AlertDialogCancel>
           <AlertDialogAction onClick={onConfirm} disabled={pending || newPassword.length < 8}>
-            {pending ? 'Resetting…' : 'Reset password'}
+            {pending ? 'Resetting...' : 'Reset password'}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

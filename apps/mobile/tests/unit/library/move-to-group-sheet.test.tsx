@@ -2,6 +2,8 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react-nativ
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { MoveToGroupSheet } from '@/features/library/groups/MoveToGroupSheet';
+import { useToasts } from '@/state/toastStore';
+import { useRenamePrompt } from '@/state/renamePromptStore';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 import { AuthProvider } from '@/auth/AuthContext';
 import { server } from '../../mocks/server';
@@ -62,30 +64,30 @@ function wrap(
 }
 
 it('renders the header sub, root row, and the depth-indented group tree', async () => {
-  wrap(GROUPED);
+  await wrap(GROUPED);
   await waitFor(() => expect(screen.getByTestId('move-row-1')).toBeTruthy(), {
     timeout: 15_000,
   });
   expect(screen.getByTestId('move-sheet')).toBeTruthy();
   expect(screen.getByText('Move to group')).toBeTruthy();
-  expect(screen.getByText('BERSERK · CURRENTLY IN CLASSICS')).toBeTruthy();
+  expect(screen.getByText('Berserk · now in Shonen / Classics')).toBeTruthy();
   expect(screen.getByTestId('move-row-root')).toBeTruthy();
-  expect(screen.getByText('Library · no group')).toBeTruthy();
+  expect(screen.getByText('Library (no group)')).toBeTruthy();
   // Preorder DFS, alphabetical at each level: Seinen, Shonen, Shonen/Classics.
   expect(screen.getByTestId('move-row-3')).toBeTruthy();
   expect(screen.getByTestId('move-row-2')).toBeTruthy();
   expect(screen.getByTestId('move-new-group')).toBeTruthy();
 }, 30_000);
 
-it('shows NO GROUP for an ungrouped series and disables confirm while unchanged', async () => {
-  wrap(UNGROUPED);
+it('shows Library for an ungrouped series and disables confirm while unchanged', async () => {
+  await wrap(UNGROUPED);
   await waitFor(() => expect(screen.getByTestId('move-row-1')).toBeTruthy(), {
     timeout: 15_000,
   });
-  expect(screen.getByText('VINLAND SAGA · CURRENTLY IN NO GROUP')).toBeTruthy();
+  expect(screen.getByText('Vinland Saga · now in Library')).toBeTruthy();
   // Current location (root) preselected → unchanged → disabled.
   expect(screen.getByTestId('move-confirm')).toBeDisabled();
-  expect(screen.getByText('Move to Library')).toBeTruthy();
+  expect(screen.getByText('Already here')).toBeTruthy();
 
   // Selecting a group enables the button and updates its label.
   await fireEvent.press(screen.getByTestId('move-row-1'));
@@ -106,7 +108,7 @@ it('enables the root selection for a grouped series and PATCHes groupId null', a
     }),
   );
   const onClose = jest.fn();
-  wrap(GROUPED, onClose);
+  await wrap(GROUPED, onClose);
   await waitFor(() => expect(screen.getByTestId('move-row-1')).toBeTruthy(), {
     timeout: 15_000,
   });
@@ -129,7 +131,7 @@ it('confirms a move into a selected group with {seriesId, groupId}', async () =>
     }),
   );
   const onClose = jest.fn();
-  wrap(UNGROUPED, onClose);
+  await wrap(UNGROUPED, onClose);
   await waitFor(() => expect(screen.getByTestId('move-row-2')).toBeTruthy(), {
     timeout: 15_000,
   });
@@ -146,12 +148,19 @@ it('inline create posts parentId = current selection and selects the new group',
     http.post(`${BASE}/api/library/groups`, async ({ request }) => {
       received = await request.json();
       return HttpResponse.json(
-        { id: 9, name: 'Isekai', parentId: 1, path: 'Shonen / Isekai', seriesCount: 0, subgroupCount: 0 },
+        {
+          id: 9,
+          name: 'Isekai',
+          parentId: 1,
+          path: 'Shonen / Isekai',
+          seriesCount: 0,
+          subgroupCount: 0,
+        },
         { status: 201 },
       );
     }),
   );
-  wrap(UNGROUPED);
+  await wrap(UNGROUPED);
   await waitFor(() => expect(screen.getByTestId('move-row-1')).toBeTruthy(), {
     timeout: 15_000,
   });
@@ -174,12 +183,19 @@ it('inline create at the root omits parentId entirely', async () => {
     http.post(`${BASE}/api/library/groups`, async ({ request }) => {
       received = await request.json();
       return HttpResponse.json(
-        { id: 10, name: 'Romance', parentId: null, path: 'Romance', seriesCount: 0, subgroupCount: 0 },
+        {
+          id: 10,
+          name: 'Romance',
+          parentId: null,
+          path: 'Romance',
+          seriesCount: 0,
+          subgroupCount: 0,
+        },
         { status: 201 },
       );
     }),
   );
-  wrap(UNGROUPED); // selection starts at root (groupId null)
+  await wrap(UNGROUPED); // selection starts at root (groupId null)
   await waitFor(() => expect(screen.getByTestId('move-new-group')).toBeTruthy(), {
     timeout: 15_000,
   });
@@ -198,7 +214,7 @@ it('surfaces a 409 on inline create as an inline error and keeps the input open'
       HttpResponse.json({ error: 'A group with that name already exists here.' }, { status: 409 }),
     ),
   );
-  wrap(UNGROUPED);
+  await wrap(UNGROUPED);
   await waitFor(() => expect(screen.getByTestId('move-new-group')).toBeTruthy(), {
     timeout: 15_000,
   });
@@ -210,4 +226,78 @@ it('surfaces a 409 on inline create as an inline error and keeps the input open'
   await waitFor(() => expect(screen.getByTestId('move-create-error')).toBeTruthy());
   expect(screen.getByText('A group with that name already exists here.')).toBeTruthy();
   expect(screen.getByTestId('move-new-group-input')).toBeTruthy();
+}, 30_000);
+
+it('moves several series at once and offers Undo', async () => {
+  const received: Array<{ id: string; body: unknown }> = [];
+  server.use(
+    http.patch(`${BASE}/api/series/:id`, async ({ request, params }) => {
+      received.push({ id: String(params.id), body: await request.json() });
+      return HttpResponse.json({ ok: true });
+    }),
+  );
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const onMoved = jest.fn();
+  await render(
+    <ThemeProvider>
+      <AuthProvider>
+        <QueryClientProvider client={qc}>
+          <MoveToGroupSheet
+            series={[UNGROUPED, GROUPED]}
+            visible
+            onClose={() => {}}
+            onMoved={onMoved}
+          />
+        </QueryClientProvider>
+      </AuthProvider>
+    </ThemeProvider>,
+  );
+  await waitFor(() => expect(screen.getByTestId('move-row-2')).toBeTruthy(), { timeout: 15_000 });
+  expect(screen.getByText('2 series selected')).toBeTruthy();
+  await fireEvent.press(screen.getByTestId('move-row-2'));
+  await fireEvent.press(screen.getByTestId('move-confirm'));
+  // Berserk is already in Classics: only Vinland moves.
+  await waitFor(() => expect(onMoved).toHaveBeenCalled());
+  expect(received).toEqual([{ id: '11', body: { groupId: 2 } }]);
+  const last = useToasts.getState().toasts.at(-1);
+  expect(last?.message).toBe('Moved 2 series to Classics');
+  last?.action?.onPress();
+  await waitFor(() => expect(received).toHaveLength(2));
+  expect(received[1]).toEqual({ id: '11', body: { groupId: null } });
+}, 30_000);
+
+it('offers "Rename files" for the series after a move that misplaces files', async () => {
+  server.use(
+    http.patch(`${BASE}/api/series/:id`, () =>
+      HttpResponse.json({ id: 11, groupId: 2, misplacedFiles: 3 }),
+    ),
+  );
+  useToasts.setState({ toasts: [] });
+  useRenamePrompt.setState({ seriesId: null, all: false });
+  await wrap(UNGROUPED);
+  await waitFor(() => expect(screen.getByTestId('move-row-2')).toBeTruthy(), { timeout: 15_000 });
+  await fireEvent.press(screen.getByTestId('move-row-2'));
+  await fireEvent.press(screen.getByTestId('move-confirm'));
+  await waitFor(() =>
+    expect(useToasts.getState().toasts.some((x) => x.action?.label === 'Rename files')).toBe(true),
+  );
+  const prompt = useToasts.getState().toasts.find((x) => x.action?.label === 'Rename files')!;
+  expect(prompt.message).toBe('3 files are now in the wrong folder or named the old way');
+  prompt.action!.onPress();
+  expect(useRenamePrompt.getState()).toEqual({ seriesId: 11, all: false });
+}, 30_000);
+
+it('offers no prompt when the server counts nothing misplaced', async () => {
+  server.use(http.patch(`${BASE}/api/series/:id`, () => HttpResponse.json({ id: 11 })));
+  useToasts.setState({ toasts: [] });
+  await wrap(UNGROUPED);
+  await waitFor(() => expect(screen.getByTestId('move-row-2')).toBeTruthy(), { timeout: 15_000 });
+  await fireEvent.press(screen.getByTestId('move-row-2'));
+  await fireEvent.press(screen.getByTestId('move-confirm'));
+  await waitFor(() =>
+    expect(useToasts.getState().toasts.some((x) => /^Moved/.test(x.message))).toBe(true),
+  );
+  expect(useToasts.getState().toasts.some((x) => x.action?.label === 'Rename files')).toBe(false);
 }, 30_000);

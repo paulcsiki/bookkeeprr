@@ -1,0 +1,54 @@
+appId: com.bookkeeprr.app
+# Foldable Settings > Downloads: download the seeded comic issue, then view the
+# on-device list folded and unfolded.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../tablet/subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- scrollUntilVisible:
+    element: { id: 'grid-card-2' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-2' }
+- extendedWaitUntil:
+    visible: { id: 'btn-volumes' }
+    timeout: 15000
+- tapOn: { id: 'btn-volumes' }
+- scrollUntilVisible:
+    element: { id: 'vol-2' }
+    centerElement: true
+- tapOn: { id: 'vol-2' }
+- extendedWaitUntil:
+    visible: { id: 'ctx-download|volume-action-download' }
+    timeout: 10000
+- tapOn: { id: 'ctx-download|volume-action-download' }
+- extendedWaitUntil:
+    notVisible: { id: 'ctx-download|volume-action-download' }
+    timeout: 10000
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'settings-split' }
+    timeout: 15000
+- tapOn: { id: 'set-nav-downloads' }
+- extendedWaitUntil:
+    visible: { id: 'download-group-s-2' }
+    timeout: 20000
+- tapOn: { id: 'download-group-toggle-s-2' }
+- extendedWaitUntil:
+    visible: { id: 'download-unit-open-.*' }
+    timeout: 90000
+- takeScreenshot: dl-unfolded-land
+- runFlow: { file: subflows/fold-portrait.yaml }
+- assertVisible: { id: 'download-group-s-2' }
+- assertVisible: { id: 'download-unit-open-.*' }
+- takeScreenshot: dl-folded
+- runFlow: { file: subflows/unfold-landscape.yaml }
+- assertVisible: { id: 'download-group-s-2' }
+- assertVisible: { id: 'download-unit-open-.*' }

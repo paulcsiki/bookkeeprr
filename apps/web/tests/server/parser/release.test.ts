@@ -139,10 +139,81 @@ describe('refineForSeries', () => {
     expect(refined.isBatch).toBe(false);
   });
 
+  it.each(['Witch Hat Atelier 080', 'Berserk Deluxe Edition 01-03', 'The Expanse Book 3'])(
+    'a title with a stray number (%s) stays a range-less batch, never 1..N',
+    (title) => {
+      const parsed = parseReleaseTitle(title);
+      expect(parsed.debug.matched).toBeNull();
+      const refined = refineForSeries(parsed, { granularity: 'volume', totalVolumes: 10 });
+      expect(refined.targetKind).toBe('batch');
+      expect(refined.targetLow).toBeNull();
+      expect(refined.targetHigh).toBeNull();
+    },
+  );
+
+  it('a number that belongs to the series title still allows 1..N', () => {
+    const parsed = parseReleaseTitle('Mob Psycho 100 (Digital) [Dark Horse]');
+    const refined = refineForSeries(parsed, {
+      granularity: 'volume',
+      totalVolumes: 16,
+      titleEnglish: 'Mob Psycho 100',
+    });
+    expect(refined.targetLow).toBe(1);
+    expect(refined.targetHigh).toBe(16);
+  });
+
   it('never touches a concretely parsed unit', () => {
     const parsed = parseReleaseTitle('[Group] Chainsaw Man - v01 (2024)');
     expect(parsed.debug.matched).toBe('vol-single');
     const refined = refineForSeries(parsed, { granularity: 'volume', totalVolumes: 12 });
     expect(refined).toEqual(parsed);
+  });
+});
+
+describe('refineForSeries - content-type aware bare numbers', () => {
+  const comic = {
+    granularity: 'chapter' as const,
+    totalVolumes: null,
+    contentType: 'comic' as const,
+    titleEnglish: 'Batman',
+  };
+  const manga = {
+    granularity: 'chapter' as const,
+    totalVolumes: null,
+    contentType: 'manga' as const,
+    titleEnglish: 'Witch Hat Atelier',
+  };
+
+  it('a comic takes a trailing number before the year as the issue', () => {
+    const r = refineForSeries(parseReleaseTitle('Batman 125 (2022) (Digital) (Group)'), comic);
+    expect(r).toMatchObject({ targetKind: 'chapter', targetLow: 125, targetHigh: 125 });
+  });
+
+  it('a comic issue number wins over a volume number', () => {
+    const r = refineForSeries(parseReleaseTitle('Batman Vol. 3 #125 (2022)'), comic);
+    expect(r).toMatchObject({ targetKind: 'chapter', targetLow: 125, targetHigh: 125 });
+  });
+
+  it('a number that is part of the comic title is not an issue', () => {
+    const r = refineForSeries(parseReleaseTitle('Batman 1989 (Digital)'), {
+      ...comic,
+      titleEnglish: 'Batman 1989',
+    });
+    expect(r.targetLow).toBeNull();
+  });
+
+  it('a chapter-granularity manga takes " - NNN" as the chapter', () => {
+    const r = refineForSeries(parseReleaseTitle('[Group] Witch Hat Atelier - 080 [1080p]'), manga);
+    expect(r).toMatchObject({ targetKind: 'chapter', targetLow: 80, targetHigh: 80 });
+  });
+
+  it('a volume-granularity manga does not read " - NNN" as a chapter', () => {
+    const r = refineForSeries(parseReleaseTitle('[Group] Witch Hat Atelier - 080'), {
+      ...manga,
+      granularity: 'volume',
+      totalVolumes: 12,
+    });
+    expect(r.targetKind).toBe('batch');
+    expect(r.targetLow).toBeNull();
   });
 });

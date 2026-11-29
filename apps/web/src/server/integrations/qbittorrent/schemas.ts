@@ -31,6 +31,8 @@ export const QbtFileSchema = z.object({
   name: z.string(),
   size: z.number(),
   progress: z.number(),
+  /** 0 = "do not download"; absent on odd builds, treated as wanted. */
+  priority: z.number().optional().default(1),
 });
 
 export const QbtFilesListSchema = z.array(QbtFileSchema);

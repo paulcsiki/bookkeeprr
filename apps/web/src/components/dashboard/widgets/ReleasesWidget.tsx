@@ -1,29 +1,32 @@
 import Link from 'next/link';
-import { CalendarDays } from 'lucide-react';
-import { Card, CardHead } from '@/components/dashboard';
-import { Cover } from '@/components/Cover';
+import { CalendarDays, Compass } from 'lucide-react';
 import { ContentTypePill } from '@/components/ContentTypePill';
+import { cn } from '@/lib/utils';
 import { WidgetEmpty } from './WidgetEmpty';
+import { BTN, DashCover, SeeAll, WidgetCard, WidgetHead } from './parts';
 import type { ReleaseItem } from '../../../app/(app)/dashboard/data';
 
+/** "Nov" + 20 from a YYYY-MM-DD day string (UTC). */
+function dateParts(date: string): { month: string; day: number } {
+  const d = new Date(`${date}T00:00:00.000Z`);
+  return {
+    month: d.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' }),
+    day: d.getUTCDate(),
+  };
+}
+
 /**
- * Upcoming-releases peek: the next monitored volumes/issues, each with a cover,
- * type pill, detail, and a date/"Tomorrow" label. Empty → "No upcoming releases"
- * prompting Discover.
+ * Upcoming releases: the next monitored volumes/issues, each with a date tile
+ * (primary-filled when it lands today/tomorrow), a small cover, the title, a
+ * solid type pill and the detail. Empty → "No upcoming releases" with Discover.
  */
 export function ReleasesWidget({ items }: { items: ReleaseItem[] }): React.JSX.Element {
   return (
-    <Card fill>
-      <CardHead
+    <WidgetCard>
+      <WidgetHead
         icon={CalendarDays}
         title="Upcoming releases"
-        action={
-          items.length > 0 ? (
-            <Link href="/calendar" className="text-[12.5px] font-medium text-primary">
-              See all →
-            </Link>
-          ) : undefined
-        }
+        action={items.length > 0 ? <SeeAll href="/calendar" label="Calendar" /> : undefined}
       />
       {items.length === 0 ? (
         <WidgetEmpty
@@ -31,46 +34,73 @@ export function ReleasesWidget({ items }: { items: ReleaseItem[] }): React.JSX.E
           icon={<CalendarDays />}
           title="No upcoming releases"
           body="New volumes and issues for series you monitor will land here."
-          cta={{ label: 'Discover series', href: '/discover' }}
-          minHeight={184}
+          action={
+            <Link href="/discover" className={cn(BTN.base, BTN.sm, BTN.primary)}>
+              <Compass className="size-[15px]" aria-hidden /> Discover series
+            </Link>
+          }
+          minHeight={220}
         />
       ) : (
-        <div className="flex flex-col">
-          {items.map((r, i) => (
-            <Link
-              key={r.volumeId}
-              href={`/library/${r.seriesId}`}
-              className={`flex items-center gap-3 py-[9px] ${i ? 'border-t border-border' : ''}`}
-            >
-              <div className="aspect-[2/3] w-[34px] shrink-0 overflow-hidden rounded border border-border bg-muted">
-                <Cover
-                  className="size-full"
-                  src={r.coverUrl}
-                  contentType={r.contentType}
-                  title={r.title}
-                  alt=""
-                  hideType
-                />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-[13px] font-medium text-foreground">{r.title}</div>
-                <div className="mt-0.5 flex items-center gap-1.5">
-                  <ContentTypePill type={r.contentType} />
-                  <span className="truncate font-mono text-[9.5px] text-muted-foreground">
-                    {r.detail}
+        <ul className="flex flex-col gap-1">
+          {items.map((r) => {
+            const { month, day } = dateParts(r.date);
+            return (
+              <li key={r.volumeId}>
+                <Link
+                  href={`/library/${r.seriesId}`}
+                  className="grid grid-cols-[44px_28px_minmax(0,1fr)] items-center gap-3 rounded-xl p-1.5 transition-colors hover:bg-hover"
+                >
+                  <span
+                    data-testid="release-date"
+                    className={cn(
+                      'flex h-11 flex-col items-center justify-center rounded-lg border',
+                      r.soon
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'border-border bg-elevated text-foreground',
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'font-mono text-[9.5px] uppercase tracking-[0.1em]',
+                        !r.soon && 'text-muted-foreground',
+                      )}
+                    >
+                      {month}
+                    </span>
+                    <span className="font-display text-[17px] font-semibold leading-none tabular-nums">
+                      {day}
+                    </span>
                   </span>
-                </div>
-              </div>
-              <div
-                className="shrink-0 font-mono text-[11px] font-medium"
-                style={{ color: r.soon ? 'var(--color-primary)' : 'var(--color-foreground)' }}
-              >
-                {r.whenLabel}
-              </div>
-            </Link>
-          ))}
-        </div>
+                  <DashCover
+                    src={r.coverUrl}
+                    title={r.title}
+                    contentType={r.contentType}
+                    className="aspect-[2/3] w-[28px]"
+                    rounded="rounded"
+                  />
+                  <span className="min-w-0">
+                    <span className="block truncate text-[14.5px] font-medium text-foreground">
+                      {r.title}
+                    </span>
+                    <span className="mt-1 flex min-w-0 items-center gap-1.5">
+                      <ContentTypePill type={r.contentType} variant="solid" size="xs" />
+                      <span className="truncate font-mono text-[12px] text-muted-foreground">
+                        {r.detail}
+                      </span>
+                      {r.soon && (
+                        <span className="ml-auto shrink-0 font-mono text-[12px] font-semibold text-primary">
+                          {r.whenLabel}
+                        </span>
+                      )}
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
       )}
-    </Card>
+    </WidgetCard>
   );
 }

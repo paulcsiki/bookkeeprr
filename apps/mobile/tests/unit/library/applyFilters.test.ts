@@ -30,7 +30,12 @@ const rows: SeriesSummary[] = [
   }),
 ];
 
-const base = { contentTypes: [] as SeriesSummary['contentType'][], read: 'all', mon: 'all', health: 'all' } as const;
+const base = {
+  contentTypes: [] as SeriesSummary['contentType'][],
+  read: 'all',
+  mon: 'all',
+  health: 'all',
+} as const;
 
 it('passes everything through with all facets at "all"', () => {
   expect(applyLibraryFilters(rows, base).map((r) => r.id)).toEqual([1, 2, 3, 4]);

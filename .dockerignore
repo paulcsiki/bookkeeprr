@@ -1,8 +1,12 @@
 .git
 .gitignore
-.env
-.env.local
-.env.*.local
+# **/ so nested files like apps/web/.env are matched too: a bare `.env` only
+# matches the context root, which baked a developer's apps/web/.env into
+# locally built images, where Next.js loaded it at runtime (and pointed the
+# web server at ./bookkeeprr.dev.db instead of /config/bookkeeprr.db).
+**/.env
+**/.env.local
+**/.env.*.local
 .superpowers
 .vscode
 .idea
@@ -35,3 +39,20 @@ README.md
 **/*.db
 **/*.db-wal
 **/*.db-shm
+
+# Local build caches and native build outputs (all git-ignored). Without these
+# the repo-root build context carried ~11G: the repo-local pnpm store
+# (storeDir in pnpm-workspace.yaml) plus Android/iOS build trees.
+.pnpm-store
+**/.gradle
+apps/mobile/android/**/build
+apps/mobile/android/app/.cxx
+apps/mobile/ios/Pods
+apps/mobile/ios/build
+
+# Agent tooling and its git worktrees (full checkouts); never needed in an image.
+.claude
+
+# Jest transform cache
+apps/mobile/.jest-cache
+.ci-cache

@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { listAutomatedIndexers, parseIndexerConfig, type IndexerKind } from '@/server/db/indexers';
+import {
+  listAutomatedIndexers,
+  listIndexers,
+  parseIndexerConfig,
+  type IndexerKind,
+} from '@/server/db/indexers';
+import { suwayomiSetting, isSuwayomiConfigured } from '@/server/db/settings/suwayomi';
 import { enqueueJob } from '@/server/db/jobs';
 import { runUntilIdle } from '@/server/jobs/runner';
 import { logger } from '@/server/logger';
@@ -24,13 +30,21 @@ export const indexerPollFanoutDescriptor: JobKindDescriptor<Record<string, never
     Payload.parse(raw);
     const log = logger().child({ component: 'indexer_poll_fanout' });
 
-    const enabled = await listAutomatedIndexers();
+    // The Suwayomi row is hidden from listAutomatedIndexers (never searched by
+    // query) but polls its linked series on its own interval. Skip it while
+    // Suwayomi is not configured, or it would be due (and enqueue a no-op job)
+    // on every tick.
+    const suwayomiConfigured = isSuwayomiConfigured(await suwayomiSetting.get());
+    const candidates = [
+      ...(await listAutomatedIndexers()),
+      ...(suwayomiConfigured ? (await listIndexers()).filter((i) => i.kind === 'suwayomi') : []),
+    ];
     const enqueuedIds: number[] = [];
     const errors: FanoutResult['errors'] = [];
     let dueCount = 0;
     const now = Date.now();
 
-    for (const indexer of enabled) {
+    for (const indexer of candidates) {
       try {
         const cfg = parseIndexerConfig(indexer.configJson, indexer.kind as IndexerKind);
         const intervalMs = cfg.pollIntervalSeconds * 1000;
@@ -50,9 +64,9 @@ export const indexerPollFanoutDescriptor: JobKindDescriptor<Record<string, never
     await runUntilIdle(indexerPollDescriptor);
 
     log.info(
-      { enabledCount: enabled.length, dueCount, enqueued: enqueuedIds.length },
+      { enabledCount: candidates.length, dueCount, enqueued: enqueuedIds.length },
       'fanout complete',
     );
-    return { enabledCount: enabled.length, dueCount, enqueuedIds, errors };
+    return { enabledCount: candidates.length, dueCount, enqueuedIds, errors };
   },
 };

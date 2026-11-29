@@ -1,192 +1,136 @@
 'use client';
 
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import type { ReaderManifest } from '@bookkeeprr/types';
-import { inkA, isDarkTheme } from './lib/colors';
-import {
-  chapterPositions,
-  fmtClock,
-  fmtTimecode,
-  isTimeBased,
-  pageAt,
-  posFromClientX,
-  totalMin,
-  totalPages,
-} from './lib/format';
-import { ensureReaderKeyframes } from './anim';
-import { ScrubBubble, type ScrubPreview } from './ScrubBubble';
+import { useRef, useState, type ReactNode } from 'react';
+import { posFromClientX } from './lib/format';
 
 export interface ProgressRailProps {
-  manifest: ReaderManifest;
   /** Current position, 0..1. */
   position: number;
-  compact?: boolean;
-  /** Called with a 0..1 position while scrubbing. */
+  /** Chapter starts, 0..1 (drawn as ticks). */
+  ticks?: number[];
+  /** Left label (where you are). */
+  left: ReactNode;
+  /** Right label (percent / time left). */
+  right: ReactNode;
+  /** Seek to a 0..1 position (click, drag or arrow keys). */
   onScrub?: (pos: number) => void;
-  /** Override the auto-derived left/right labels. */
-  label?: { left: string; right: string };
-  /** Bottom safe-area inset in px. */
-  botInset?: number;
-  /** When provided, shows a ScrubBubble preview above the thumb while dragging. */
-  scrubPreview?: (pos: number) => ScrubPreview;
-  /** When true, the rail slides out and fades (immersive auto-hide). */
-  hidden?: boolean;
+  /** Preview shown above the rail while hovering or dragging. */
+  bubble?: (pos: number) => ReactNode;
 }
 
 /**
- * Always-on progress rail — a thin scrubber with chapter ticks and page/time
- * context labels. The audio variant labels with timecodes. Pointer-drag scrubs
- * and reports a 0..1 position through `onScrub`. Token-only colors.
+ * The bottom rail: a scrubber with chapter ticks, a hover / drag preview
+ * bubble and two mono labels. Lives in the reader's footer (bar chrome).
  */
 export function ProgressRail({
-  manifest,
   position,
-  compact = false,
+  ticks = [],
+  left,
+  right,
   onScrub,
-  label,
-  botInset,
-  scrubPreview,
-  hidden = false,
-}: ProgressRailProps) {
+  bubble,
+}: ProgressRailProps): React.JSX.Element {
   const railRef = useRef<HTMLDivElement>(null);
-  const audio = isTimeBased(manifest);
-  const ticks = chapterPositions(manifest);
-  const [scrubbing, setScrubbing] = useState(false);
-  const [dragPos, setDragPos] = useState(position);
+  const [hover, setHover] = useState<number | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const pct = Math.max(0, Math.min(1, position)) * 100;
 
-  useEffect(() => {
-    ensureReaderKeyframes();
-  }, []);
-
-  const scrub = (clientX: number) => {
-    if (!railRef.current) return;
-    const rect = railRef.current.getBoundingClientRect();
-    const next = posFromClientX(clientX, rect);
-    setDragPos(next);
-    onScrub?.(next);
+  const at = (clientX: number): number => {
+    const el = railRef.current;
+    if (!el) return 0;
+    return posFromClientX(clientX, el.getBoundingClientRect());
   };
-  const onDown = (e: React.PointerEvent) => {
-    setScrubbing(true);
-    scrub(e.clientX);
-    const mv = (ev: PointerEvent) => scrub(ev.clientX);
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    setDragging(true);
+    const p = at(e.clientX);
+    setHover(p);
+    onScrub?.(p);
+    const move = (ev: PointerEvent) => {
+      const q = at(ev.clientX);
+      setHover(q);
+      onScrub?.(q);
+    };
     const up = () => {
-      setScrubbing(false);
-      window.removeEventListener('pointermove', mv);
+      setDragging(false);
+      setHover(null);
+      window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
     };
-    window.addEventListener('pointermove', mv);
+    window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   };
 
-  const thumbScale = scrubbing ? 1.25 : 1;
-
-  const leftLabel = label
-    ? label.left
-    : audio
-      ? fmtTimecode(position * totalMin(manifest))
-      : `Page ${pageAt(manifest, position)}`;
-  const rightLabel = label
-    ? label.right
-    : audio
-      ? `-${fmtClock(totalMin(manifest) * (1 - position))}`
-      : `${totalPages(manifest) - pageAt(manifest, position)} left · ${Math.round(position * 100)}%`;
-
-  const containerStyle: CSSProperties = {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    zIndex: 30,
-    transform: hidden ? 'translateY(120%)' : 'translateY(0)',
-    opacity: hidden ? 0 : 1,
-    pointerEvents: hidden ? 'none' : 'auto',
-    transition: 'transform 0.3s ease, opacity 0.3s ease',
-    paddingBottom: botInset != null ? botInset : compact ? 26 : 12,
-    paddingTop: 10,
-    background: 'linear-gradient(transparent, var(--reader-chrome) 42%)',
-  };
-
   return (
-    <div style={containerStyle}>
-      <div style={{ padding: compact ? '0 16px' : '0 22px' }}>
-        <div
-          ref={railRef}
-          data-reader-rail
-          onPointerDown={onDown}
-          style={{
-            position: 'relative',
-            height: 18,
-            display: 'flex',
-            alignItems: 'center',
-            cursor: 'pointer',
-            touchAction: 'none',
-          }}
-        >
+    <footer
+      data-testid="reader-rail"
+      className="relative z-30 shrink-0 border-t border-[var(--reader-line)] bg-[var(--reader-chrome)] px-4 pb-3 pt-3 md:px-6"
+    >
+      <div
+        ref={railRef}
+        data-reader-rail
+        role="slider"
+        tabIndex={0}
+        aria-label="Position"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(pct)}
+        onPointerDown={onPointerDown}
+        onMouseMove={(e) => setHover(at(e.clientX))}
+        onMouseLeave={() => {
+          if (!dragging) setHover(null);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+            // Keep the reader's page-turn handler from also firing.
+            e.stopPropagation();
+            e.preventDefault();
+            const step = e.key === 'ArrowRight' ? 0.01 : -0.01;
+            onScrub?.(Math.max(0, Math.min(1, position + step)));
+          }
+        }}
+        className="group relative flex h-5 cursor-pointer touch-none items-center"
+      >
+        <div className="relative h-1 w-full rounded-full bg-[var(--reader-line-2)] transition-all group-hover:h-1.5">
           <div
-            style={{
-              position: 'absolute',
-              left: 0,
-              right: 0,
-              height: 3,
-              borderRadius: 99,
-              background: inkA(0.14),
-            }}
+            className="absolute inset-y-0 left-0 rounded-full bg-[var(--reader-accent)]"
+            style={{ width: `${pct}%` }}
           />
+          {ticks
+            .filter((t) => t > 0.001 && t < 0.999)
+            .map((t, i) => (
+              <span
+                key={`${t}:${i}`}
+                data-testid="reader-rail-tick"
+                className="absolute top-1/2 h-2.5 w-0.5 -translate-y-1/2 rounded-full bg-[var(--reader-faint)]"
+                style={{ left: `${t * 100}%` }}
+              />
+            ))}
+        </div>
+        <span
+          className="absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[var(--reader-chrome)] bg-[var(--reader-accent)] shadow transition group-hover:scale-125"
+          style={{ left: `${pct}%` }}
+        />
+        {hover !== null && bubble && (
           <div
-            style={{
-              position: 'absolute',
-              left: 0,
-              width: `${position * 100}%`,
-              height: 3,
-              borderRadius: 99,
-              background: 'var(--reader-accent)',
-            }}
-          />
-          {ticks.map((t, i) => (
-            <span
-              key={i}
-              style={{
-                position: 'absolute',
-                left: `${t * 100}%`,
-                width: 1.5,
-                height: 7,
-                background: inkA(isDarkTheme() ? 0.28 : 0.22),
-                transform: 'translateX(-50%)',
-              }}
-            />
-          ))}
-          <span
-            style={{
-              position: 'absolute',
-              left: `${position * 100}%`,
-              transform: `translateX(-50%) scale(${thumbScale})`,
-              width: 13,
-              height: 13,
-              borderRadius: 99,
-              background: 'var(--reader-accent)',
-              boxShadow: `0 1px 4px ${inkA(0.4)}, 0 0 0 3px var(--reader-chrome)`,
-              transition: 'transform 0.1s ease',
-            }}
-          />
-          {scrubbing && scrubPreview ? (
-            <ScrubBubble preview={scrubPreview(dragPos)} leftPercent={dragPos * 100} />
-          ) : null}
-        </div>
-        <div
-          className="font-mono"
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            marginTop: 6,
-            fontSize: 10,
-            letterSpacing: '0.03em',
-            color: 'var(--reader-ink-soft)',
-          }}
-        >
-          <span>{leftLabel}</span>
-          <span>{rightLabel}</span>
-        </div>
+            data-testid="reader-scrub-bubble"
+            className="pointer-events-none absolute bottom-7 -translate-x-1/2"
+            style={{ left: `clamp(90px, ${hover * 100}%, calc(100% - 90px))` }}
+          >
+            <div className="rd-popin rounded-xl border border-[var(--reader-line-2)] bg-[var(--reader-chrome)] p-2 shadow-2xl">
+              {bubble(hover)}
+            </div>
+          </div>
+        )}
       </div>
-    </div>
+      <div className="mt-1.5 flex items-center justify-between gap-4 font-mono text-[12px] text-[var(--reader-ink-soft)]">
+        <span className="truncate" data-testid="reader-rail-left">
+          {left}
+        </span>
+        <span className="shrink-0" data-testid="reader-rail-right">
+          {right}
+        </span>
+      </div>
+    </footer>
   );
 }

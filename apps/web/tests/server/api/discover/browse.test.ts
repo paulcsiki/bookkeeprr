@@ -24,7 +24,10 @@ import {
   __setLibriVoxFetcherForTests,
   __resetLibriVoxForTests,
 } from '@/server/integrations/librivox/client';
-import { __clearNytBrowseCacheForTests, __clearITunesTopBrowseCacheForTests } from '@/server/discover/browse';
+import {
+  __clearNytBrowseCacheForTests,
+  __clearITunesTopBrowseCacheForTests,
+} from '@/server/discover/browse';
 import {
   __setITunesFetcherForTests,
   __resetITunesForTests,
@@ -130,7 +133,7 @@ describe('GET /api/discover/browse', () => {
 
     const res = await GET(browseReq());
     expect(res.status).toBe(200);
-    const body = await res.json() as { rows: BrowseRow[] };
+    const body = (await res.json()) as { rows: BrowseRow[] };
     expect(Array.isArray(body.rows)).toBe(true);
     expect(body.rows).toHaveLength(3);
   });
@@ -139,7 +142,7 @@ describe('GET /api/discover/browse', () => {
     await mockAllProviders();
 
     const res = await GET(browseReq());
-    const body = await res.json() as { rows: BrowseRow[] };
+    const body = (await res.json()) as { rows: BrowseRow[] };
     const ids = body.rows.map((r) => r.id);
     expect(ids).toContain('trending');
     expect(ids).toContain('popular');
@@ -150,7 +153,7 @@ describe('GET /api/discover/browse', () => {
     await mockAllProviders();
 
     const res = await GET(browseReq());
-    const body = await res.json() as { rows: BrowseRow[] };
+    const body = (await res.json()) as { rows: BrowseRow[] };
     for (const row of body.rows) {
       expect(typeof row.label).toBe('string');
       expect(typeof row.meta).toBe('string');
@@ -162,7 +165,7 @@ describe('GET /api/discover/browse', () => {
     await mockAllProviders();
 
     const res = await GET(browseReq());
-    const body = await res.json() as { rows: BrowseRow[] };
+    const body = (await res.json()) as { rows: BrowseRow[] };
     // Find a row with at least one item
     const rowWithItems = body.rows.find((r) => r.items.length > 0);
     if (rowWithItems) {
@@ -177,7 +180,7 @@ describe('GET /api/discover/browse', () => {
     await mockAllProviders();
 
     const res = await GET(browseReq());
-    const body = await res.json() as { rows: BrowseRow[] };
+    const body = (await res.json()) as { rows: BrowseRow[] };
     const totalItems = body.rows.reduce((sum, r) => sum + r.items.length, 0);
     // We mock manga to return 1 hit — called 3x (once per row), so total >= 3
     expect(totalItems).toBeGreaterThanOrEqual(1);
@@ -203,7 +206,7 @@ describe('GET /api/discover/browse', () => {
     const rankingSpy = vi.spyOn(mal, 'getMangaRankingMal').mockResolvedValue([malHit]);
 
     const res = await GET(browseReq());
-    const body = await res.json() as { rows: BrowseRow[] };
+    const body = (await res.json()) as { rows: BrowseRow[] };
     const trending = body.rows.find((r) => r.id === 'trending')!;
 
     expect(rankingSpy).toHaveBeenCalledWith('bypopularity', 18, 0);
@@ -244,7 +247,7 @@ describe('GET /api/discover/browse', () => {
     const trendingSpy = vi.spyOn(anilistClient, 'trendingManga').mockResolvedValue([mangaHit]);
 
     const res = await GET(browseReq());
-    const body = await res.json() as { rows: BrowseRow[] };
+    const body = (await res.json()) as { rows: BrowseRow[] };
     const trending = body.rows.find((r) => r.id === 'trending')!;
 
     expect(rankingSpy).not.toHaveBeenCalled();
@@ -261,7 +264,7 @@ describe('GET /api/discover/browse', () => {
     const trendingSpy = vi.spyOn(anilistClient, 'trendingManga').mockResolvedValue([mangaHit]);
 
     const res = await GET(browseReq());
-    const body = await res.json() as { rows: BrowseRow[] };
+    const body = (await res.json()) as { rows: BrowseRow[] };
     const trending = body.rows.find((r) => r.id === 'trending')!;
 
     expect(rankingSpy).not.toHaveBeenCalled();
@@ -593,9 +596,7 @@ describe('GET /api/discover/browse — content-type-aware rows', () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { rows: BrowseRow[] };
     const item = body.rows[0]!.items[0]!;
-    expect(item.coverUrl).toBe(
-      'https://archive.org/services/img/count_monte_cristo_0711_librivox',
-    );
+    expect(item.coverUrl).toBe('https://archive.org/services/img/count_monte_cristo_0711_librivox');
   });
 
   it('defaults to manga when no contentType param is given', async () => {
@@ -608,5 +609,59 @@ describe('GET /api/discover/browse — content-type-aware rows', () => {
   it('rejects an unknown contentType with 400', async () => {
     const res = await GET(browseReq('nonsense'));
     expect(res.status).toBe(400);
+  });
+});
+
+type ProviderErrors = { provider: string; contentType: string | null; message: string }[];
+
+describe('GET /api/discover/browse - providerErrors', () => {
+  it('is an empty list when every provider answers', async () => {
+    await mockAllProviders();
+    const body = (await (await GET(browseReq('manga'))).json()) as {
+      providerErrors: ProviderErrors;
+    };
+    expect(body.providerErrors).toEqual([]);
+  });
+
+  it('names a failed provider and keeps the rows that did load', async () => {
+    await mockAllProviders();
+    vi.spyOn(anilistClient, 'popularManga').mockRejectedValue(new Error('AniList HTTP 503'));
+    const body = (await (await GET(browseReq('manga'))).json()) as {
+      rows: BrowseRow[];
+      providerErrors: ProviderErrors;
+    };
+    expect(body.rows.find((r) => r.id === 'trending')!.items).toHaveLength(1);
+    expect(body.providerErrors).toEqual([
+      { provider: 'anilist', contentType: 'manga', message: 'AniList HTTP 503' },
+    ]);
+  });
+
+  it('reports each failing provider once per content type', async () => {
+    vi.spyOn(anilistClient, 'trendingNovels').mockRejectedValue(new Error('down'));
+    vi.spyOn(anilistClient, 'recentNovels').mockRejectedValue(new Error('down'));
+    const body = (await (await GET(browseReq('light_novel'))).json()) as {
+      providerErrors: ProviderErrors;
+    };
+    expect(body.providerErrors).toEqual([
+      { provider: 'anilist', contentType: 'light_novel', message: 'down' },
+    ]);
+  });
+
+  it('reports the Apple audiobook feed failing', async () => {
+    __setITunesFetcherForTests(async () => ({
+      ok: false,
+      status: 500,
+      text: async () => '',
+    }));
+    __setLibriVoxFetcherForTests(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ books: [] }),
+    }));
+    await nytApiKeySetting.set('');
+    const body = (await (await GET(browseReq('audiobook'))).json()) as {
+      providerErrors: ProviderErrors;
+    };
+    expect(body.providerErrors.map((e) => e.provider)).toContain('itunes');
   });
 });

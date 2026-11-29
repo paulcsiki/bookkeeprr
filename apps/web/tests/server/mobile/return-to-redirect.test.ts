@@ -73,6 +73,32 @@ describe('validateReturnTo()', () => {
   });
 });
 
+describe('validateReturnTo() hardening', () => {
+  it('rejects fragments', () => {
+    expect(validateReturnTo('bookkeeprr://auth/callback#frag')).toBeNull();
+    expect(validateReturnTo('bookkeeprr://auth/callback?x=1#')).toBeNull();
+  });
+
+  it('rejects CR, LF, tab, NUL and other control characters', () => {
+    expect(validateReturnTo('bookkeeprr://auth/callback\r\nSet-Cookie: x=1')).toBeNull();
+    expect(validateReturnTo('bookkeeprr://auth/call\nback')).toBeNull();
+    expect(validateReturnTo('bookkeeprr://auth/\tcallback')).toBeNull();
+    expect(validateReturnTo('bookkeeprr://auth/\u0000callback')).toBeNull();
+    expect(validateReturnTo('bookkeeprr://auth/\u007fcallback')).toBeNull();
+  });
+
+  it('rejects look-alike schemes', () => {
+    expect(validateReturnTo('bookkeeprr:/auth/callback')).toBeNull();
+    expect(validateReturnTo('bookkeeprrx://auth/callback')).toBeNull();
+    expect(validateReturnTo('BOOKKEEPRR://auth/callback')).toBeNull();
+  });
+
+  it('still accepts the app callback with a query string', () => {
+    const v = 'bookkeeprr://auth/callback?state=abc&x=1';
+    expect(validateReturnTo(v)).toBe(v);
+  });
+});
+
 describe('appendExchangeCode()', () => {
   it('uses ? when the URL has no query string', () => {
     expect(appendExchangeCode('bookkeeprr://cb', 'abc')).toBe('bookkeeprr://cb?exchange=abc');

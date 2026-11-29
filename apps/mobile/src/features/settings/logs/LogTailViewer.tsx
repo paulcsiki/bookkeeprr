@@ -1,28 +1,65 @@
-import { useEffect, useMemo, useState } from 'react';
-import { View, Text, ScrollView, Pressable } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, FlatList, Pressable, Share, Text, View } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
+import { Pause, Play, WrapText } from 'lucide-react-native';
 import { useTokens } from '@/theme/ThemeProvider';
-import { text } from '@/theme/typography';
-import { Button } from '@/components/Button';
-import { Toggle } from '@/components/Toggle';
+import { fonts, text } from '@/theme/typography';
+import { useBottomClearance } from '@/components/kit';
 import { useLogTail, useLogPageFetcher } from '@/api/hooks';
-import { LogLine, levelOf, LOG_LEVELS, type LogLevel } from './LogLine';
+import { FilterInput } from '@/features/settings/server/FilterInput';
+import {
+  LEVEL_BUCKETS,
+  LogLine,
+  bucketOf,
+  levelOf,
+  logLineText,
+  type LevelBucket,
+} from './LogLine';
 
-const TRANSPARENT = 'transparent';
+const LEVEL_DOT: Record<LevelBucket, 'err' | 'warn' | 'text' | 'textMuted'> = {
+  ERR: 'err',
+  WARN: 'warn',
+  INFO: 'text',
+  DBG: 'textMuted',
+};
 
-interface Props {
-  name: string;
+/** Lines to share: what the filters leave visible, as plain text. */
+export function visibleText(lines: string[]): string {
+  return lines.map(logLineText).join('\n');
 }
 
-export function LogTailViewer({ name }: Props) {
+/**
+ * The log panel (design `Logs`): level toggles with counts, a line filter, a
+ * wrap switch and Live / Paused above a fixed full-height panel of lines, with
+ * "Load earlier" at the top and "Watching for new lines" at the bottom. The
+ * live tail is always the newest page; older pages are fetched separately so
+ * Live keeps following the end after paging back. Paging back pauses Live, as
+ * it would otherwise jump away from what you are reading. testIDs:
+ * `log-viewer`, `log-level-${bucket}`, `log-filter`, `log-wrap`,
+ * `log-live-toggle`, `log-load-earlier`, `log-share`.
+ */
+export function LogTailViewer({
+  name,
+  onShareRef,
+}: {
+  name: string;
+  /** Receives a function that shares the visible lines (the page's bar action). */
+  onShareRef?: ((share: () => void) => void) | undefined;
+}) {
   const t = useTokens();
   const qc = useQueryClient();
-  const [live, setLive] = useState(false);
-  const [filter, setFilter] = useState<LogLevel | null>(null);
+  const listRef = useRef<FlatList<string>>(null);
+  const bottom = useBottomClearance(24);
+  const [live, setLive] = useState(true);
+  const [wrap, setWrap] = useState(false);
+  const [query, setQuery] = useState('');
+  const [on, setOn] = useState<Record<LevelBucket, boolean>>({
+    ERR: true,
+    WARN: true,
+    INFO: true,
+    DBG: true,
+  });
 
-  // The live tail: ALWAYS the newest page (before: null). Live polling and
-  // Refresh act only on this query, so they keep following the tail no matter
-  // how far back we have paged.
   const tail = useLogTail(name, { live });
   const fetchOlder = useLogPageFetcher(qc);
 
@@ -30,8 +67,7 @@ export function LogTailViewer({ name }: Props) {
   // Stored oldest-first so concatenation preserves server order. `cursor` is
   // the `before` value that produced each page (used to dedup).
   const [olderPages, setOlderPages] = useState<Array<{ cursor: number; lines: string[] }>>([]);
-  // The `before` cursor to fetch the NEXT (still older) page from. Initialised
-  // from the tail's `nextBefore`, then advanced as we page back.
+  // The `before` cursor to fetch the NEXT (still older) page from.
   const [oldestBefore, setOldestBefore] = useState<number | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
 
@@ -40,19 +76,44 @@ export function LogTailViewer({ name }: Props) {
     setOlderPages([]);
     setOldestBefore(null);
     setLoadingOlder(false);
-    setFilter(null);
+    setQuery('');
   }, [name]);
 
   const olderLines = useMemo(() => olderPages.flatMap((p) => p.lines), [olderPages]);
-
   const tailLines = useMemo(() => tail.data?.lines ?? [], [tail.data]);
-
   const allLines = useMemo(() => [...olderLines, ...tailLines], [olderLines, tailLines]);
 
+  const counts = useMemo(() => {
+    const c: Record<LevelBucket, number> = { ERR: 0, WARN: 0, INFO: 0, DBG: 0 };
+    for (const l of allLines) {
+      const lv = levelOf(l);
+      if (lv !== null) c[bucketOf(lv)] += 1;
+    }
+    return c;
+  }, [allLines]);
+
+  const needle = query.trim().toLowerCase();
   const visible = useMemo(
-    () => (filter == null ? allLines : allLines.filter((l) => levelOf(l) === filter)),
-    [allLines, filter],
+    () =>
+      allLines.filter((l) => {
+        const lv = levelOf(l);
+        if (lv !== null && !on[bucketOf(lv)]) return false;
+        return needle === '' || logLineText(l).toLowerCase().includes(needle);
+      }),
+    [allLines, on, needle],
   );
+
+  useEffect(() => {
+    onShareRef?.(() => {
+      void Share.share({ title: name, message: visibleText(visible) });
+    });
+  }, [onShareRef, name, visible]);
+
+  // Turning Live on fetches at once instead of waiting a full interval.
+  const refetchTail = tail.refetch;
+  useEffect(() => {
+    if (live) void refetchTail();
+  }, [live]);
 
   // "Load earlier" is offered while there is a known older cursor. Before any
   // paging, that cursor is the tail's nextBefore; afterwards, the oldest page's
@@ -60,100 +121,225 @@ export function LogTailViewer({ name }: Props) {
   const tailHasMore = tail.data?.hasMore ?? false;
   const tailNextBefore = tail.data?.nextBefore ?? 0;
   const hasMore = oldestBefore != null ? oldestBefore > 0 : tailHasMore;
+  const atStart = !hasMore && olderPages.length > 0;
 
   async function loadEarlier() {
     if (loadingOlder) return;
     const cursor = oldestBefore ?? tailNextBefore;
     if (olderPages.some((p) => p.cursor === cursor)) return;
+    setLive(false);
     setLoadingOlder(true);
     try {
       const page = await fetchOlder(name, cursor);
       setOlderPages((prev) =>
         prev.some((p) => p.cursor === cursor)
           ? prev
-          : // Smaller cursor = older page → ascending keeps oldest first.
+          : // Smaller cursor = older page -> ascending keeps oldest first.
             [...prev, { cursor, lines: page.lines }].sort((a, b) => a.cursor - b.cursor),
       );
-      // Advance the cursor: more pages remain only if the server says so.
+      // More pages remain only if the server says so.
       setOldestBefore(page.hasMore ? page.nextBefore : 0);
     } finally {
       setLoadingOlder(false);
     }
   }
 
+  const header = hasMore ? (
+    <Pressable
+      testID="log-load-earlier"
+      accessibilityRole="button"
+      disabled={loadingOlder}
+      onPress={() => void loadEarlier()}
+      style={{
+        flexDirection: 'row',
+        justifyContent: 'center',
+        alignItems: 'center',
+        gap: 8,
+        paddingVertical: 10,
+        borderBottomWidth: 1,
+        borderBottomColor: t.border,
+      }}
+    >
+      {loadingOlder ? <ActivityIndicator size="small" color={t.textMuted} /> : null}
+      <Text
+        style={{
+          fontFamily: fonts.sans.medium,
+          fontSize: 13,
+          color: loadingOlder ? t.textMuted : t.primary,
+        }}
+      >
+        {loadingOlder ? 'Loading...' : 'Load earlier'}
+      </Text>
+    </Pressable>
+  ) : atStart ? (
+    <Text
+      testID="log-start"
+      style={[
+        text.monoSm,
+        {
+          paddingVertical: 10,
+          textAlign: 'center',
+          color: t.textMuted,
+          borderBottomWidth: 1,
+          borderBottomColor: t.border,
+        },
+      ]}
+    >{`Start of ${name}`}</Text>
+  ) : null;
+
   return (
-    <View testID="log-viewer" style={{ flex: 1 }}>
-      {/* Controls */}
-      <View style={{ gap: 10, paddingBottom: 10 }}>
-        <View
-          style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
-        >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Text style={[text.label, { color: t.textMuted }]}>Live</Text>
-            <Toggle testID="log-live-toggle" on={live} onChange={setLive} />
-          </View>
+    <View testID="log-viewer" style={{ flex: 1, paddingBottom: bottom }}>
+      <View style={{ flexDirection: 'row', gap: 6 }}>
+        {LEVEL_BUCKETS.map((lvl) => (
           <Pressable
-            testID="log-refresh"
-            onPress={() => tail.refetch()}
-            hitSlop={8}
+            key={lvl}
+            testID={`log-level-${lvl}`}
+            accessibilityRole="button"
+            accessibilityState={{ selected: on[lvl] }}
+            onPress={() => setOn((cur) => ({ ...cur, [lvl]: !cur[lvl] }))}
             style={{
-              paddingHorizontal: 12,
-              paddingVertical: 6,
+              flex: 1,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              height: 36,
               borderRadius: 999,
               borderWidth: 1,
-              borderColor: t.border,
+              borderColor: on[lvl] ? t.elevated2 : t.border,
+              backgroundColor: on[lvl] ? t.elevated2 : t.bg,
+              opacity: on[lvl] ? 1 : 0.6,
             }}
           >
-            <Text style={[text.label, { color: t.text }]}>Refresh</Text>
+            <View
+              style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: t[LEVEL_DOT[lvl]] }}
+            />
+            <Text
+              style={{
+                fontFamily: fonts.mono.medium,
+                fontSize: 11.5,
+                color: on[lvl] ? t.text : t.textMuted,
+              }}
+            >
+              {lvl}
+            </Text>
+            <Text style={{ fontFamily: fonts.mono.regular, fontSize: 11.5, color: t.textMuted }}>
+              {counts[lvl]}
+            </Text>
           </Pressable>
-        </View>
-        {/* Level filter pills */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-          {LOG_LEVELS.map((lvl) => {
-            const active = filter === lvl;
-            return (
-              <Pressable
-                key={lvl}
-                testID={`log-level-${lvl}`}
-                onPress={() => setFilter((cur) => (cur === lvl ? null : lvl))}
-                style={{
-                  paddingHorizontal: 10,
-                  paddingVertical: 5,
-                  borderRadius: 999,
-                  backgroundColor: active ? t.primary : TRANSPARENT,
-                  borderWidth: 1,
-                  borderColor: active ? t.primary : t.border,
-                }}
-              >
-                <Text style={[text.monoSm, { color: active ? t.primaryFg : t.text }]}>{lvl}</Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+        ))}
       </View>
-
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 40 }}>
-        {hasMore ? (
-          <Button
-            testID="log-load-earlier"
-            label="Load earlier"
-            variant="secondary"
-            onPress={loadEarlier}
-            style={{ marginBottom: 8 }}
+      <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <FilterInput
+            testID="log-filter"
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Filter lines"
           />
-        ) : null}
+        </View>
+        <Pressable
+          testID="log-wrap"
+          accessibilityRole="button"
+          accessibilityLabel="Wrap lines"
+          accessibilityState={{ selected: wrap }}
+          onPress={() => setWrap((w) => !w)}
+          style={{
+            width: 44,
+            height: 44,
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: wrap ? t.primary : t.border,
+          }}
+        >
+          <WrapText size={16} color={wrap ? t.primary : t.text} />
+        </Pressable>
+        <Pressable
+          testID="log-live-toggle"
+          accessibilityRole="button"
+          accessibilityState={{ selected: live }}
+          onPress={() => setLive((l) => !l)}
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 6,
+            height: 44,
+            paddingHorizontal: 12,
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: live ? t.primary : t.border,
+            backgroundColor: live ? t.primary : t.bg,
+          }}
+        >
+          {live ? <Pause size={16} color={t.primaryFg} /> : <Play size={16} color={t.text} />}
+          <Text
+            style={{
+              fontFamily: fonts.sans.semibold,
+              fontSize: 13.5,
+              color: live ? t.primaryFg : t.text,
+            }}
+          >
+            {live ? 'Live' : 'Paused'}
+          </Text>
+        </Pressable>
+      </View>
+      <View
+        style={{
+          flex: 1,
+          minHeight: 220,
+          marginTop: 12,
+          borderRadius: 16,
+          borderWidth: 1,
+          borderColor: t.border,
+          backgroundColor: t.sunken,
+          overflow: 'hidden',
+        }}
+      >
         {tail.isLoading && allLines.length === 0 ? (
           <Text style={[text.bodySm, { color: t.textMuted, padding: 24, textAlign: 'center' }]}>
             Loading…
           </Text>
-        ) : visible.length === 0 ? (
-          <Text style={[text.bodySm, { color: t.textMuted, padding: 24, textAlign: 'center' }]}>
-            No matching log lines.
-          </Text>
         ) : (
-          visible.map((line, i) => <LogLine key={`${i}-${line.slice(0, 24)}`} line={line} />)
+          <FlatList
+            ref={listRef}
+            testID="log-list"
+            data={visible}
+            keyExtractor={(l, i) => `${i}-${l.slice(0, 24)}`}
+            renderItem={({ item }) => <LogLine line={item} wrap={wrap} />}
+            ListHeaderComponent={header}
+            ListEmptyComponent={
+              <Text style={[text.bodySm, { color: t.textMuted, padding: 24, textAlign: 'center' }]}>
+                {allLines.length === 0 ? 'This file has no lines yet.' : 'No lines match.'}
+              </Text>
+            }
+            contentContainerStyle={{ paddingVertical: 6 }}
+            onContentSizeChange={() => {
+              if (live) listRef.current?.scrollToEnd({ animated: false });
+            }}
+            initialNumToRender={40}
+            windowSize={9}
+            keyboardShouldPersistTaps="handled"
+          />
         )}
-      </ScrollView>
+        {live ? (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+              borderTopWidth: 1,
+              borderTopColor: t.border,
+            }}
+          >
+            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: t.ok }} />
+            <Text style={[text.rowSub, { color: t.textMuted }]}>Watching for new lines</Text>
+          </View>
+        ) : null}
+      </View>
     </View>
   );
 }

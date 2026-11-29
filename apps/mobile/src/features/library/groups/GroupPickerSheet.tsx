@@ -6,6 +6,7 @@ import { BottomSheet } from '@/components/BottomSheet';
 import { IconButton } from '@/components/IconButton';
 import { GroupOptionRow } from './GroupOptionRow';
 import { pickerOptions, type GroupNode } from './lib';
+import { MODAL_ORIENTATIONS } from '@/components/kit/modalOrientations';
 
 interface Props {
   visible: boolean;
@@ -48,7 +49,13 @@ export function GroupPickerSheet({
   }
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      transparent
+      animationType="slide"
+      supportedOrientations={MODAL_ORIENTATIONS}
+      onRequestClose={onClose}
+    >
       <BottomSheet testID="group-picker-sheet" onDismiss={onClose}>
         {/* Header */}
         <View

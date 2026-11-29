@@ -24,7 +24,10 @@ export async function POST(req: Request): Promise<Response> {
 
   const url = parsed.data.url ?? (await flaresolverrSetting.get()).url;
   if (url.trim().length === 0) {
-    return NextResponse.json({ ok: false, error: 'No FlareSolverr URL configured' }, { status: 502 });
+    return NextResponse.json(
+      { ok: false, error: 'No FlareSolverr URL configured' },
+      { status: 502 },
+    );
   }
 
   try {

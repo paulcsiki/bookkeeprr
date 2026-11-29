@@ -10,9 +10,7 @@ import { auditActor, auditContext } from '@/server/audit/request';
 
 export const dynamic = 'force-dynamic';
 
-async function authenticate(
-  req: Request,
-): Promise<{ userId: number } | NextResponse> {
+async function authenticate(req: Request): Promise<{ userId: number } | NextResponse> {
   // Any user credential works — session cookie (web) or bearer token (mobile).
   // The X-Api-Key 'system' actor has no user, so it cannot read/patch prefs.
   const result = await authenticateRequest(req as Parameters<typeof authenticateRequest>[0]);
@@ -42,7 +40,10 @@ export async function PATCH(req: Request): Promise<NextResponse> {
   }
   const parsed = PatchBody.safeParse(raw);
   if (!parsed.success) {
-    return NextResponse.json({ message: 'Invalid request body', issues: parsed.error.issues }, { status: 400 });
+    return NextResponse.json(
+      { message: 'Invalid request body', issues: parsed.error.issues },
+      { status: 400 },
+    );
   }
 
   const prefs = await updateNotificationPrefs(auth.userId, parsed.data);

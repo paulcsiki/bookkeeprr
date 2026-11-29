@@ -9,9 +9,30 @@ import {
 } from '@/features/library/groups/lib';
 
 const G: GroupNode[] = [
-  { id: 1, name: 'Engineering', parentId: null, path: 'Engineering', seriesCount: 3, subgroupCount: 1 },
-  { id: 2, name: 'Architecture', parentId: 1, path: 'Engineering / Architecture', seriesCount: 1, subgroupCount: 0 },
-  { id: 3, name: 'To read 2025', parentId: null, path: 'To read 2025', seriesCount: 2, subgroupCount: 0 },
+  {
+    id: 1,
+    name: 'Engineering',
+    parentId: null,
+    path: 'Engineering',
+    seriesCount: 3,
+    subgroupCount: 1,
+  },
+  {
+    id: 2,
+    name: 'Architecture',
+    parentId: 1,
+    path: 'Engineering / Architecture',
+    seriesCount: 1,
+    subgroupCount: 0,
+  },
+  {
+    id: 3,
+    name: 'To read 2025',
+    parentId: null,
+    path: 'To read 2025',
+    seriesCount: 2,
+    subgroupCount: 0,
+  },
 ];
 
 describe('library groups lib', () => {

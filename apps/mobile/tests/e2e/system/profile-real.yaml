@@ -1,0 +1,48 @@
+appId: com.bookkeeprr.app
+# Real-server profile: Home header avatar -> your Profile on the fresh e2e
+# seed (a new account: no reading yet, so every section shows its empty copy).
+# Proves GET /api/profile/<id> accepts the mobile Bearer token and parses.
+# Screenshots for the design check.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- tapOn:
+    id: 'tab-home'
+    repeat: 2
+- extendedWaitUntil:
+    visible: { id: 'home-avatar-btn' }
+    timeout: 20000
+- tapOn: { id: 'home-avatar-btn' }
+# The avatar opens the account sheet; its Profile row pushes your profile.
+- extendedWaitUntil:
+    visible: { id: 'account-profile' }
+    timeout: 10000
+- tapOn: { id: 'account-profile' }
+- extendedWaitUntil:
+    visible: { id: 'profile-header' }
+    timeout: 20000
+- assertNotVisible: { id: 'profile-error' }
+- assertVisible: { id: 'profile-you-badge' }
+- assertVisible: { id: 'profile-stat-time' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: profile-real-01-top
+- scrollUntilVisible:
+    element: { id: 'profile-trend' }
+    centerElement: true
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: profile-real-02-middle
+- scrollUntilVisible:
+    element: { id: 'profile-finished' }
+    centerElement: true
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: profile-real-03-bottom
+- tapOn: { id: 'back-button' }
+- extendedWaitUntil:
+    visible: { id: 'screen-home' }
+    timeout: 10000

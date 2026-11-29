@@ -1,0 +1,68 @@
+appId: com.bookkeeprr.app
+# Native sign-in states against the mock (tests/mocks/onboarding-fixtures.ts):
+# password `wrong` fails; an email with `totp` gets two-factor (000000 fails);
+# a recovery code then signs in.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+---
+- launchApp: { clearState: true }
+- assertVisible: { id: 'screen-welcome' }
+- tapOn: { id: 'btn-get-started' }
+- tapOn: { id: 'input-server-url' }
+- inputText: 'https://srv'
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: { id: 'screen-sign-in' }
+    timeout: 15000
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: onb-06-sign-in
+# Wrong password
+- tapOn: { id: 'input-email' }
+- inputText: 'totp@example.com'
+- pressKey: Enter
+- inputText: 'wrong'
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: { id: 'signin-error' }
+    timeout: 15000
+- assertVisible: 'Wrong email or password.'
+- takeScreenshot: onb-07-sign-in-wrong-password
+# Right password -> two-factor
+- tapOn: { id: 'input-password' }
+- eraseText: 10
+- inputText: 'hunter22'
+- pressKey: Enter
+# iOS then offers to save the password in a system sheet Maestro can't see
+# (it lives outside the app). Give it a moment and tap where its "Not Now"
+# sits; with no sheet the tap lands on empty space below the form.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 4000
+          optional: true
+      - tapOn: { point: '32%,63%' }
+- extendedWaitUntil:
+    visible: { id: 'screen-two-factor' }
+    timeout: 15000
+- tapOn: { id: 'input-otp' }
+- inputText: '000000'
+- extendedWaitUntil:
+    visible: { id: 'two-factor-error' }
+    timeout: 15000
+- takeScreenshot: onb-08-two-factor-wrong-code
+# Recovery code
+- tapOn: { id: 'btn-toggle-recovery' }
+- tapOn: { id: 'input-recovery' }
+- inputText: 'ABCD2345EFGH'
+- assertVisible: 'ABCD-2345-EFGH'
+- takeScreenshot: onb-09-two-factor-recovery
+# Return on the recovery field verifies (the footer can sit under the keyboard).
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: { id: 'screen-connected' }
+    timeout: 15000
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: onb-10-connected

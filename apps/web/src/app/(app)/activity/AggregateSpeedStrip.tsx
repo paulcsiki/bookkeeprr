@@ -18,6 +18,8 @@ type Props = {
   rows: ActiveRow[];
   activeCount: number;
   queuedCount: number;
+  /** Admins only: Pause all / Clear history. */
+  canManage?: boolean;
 };
 
 function fmtBytes(bytes: number): string {
@@ -77,7 +79,9 @@ function Sparkline({ samples }: { samples: readonly { speed: number }[] }): Reac
       const y = h - (s.speed / maxSpeed) * (h - 4) - 2;
       return `L ${x.toFixed(1)},${y.toFixed(1)}`;
     })
-    .join(' ')} L ${((samples.length - 1) * step).toFixed(1)},${lastY.toFixed(1)} L ${((samples.length - 1) * step).toFixed(1)},${h} L 0,${h} Z`;
+    .join(
+      ' ',
+    )} L ${((samples.length - 1) * step).toFixed(1)},${lastY.toFixed(1)} L ${((samples.length - 1) * step).toFixed(1)},${h} L 0,${h} Z`;
 
   return (
     <svg
@@ -87,11 +91,7 @@ function Sparkline({ samples }: { samples: readonly { speed: number }[] }): Reac
       aria-hidden="true"
       style={{ display: 'block' }}
     >
-      <path
-        d={fillPath}
-        fill="var(--color-primary)"
-        fillOpacity={0.15}
-      />
+      <path d={fillPath} fill="var(--color-primary)" fillOpacity={0.15} />
       <polyline
         points={points}
         fill="none"
@@ -104,7 +104,12 @@ function Sparkline({ samples }: { samples: readonly { speed: number }[] }): Reac
   );
 }
 
-export function AggregateSpeedStrip({ rows, activeCount, queuedCount }: Props): React.JSX.Element | null {
+export function AggregateSpeedStrip({
+  rows,
+  activeCount,
+  queuedCount,
+  canManage = true,
+}: Props): React.JSX.Element | null {
   const queryClient = useQueryClient();
   const samples = useSpeedHistory();
 
@@ -212,25 +217,27 @@ export function AggregateSpeedStrip({ rows, activeCount, queuedCount }: Props): 
         )}
       </div>
 
-      {/* Bulk action buttons */}
-      <div className="flex gap-2 mt-3 pt-3 border-t border-border">
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={pauseAllMutation.isPending}
-          onClick={() => pauseAllMutation.mutate()}
-        >
-          Pause all
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={clearHistoryMutation.isPending}
-          onClick={() => clearHistoryMutation.mutate()}
-        >
-          Clear history
-        </Button>
-      </div>
+      {/* Bulk action buttons (admin only) */}
+      {canManage && (
+        <div className="flex gap-2 mt-3 pt-3 border-t border-border">
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={pauseAllMutation.isPending}
+            onClick={() => pauseAllMutation.mutate()}
+          >
+            Pause all
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={clearHistoryMutation.isPending}
+            onClick={() => clearHistoryMutation.mutate()}
+          >
+            Clear history
+          </Button>
+        </div>
+      )}
     </Card>
   );
 }

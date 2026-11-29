@@ -34,10 +34,11 @@ function ctx(id: number | string, chapterId: number | string) {
 function reqJson(cookieVal: string | null, body: unknown): NextRequest {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (cookieVal !== null) headers.cookie = cookieVal;
-  return new NextRequest(
-    `http://localhost/api/series/${h.seriesId}/chapters/${h.chapterId}/read`,
-    { method: 'POST', headers, body: JSON.stringify(body) },
-  );
+  return new NextRequest(`http://localhost/api/series/${h.seriesId}/chapters/${h.chapterId}/read`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  });
 }
 
 it('POST { read: true } persists, then { read: false } clears', async () => {

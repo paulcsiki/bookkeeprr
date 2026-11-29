@@ -45,7 +45,65 @@ export async function addRecentUrl(url: string): Promise<void> {
   await AsyncStorage.setItem(KEY, JSON.stringify(next));
 }
 
-/** Clears all stored recent URLs. */
+/** Clears all stored recent URLs (and the recent-servers list). */
 export async function clearRecentUrls(): Promise<void> {
   await AsyncStorage.removeItem(KEY);
+  await AsyncStorage.removeItem(SERVERS_KEY);
+}
+
+// ---------------------------------------------------------------------------
+// Recent servers with the account and time (onboarding "Recent servers" list).
+// Stored separately; the plain URL list above is the fallback for entries
+// saved before this existed.
+
+const SERVERS_KEY = 'onboarding/recent-servers/v2';
+
+export interface RecentServer {
+  url: string;
+  /** The account signed in with, when known. */
+  user?: string | undefined;
+  /** Epoch ms of the last successful sign-in, when known. */
+  at?: number | undefined;
+}
+
+function isRecentServer(v: unknown): v is RecentServer {
+  return typeof v === 'object' && v !== null && typeof (v as { url?: unknown }).url === 'string';
+}
+
+/** Up to 5 recent servers, most recent first. */
+export async function loadRecentServers(): Promise<RecentServer[]> {
+  let stored: RecentServer[] = [];
+  try {
+    const raw = await AsyncStorage.getItem(SERVERS_KEY);
+    const parsed = raw === null ? [] : (JSON.parse(raw) as unknown);
+    if (Array.isArray(parsed)) stored = parsed.filter(isRecentServer);
+  } catch {
+    stored = [];
+  }
+  // Fold in URLs only the legacy list knows about.
+  const seen = new Set(stored.map((s) => normalizeUrl(s.url)));
+  const legacy = await loadRecentUrls().catch(() => [] as string[]);
+  for (const url of legacy) {
+    if (!seen.has(normalizeUrl(url))) {
+      stored.push({ url });
+      seen.add(normalizeUrl(url));
+    }
+  }
+  return stored.slice(0, MAX_ENTRIES);
+}
+
+/** Records a successful sign-in to `url` (as `user`), most recent first. */
+export async function rememberServer(
+  url: string,
+  user?: string,
+  now: number = Date.now(),
+): Promise<void> {
+  const current = await loadRecentServers();
+  const n = normalizeUrl(url);
+  const next = [{ url, user, at: now }, ...current.filter((s) => normalizeUrl(s.url) !== n)].slice(
+    0,
+    MAX_ENTRIES,
+  );
+  await AsyncStorage.setItem(SERVERS_KEY, JSON.stringify(next));
+  await addRecentUrl(url);
 }

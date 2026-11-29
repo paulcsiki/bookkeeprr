@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/auth/AuthContext';
 import { createApiClient } from '@/api/client';
+import { invalidateDiscover } from './invalidateDiscover';
 import type { FlaresolverrConfig } from '@/api/schemas';
 
 export function useSaveFlaresolverr() {
@@ -12,6 +13,9 @@ export function useSaveFlaresolverr() {
       const client = createApiClient(state.creds, { onAuthFail: () => signOut() });
       await client.put('/api/settings/flaresolverr', body);
     },
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['flaresolverr'] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['flaresolverr'] });
+      invalidateDiscover(qc);
+    },
   });
 }

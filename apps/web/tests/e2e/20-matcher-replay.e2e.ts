@@ -90,6 +90,11 @@ test.describe('Matcher replay', () => {
     });
     expect(r.status()).toBe(403);
 
+    // The replay history pages are admin-only too: members land on their
+    // settings home instead of seeing the runs.
+    await bobPage.goto('/settings/matcher/replays');
+    await expect(bobPage).toHaveURL(/\/settings\/naming$/);
+
     await bobCtx.close();
   });
 });

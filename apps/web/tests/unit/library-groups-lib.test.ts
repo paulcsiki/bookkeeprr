@@ -1,14 +1,40 @@
 import { describe, expect, it } from 'vitest';
 import {
-  childrenOf, crumbChain, displayPath, flatModeActive, pickerOptions,
-  descendantGroupIds, seriesUnderGroup,
+  childrenOf,
+  crumbChain,
+  displayPath,
+  flatModeActive,
+  pickerOptions,
+  descendantGroupIds,
+  seriesUnderGroup,
   type GroupNode,
 } from '@/components/library/groups/lib';
 
 const G: GroupNode[] = [
-  { id: 1, name: 'Engineering', parentId: null, path: 'Engineering', seriesCount: 3, subgroupCount: 1 },
-  { id: 2, name: 'Architecture', parentId: 1, path: 'Engineering / Architecture', seriesCount: 1, subgroupCount: 0 },
-  { id: 3, name: 'To read 2025', parentId: null, path: 'To read 2025', seriesCount: 2, subgroupCount: 0 },
+  {
+    id: 1,
+    name: 'Engineering',
+    parentId: null,
+    path: 'Engineering',
+    seriesCount: 3,
+    subgroupCount: 1,
+  },
+  {
+    id: 2,
+    name: 'Architecture',
+    parentId: 1,
+    path: 'Engineering / Architecture',
+    seriesCount: 1,
+    subgroupCount: 0,
+  },
+  {
+    id: 3,
+    name: 'To read 2025',
+    parentId: null,
+    path: 'To read 2025',
+    seriesCount: 2,
+    subgroupCount: 0,
+  },
 ];
 
 describe('library groups lib', () => {
@@ -59,5 +85,17 @@ describe('library groups lib', () => {
   it('seriesUnderGroup never matches ungrouped rows', () => {
     const series = [{ id: 1, groupId: null }];
     expect(seriesUnderGroup(series, G, 1)).toEqual([]);
+  });
+  it('seriesUnderGroup keeps members of every content type (fan covers source)', () => {
+    const types = ['manga', 'comic', 'light_novel', 'ebook', 'audiobook'];
+    const series = types.map((contentType, i) => ({
+      id: 100 + i,
+      groupId: 1,
+      contentType,
+      coverUrl: `https://example.com/${i}.jpg`,
+    }));
+    const under = seriesUnderGroup(series, G, 1);
+    expect(under.map((s) => s.contentType)).toEqual(types);
+    expect(under.every((s) => s.coverUrl)).toBe(true);
   });
 });

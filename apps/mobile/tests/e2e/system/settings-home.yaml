@@ -7,27 +7,42 @@ env:
 # Android and flakes iOS (see library-list.yaml / calendar.yaml).
 - runFlow: { file: ../onboarding/connected.yaml }
 - tapOn: { id: 'btn-go-library' }
-- tapOn: { text: 'Settings' }
+- tapOn: { id: 'tab-settings' }
 - assertVisible: { id: 'screen-settings' }
-- assertVisible: { text: 'GENERAL' }
+- assertVisible: { id: 'settings-profile-card' }
+# The hub's groups, top to bottom (the seeded session is an admin). Group
+# containers are asserted by testID: "Downloads" is also a row label.
+- assertVisible: { id: 'settings-group-You' }
 - scrollUntilVisible:
-    element: { text: 'SOURCES' }
+    element: { id: 'settings-group-On this phone' }
     centerElement: true
 - scrollUntilVisible:
-    element: { text: 'LIBRARY' }
+    element: { id: 'settings-group-Library' }
     centerElement: true
-# row-integrations (Notifications) is the LAST row of the LIBRARY group —
-# scroll to it BEFORE the sections below it; scrollUntilVisible only scrolls
-# down, so once APP is on screen this row would sit above the viewport.
+- scrollUntilVisible:
+    element: { id: 'settings-group-Downloads' }
+    centerElement: true
+- scrollUntilVisible:
+    element: { id: 'settings-group-Metadata' }
+    centerElement: true
+# row-integrations (Server notifications) is the only row of the ALERTS group;
+# scrollUntilVisible only scrolls down, so go in display order.
 - scrollUntilVisible:
     element: { id: 'row-integrations' }
     centerElement: true
 - scrollUntilVisible:
-    element: { text: 'ACCESS' }
+    element: { id: 'settings-group-Access' }
     centerElement: true
 - scrollUntilVisible:
-    element: { text: 'SYSTEM' }
+    element: { id: 'settings-group-System' }
     centerElement: true
 - scrollUntilVisible:
-    element: { text: 'APP' }
+    element: { id: 'btn-signout' }
     centerElement: true
+# Sign out asks first: tapping the dimmed area above the sheet cancels, and we
+# stay signed in.
+- tapOn: { id: 'btn-signout' }
+- assertVisible: { id: 'btn-signout-confirm' }
+- tapOn: { point: '50%,8%' }
+- assertNotVisible: { id: 'btn-signout-confirm' }
+- assertVisible: { id: 'screen-settings' }

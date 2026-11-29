@@ -1,4 +1,5 @@
-import { copyFileSync, createReadStream, linkSync, statSync } from 'node:fs';
+import { constants, copyFileSync, createReadStream, linkSync, statSync } from 'node:fs';
+import { copyFile, rename, unlink } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { dirname, basename, extname, join } from 'node:path';
 
@@ -17,6 +18,11 @@ export function sameFilesystem(a: string, b: string): boolean {
   }
 }
 
+/**
+ * Hardlink `src` to `dst`, or copy it across filesystems. Both create `dst`
+ * exclusively: an existing `dst` (e.g. claimed by a concurrent writer) is never
+ * overwritten; the call fails with EEXIST instead.
+ */
 export async function hardlinkOrCopy(src: string, dst: string): Promise<void> {
   try {
     linkSync(src, dst);
@@ -24,10 +30,24 @@ export async function hardlinkOrCopy(src: string, dst: string): Promise<void> {
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === 'EXDEV') {
-      copyFileSync(src, dst);
+      copyFileSync(src, dst, constants.COPYFILE_EXCL);
       return;
     }
     throw err;
+  }
+}
+
+/**
+ * Move `src` to `dst`: a rename, or copy + unlink when they sit on different
+ * filesystems (EXDEV). The copy never overwrites an existing `dst`.
+ */
+export async function moveFile(src: string, dst: string): Promise<void> {
+  try {
+    await rename(src, dst);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
+    await copyFile(src, dst, constants.COPYFILE_EXCL);
+    await unlink(src);
   }
 }
 

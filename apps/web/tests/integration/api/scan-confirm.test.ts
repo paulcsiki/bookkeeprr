@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { seedDb, type SeedHandle } from '../helpers/seed';
+import { adminCookie } from '../../helpers/auth';
 import { insertScanMatch, getScanMatchByPath } from '@/server/db/scan-matches';
 import { getLibraryFileByPath, listLibraryFilesBySeries } from '@/server/db/library-files';
 import { listJobsByKind } from '@/server/db/jobs';
@@ -15,10 +16,12 @@ import { ErrorResponse } from '@/server/openapi/schemas/common';
 import { ScanGroupConfirmResponse } from '@/server/openapi/schemas/scan';
 
 let h: SeedHandle;
+let admin: string;
 let tmp: string;
 
 beforeEach(async () => {
   h = await seedDb({ anilistId: 1 });
+  admin = await adminCookie();
   tmp = mkdtempSync(join(tmpdir(), 'bk-confirm-'));
 });
 afterEach(() => {
@@ -40,7 +43,7 @@ function aniMatch(anilistId: number, titleRomaji: string): unknown {
 }
 
 function req(): Request {
-  return new Request('http://x/confirm', { method: 'POST' });
+  return new Request('http://x/confirm', { method: 'POST', headers: { cookie: admin } });
 }
 
 async function realFile(dir: string, name: string): Promise<string> {
@@ -229,7 +232,9 @@ describe('POST /api/scan/groups/[dirHash]/confirm', () => {
         proposedSeriesId,
         proposedVolume: 1,
         confidence: 0.9,
-        parserDebugJson: JSON.stringify({ aniListMatch: aniMatch(anilistId, `Series ${anilistId}`) }),
+        parserDebugJson: JSON.stringify({
+          aniListMatch: aniMatch(anilistId, `Series ${anilistId}`),
+        }),
         ...session,
       });
     }

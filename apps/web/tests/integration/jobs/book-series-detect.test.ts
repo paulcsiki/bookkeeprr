@@ -50,6 +50,8 @@ describe('book_series_detect job', () => {
       source: 'googlebooks',
       externalId: 'v1QBAJ',
       position: 1,
+      coverUrl: null,
+      description: null,
       entries: [
         { position: 1, title: 'The Final Empire', externalRef: 'v1QBAJ', coverUrl: null },
         { position: 2, title: 'The Well of Ascension', externalRef: 'v2QBAJ', coverUrl: null },
@@ -78,6 +80,31 @@ describe('book_series_detect job', () => {
     expect(detail!.entries[0]!.title).toBe('The Final Empire');
   });
 
+  it('does not re-add a title a user removed, until it is assigned manually again', async () => {
+    const id = await makeEbook('Mistborn: The Final Empire');
+    vi.spyOn(detect, 'detectBookSeries').mockResolvedValue({
+      name: 'Mistborn',
+      source: 'googlebooks',
+      externalId: 'v1QBAJ',
+      position: 1,
+      coverUrl: null,
+      description: null,
+      entries: [],
+    });
+    const r1 = await bookSeriesDetectDescriptor.handler({ seriesId: id }, 1);
+    expect(r1.linked).toBe(true);
+
+    await bs.removeMemberByUser(r1.bookSeriesId!, id);
+    const r2 = await bookSeriesDetectDescriptor.handler({ seriesId: id }, 2);
+    expect(r2.linked).toBe(false);
+    expect(await bs.listMembershipsForTitle(id)).toHaveLength(0);
+
+    await bs.assignMemberMoving(r1.bookSeriesId!, id, 1);
+    const r3 = await bookSeriesDetectDescriptor.handler({ seriesId: id }, 3);
+    expect(r3.linked).toBe(true);
+    expect(await bs.listMembershipsForTitle(id)).toHaveLength(1);
+  });
+
   it('is idempotent: running twice does not create a duplicate book_series or member', async () => {
     const id = await makeEbook('Mistborn: The Final Empire');
 
@@ -86,6 +113,8 @@ describe('book_series_detect job', () => {
       source: 'googlebooks',
       externalId: 'v1QBAJ',
       position: 1,
+      coverUrl: null,
+      description: null,
       entries: [],
     });
 
@@ -114,6 +143,8 @@ describe('book_series_detect job', () => {
       source: 'googlebooks',
       externalId: 'v1QBAJ',
       position: 1,
+      coverUrl: null,
+      description: null,
       entries: [],
     });
 
@@ -173,13 +204,15 @@ describe('book_series_detect job', () => {
   });
 
   it('works for audiobooks: creates book_series with itunes source', async () => {
-    const id = await makeAudiobook('Harry Potter and the Sorcerer\'s Stone');
+    const id = await makeAudiobook("Harry Potter and the Sorcerer's Stone");
 
     vi.spyOn(detect, 'detectBookSeries').mockResolvedValue({
       name: 'Harry Potter',
       source: 'itunes',
       externalId: '123456',
       position: null,
+      coverUrl: null,
+      description: null,
       entries: [],
     });
 
@@ -238,8 +271,10 @@ describe('book_series_detect job', () => {
     vi.spyOn(detect, 'detectBookSeries').mockResolvedValue({
       name: 'His Dark Materials', // same normalized name
       source: 'googlebooks',
-      externalId: null, // no externalId — should still match by name
+      externalId: null, // no externalId - should still match by name
       position: 1,
+      coverUrl: null,
+      description: null,
       entries: [],
     });
 
@@ -252,5 +287,60 @@ describe('book_series_detect job', () => {
   it('returns linked:false when series does not exist', async () => {
     const result = await bookSeriesDetectDescriptor.handler({ seriesId: 99999 }, 1);
     expect(result.linked).toBe(false);
+  });
+});
+
+describe('book_series_detect keeps a title in a single collection', () => {
+  const detected = {
+    name: 'Detected Saga',
+    source: 'googlebooks' as const,
+    externalId: 'det-1',
+    position: 2,
+    coverUrl: null,
+    description: null,
+    entries: [],
+  };
+
+  it('does not add a manually placed title to a second collection', async () => {
+    const id = await makeEbook('Manual Book');
+    const manual = await bs.createBookSeries({
+      name: 'My Collection',
+      contentType: 'ebook',
+      source: 'manual',
+      externalId: null,
+      coverUrl: null,
+      description: null,
+    });
+    await bs.addMember(manual.id, id, { position: 1, linkSource: 'manual' });
+    vi.spyOn(detect, 'detectBookSeries').mockResolvedValue(detected);
+
+    const result = await bookSeriesDetectDescriptor.handler({ seriesId: id }, 1);
+    expect(result.linked).toBe(false);
+    expect(await bs.listMembershipsForTitle(id)).toEqual([
+      { bookSeriesId: manual.id, linkSource: 'manual' },
+    ]);
+    expect((await bs.listBookSeries({ contentType: 'ebook' })).map((b) => b.name)).toEqual([
+      'My Collection',
+    ]);
+  });
+
+  it('moves an auto membership instead of adding a second one', async () => {
+    const id = await makeEbook('Auto Book');
+    const old = await bs.createBookSeries({
+      name: 'Old Guess',
+      contentType: 'ebook',
+      source: 'googlebooks',
+      externalId: 'old-1',
+      coverUrl: null,
+      description: null,
+    });
+    await bs.addMember(old.id, id, { position: 1, linkSource: 'auto' });
+    vi.spyOn(detect, 'detectBookSeries').mockResolvedValue(detected);
+
+    const result = await bookSeriesDetectDescriptor.handler({ seriesId: id }, 1);
+    expect(result.linked).toBe(true);
+    expect(await bs.listMembershipsForTitle(id)).toEqual([
+      { bookSeriesId: result.bookSeriesId, linkSource: 'auto' },
+    ]);
   });
 });

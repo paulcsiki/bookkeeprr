@@ -3,7 +3,8 @@
  *
  * Stall rule: a download is `downloading`, dlspeed=0, completed bytes unchanged
  * vs stored bytesDownloaded, AND now-lastProgressAt >= 5min. On stall: mark
- * failed (error 'stalled-5m'), delete torrent from qBittorrent.
+ * failed (error 'stalled-30m' with the default 30 minute timeout) and removed
+ * from the client WITHOUT its data; the second stall of a release rejects it.
  *
  * A download that still progresses (completed bytes increased) must NOT be failed.
  * A download that is fresh (lastProgressAt < 5 min ago) must NOT be failed even
@@ -13,6 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
 import { upsertReleaseByGuid } from '@/server/db/releases';
 import { insertDownload, getDownload } from '@/server/db/downloads';
+import { getRelease } from '@/server/db/releases';
+import { autoGrabSetting } from '@/server/db/settings/auto-grab';
 import { qbtConnectionSetting } from '@/server/db/settings/qbt';
 import { qbtWatchDescriptor } from '@/server/jobs/kinds/qbt-watch';
 import { enqueueJob } from '@/server/db/jobs';
@@ -45,7 +48,7 @@ const QBT_CFG = {
 };
 
 /** Helper: a qBit list response with a single torrent at 0% progress, dlspeed=0. */
-function mockQbtStalled(hash: string, completedBytes: number): void {
+function mockQbtStalled(hash: string, completedBytes: number, state = 'downloading'): void {
   __setQbtFetcherForTests(async (url) => {
     if (url.endsWith('/api/v2/auth/login')) {
       return {
@@ -64,7 +67,7 @@ function mockQbtStalled(hash: string, completedBytes: number): void {
           {
             hash,
             name: 'x',
-            state: 'downloading',
+            state,
             progress: completedBytes / 1_000_000,
             category: 'bookkeeprr-manga',
             tags: '',
@@ -141,14 +144,15 @@ beforeEach(async () => {
 afterEach(() => h.cleanup());
 
 describe('qbt_watch — stall detection', () => {
-  it('marks a download failed and deletes the torrent when stalled for 5+ minutes', async () => {
+  it('marks a download failed and removes the torrent (keeping data) after the stall timeout', async () => {
     const downloadId = await insertDownload({
       releaseId,
-      qbtHash: 'stallhash',
+      client: 'qbittorrent',
+      clientRef: 'stallhash',
       status: 'downloading',
     });
     // Set bytesDownloaded=0 in DB (already default); set lastProgressAt to 6 minutes ago.
-    await backdateLastProgressAt(downloadId, 6 * 60 * 1000);
+    await backdateLastProgressAt(downloadId, 31 * 60 * 1000);
 
     // qBit reports 0 completed bytes and dlspeed=0 — stalled.
     mockQbtStalled('stallhash', 0);
@@ -158,17 +162,22 @@ describe('qbt_watch — stall detection', () => {
 
     const row = await getDownload(downloadId);
     expect(row?.status).toBe('failed');
-    expect(row?.error).toContain('stalled-5m');
+    expect(row?.error).toBe('stalled-30m');
     expect(deleteTorrentMock).toHaveBeenCalledOnce();
     expect(deleteTorrentMock).toHaveBeenCalledWith(expect.anything(), 'stallhash', {
-      deleteFiles: true,
+      deleteFiles: false,
     });
+    // First stall: counted, not rejected.
+    const rel = await getRelease(releaseId);
+    expect(rel?.stallCount).toBe(1);
+    expect(rel?.rejectedAt).toBeNull();
   });
 
   it('does NOT fail a download that is still progressing (completed bytes increased)', async () => {
     const downloadId = await insertDownload({
       releaseId,
-      qbtHash: 'stallhash',
+      client: 'qbittorrent',
+      clientRef: 'stallhash',
       status: 'downloading',
     });
     // Backdate lastProgressAt to 8 minutes ago — but qBit now reports MORE bytes.
@@ -195,7 +204,8 @@ describe('qbt_watch — stall detection', () => {
   it('does NOT fail a freshly-added downloading torrent even with 0 bytes (within 5 min window)', async () => {
     const downloadId = await insertDownload({
       releaseId,
-      qbtHash: 'stallhash',
+      client: 'qbittorrent',
+      clientRef: 'stallhash',
       status: 'downloading',
     });
     // lastProgressAt defaults to now (< 5 min ago) — fresh download, no stall.
@@ -213,7 +223,8 @@ describe('qbt_watch — stall detection', () => {
   it('updates bytesDownloaded and lastProgressAt when a downloading torrent makes progress', async () => {
     const downloadId = await insertDownload({
       releaseId,
-      qbtHash: 'stallhash',
+      client: 'qbittorrent',
+      clientRef: 'stallhash',
       status: 'downloading',
     });
     // No bytes stored yet; backdating is not needed — just check the update path.
@@ -230,5 +241,163 @@ describe('qbt_watch — stall detection', () => {
     expect(row?.bytesDownloaded).toBe(50_000);
     expect(row?.lastProgressAt).not.toBeNull();
     expect(deleteTorrentMock).not.toHaveBeenCalled();
+  });
+
+  // A user-paused torrent has dlspeed=0 and no byte progress by design. qBit
+  // 4.x reports it as `pausedDL`, 5.x as `stoppedDL`. It must never count as a
+  // stall (which would fail it and delete its files).
+  it.each(['pausedDL', 'stoppedDL'])(
+    'does NOT fail or delete a paused torrent (%s) past the stall window',
+    async (state) => {
+      const downloadId = await insertDownload({
+        releaseId,
+        client: 'qbittorrent',
+        clientRef: 'stallhash',
+        status: 'downloading',
+      });
+      await backdateLastProgressAt(downloadId, 60 * 60 * 1000);
+      mockQbtStalled('stallhash', 0, state);
+
+      await enqueueJob('qbt_watch', {});
+      await runOnce(qbtWatchDescriptor);
+
+      const row = await getDownload(downloadId);
+      expect(row?.status).toBe('downloading');
+      expect(row?.error).toBeNull();
+      expect(deleteTorrentMock).not.toHaveBeenCalled();
+      // The stall clock restarts while paused so a resume gets a full window.
+      expect(Date.now() - (row?.lastProgressAt?.getTime() ?? 0)).toBeLessThan(60_000);
+    },
+  );
+
+  it('a resumed torrent gets a fresh stall window after being paused', async () => {
+    const downloadId = await insertDownload({
+      releaseId,
+      client: 'qbittorrent',
+      clientRef: 'stallhash',
+      status: 'downloading',
+    });
+    await backdateLastProgressAt(downloadId, 60 * 60 * 1000);
+    mockQbtStalled('stallhash', 0, 'stoppedDL');
+    await enqueueJob('qbt_watch', {});
+    await runOnce(qbtWatchDescriptor);
+
+    // Resumed: back to `downloading` with no bytes yet - still inside the window.
+    mockQbtStalled('stallhash', 0, 'stalledDL');
+    await enqueueJob('qbt_watch', {});
+    await runOnce(qbtWatchDescriptor);
+
+    const row = await getDownload(downloadId);
+    expect(row?.status).toBe('downloading');
+    expect(deleteTorrentMock).not.toHaveBeenCalled();
+  });
+  // qBittorrent queues downloads beyond its active limit (`queuedDL`) and
+  // reports rechecks / allocation / moves as their own states. None of them
+  // move bytes, by design, so they must never count towards a stall.
+  it.each(['queuedDL', 'checkingDL', 'checkingResumeData', 'allocating', 'moving'])(
+    'does NOT fail or delete a torrent waiting in the client (%s) past the stall window',
+    async (state) => {
+      const downloadId = await insertDownload({
+        releaseId,
+        client: 'qbittorrent',
+        clientRef: 'stallhash',
+        status: 'downloading',
+      });
+      await backdateLastProgressAt(downloadId, 60 * 60 * 1000);
+      mockQbtStalled('stallhash', 0, state);
+
+      await enqueueJob('qbt_watch', {});
+      await runOnce(qbtWatchDescriptor);
+
+      const row = await getDownload(downloadId);
+      expect(row?.status).toBe('downloading');
+      expect(row?.error).toBeNull();
+      expect(deleteTorrentMock).not.toHaveBeenCalled();
+      expect(Date.now() - (row?.lastProgressAt?.getTime() ?? 0)).toBeLessThan(60_000);
+    },
+  );
+
+  it('a queued grab that leaves the client queue later gets a full stall window', async () => {
+    const downloadId = await insertDownload({
+      releaseId,
+      client: 'qbittorrent',
+      clientRef: 'stallhash',
+      status: 'queued',
+    });
+    await getDb()
+      .update(downloads)
+      .set({
+        addedAt: new Date(Date.now() - 60 * 60 * 1000),
+        lastProgressAt: new Date(Date.now() - 60 * 60 * 1000),
+      })
+      .where(eq(downloads.id, downloadId));
+    mockQbtStalled('stallhash', 0, 'queuedDL');
+    await enqueueJob('qbt_watch', {});
+    await runOnce(qbtWatchDescriptor);
+
+    // Starts downloading: still within a fresh window, so not a stall.
+    mockQbtStalled('stallhash', 0, 'stalledDL');
+    await enqueueJob('qbt_watch', {});
+    await runOnce(qbtWatchDescriptor);
+
+    const row = await getDownload(downloadId);
+    expect(row?.status).toBe('downloading');
+    expect(deleteTorrentMock).not.toHaveBeenCalled();
+  });
+
+  it('does not stall within the default 30 minute window', async () => {
+    const downloadId = await insertDownload({
+      releaseId,
+      client: 'qbittorrent',
+      clientRef: 'stallhash',
+      status: 'downloading',
+    });
+    await backdateLastProgressAt(downloadId, 10 * 60 * 1000);
+    mockQbtStalled('stallhash', 0, 'stalledDL');
+    await enqueueJob('qbt_watch', {});
+    await runOnce(qbtWatchDescriptor);
+    expect((await getDownload(downloadId))?.status).toBe('downloading');
+  });
+
+  it('honors the configured stall timeout', async () => {
+    await autoGrabSetting.set({ dryRun: false, stallTimeoutMinutes: 5 });
+    const downloadId = await insertDownload({
+      releaseId,
+      client: 'qbittorrent',
+      clientRef: 'stallhash',
+      status: 'downloading',
+    });
+    await backdateLastProgressAt(downloadId, 6 * 60 * 1000);
+    mockQbtStalled('stallhash', 0, 'stalledDL');
+    await enqueueJob('qbt_watch', {});
+    await runOnce(qbtWatchDescriptor);
+    expect((await getDownload(downloadId))?.error).toBe('stalled-5m');
+  });
+
+  it('the second stall of a release rejects it', async () => {
+    for (const ref of ['stall-a', 'stall-b']) {
+      const downloadId = await insertDownload({
+        releaseId,
+        client: 'qbittorrent',
+        clientRef: ref,
+        status: 'downloading',
+      });
+      await backdateLastProgressAt(downloadId, 31 * 60 * 1000);
+      mockQbtStalled(ref, 0, 'stalledDL');
+      await enqueueJob('qbt_watch', {});
+      await runOnce(qbtWatchDescriptor);
+      expect((await getDownload(downloadId))?.status).toBe('failed');
+    }
+    const rel = await getRelease(releaseId);
+    expect(rel?.stallCount).toBe(2);
+    expect(rel?.rejectedAt).not.toBeNull();
+    // The first stall keeps the partial data (a re-add can resume); the stall
+    // that rejects the release removes it, since it will never be grabbed again.
+    expect(deleteTorrentMock).toHaveBeenNthCalledWith(1, expect.anything(), 'stall-a', {
+      deleteFiles: false,
+    });
+    expect(deleteTorrentMock).toHaveBeenNthCalledWith(2, expect.anything(), 'stall-b', {
+      deleteFiles: true,
+    });
   });
 });

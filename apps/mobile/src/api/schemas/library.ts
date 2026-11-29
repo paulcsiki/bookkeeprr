@@ -55,3 +55,14 @@ export const JobStatus = z.object({
   error: z.string().nullable().optional(),
 });
 export type JobStatus = z.infer<typeof JobStatus>;
+
+// ── File re-route ─────────────────────────────────────────────────────────────
+
+// POST /api/library-files/{id}/reroute → 200. The file id never changes.
+// Unknown keys are ignored (zod strips them).
+export const LibraryFileRerouteResponse = z.object({
+  oldPath: z.string(),
+  newPath: z.string(),
+  libraryFileId: z.number().int(),
+});
+export type LibraryFileRerouteResponse = z.infer<typeof LibraryFileRerouteResponse>;

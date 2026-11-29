@@ -1,11 +1,17 @@
 import { NextResponse } from 'next/server';
 import { UserPatchBody as PatchBody } from '@/server/openapi/schemas/users';
-import { countActiveAdmins, deleteUser, getUser, updateUser } from '@/server/db/users';
-import { revokeAllSessionsForUser } from '@/server/db/sessions';
+import {
+  deleteUserKeepingAnAdmin,
+  getUser,
+  LAST_ADMIN_MESSAGE,
+  updateUserKeepingAnAdmin,
+} from '@/server/db/users';
+import { signOutEverywhere } from '@/server/auth/sign-out-everywhere';
 import { requireAdmin } from '@/server/auth/require-admin';
+import { isDelegatedCredential } from '@/server/auth/session-middleware';
 import { recordAuditEvent } from '@/server/audit/record';
 import { shallowDiff } from '@/server/audit/diff';
-import { extractProxyIp, extractClientIp } from '@/server/auth/forward-auth/peer';
+import { extractPeerIp, extractClientIp } from '@/server/auth/forward-auth/peer';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,12 +42,28 @@ export async function PATCH(req: Request, ctx: Ctx): Promise<NextResponse> {
     return NextResponse.json({ message: 'Invalid request body' }, { status: 400 });
   }
 
-  // Last-admin guard for role demotion
-  if (parsed.data.role === 'user' && target.role === 'admin') {
-    const activeAdmins = await countActiveAdmins();
-    if (activeAdmins <= 1) {
-      return NextResponse.json({ message: 'Cannot demote the last admin' }, { status: 409 });
-    }
+  // A personal API key or AI agent never promotes anyone to admin.
+  if (parsed.data.role === 'admin' && isDelegatedCredential(auth.auth)) {
+    return NextResponse.json(
+      { message: 'Admins can only be promoted while signed in, not with an API key or agent.' },
+      { status: 403 },
+    );
+  }
+
+  // Nor demote, disable or re-enable an admin: who holds admin access is
+  // decided by an admin's own sign-in.
+  if (
+    target.role === 'admin' &&
+    isDelegatedCredential(auth.auth) &&
+    (parsed.data.role === 'user' || parsed.data.disabled !== undefined)
+  ) {
+    return NextResponse.json(
+      {
+        message:
+          'Admins can only be demoted, disabled or re-enabled while signed in, not with an API key or agent.',
+      },
+      { status: 403 },
+    );
   }
 
   // Self-disable guard
@@ -49,18 +71,24 @@ export async function PATCH(req: Request, ctx: Ctx): Promise<NextResponse> {
     return NextResponse.json({ message: 'Cannot disable your own account' }, { status: 409 });
   }
 
-  // Last-admin guard for disable
-  if (parsed.data.disabled === true && target.role === 'admin') {
-    const activeAdmins = await countActiveAdmins();
-    if (activeAdmins <= 1) {
-      return NextResponse.json({ message: 'Cannot disable the last admin' }, { status: 409 });
-    }
+  // Last-admin guard: checked and written under one lock so concurrent
+  // demotions / disables cannot both pass and leave no admin.
+  const result = await updateUserKeepingAnAdmin(target.id, parsed.data);
+  if (result === 'not-found') {
+    return NextResponse.json({ message: 'User not found' }, { status: 404 });
+  }
+  if (result === 'last-admin') {
+    const verb = parsed.data.role === 'user' ? 'demote' : 'disable';
+    return NextResponse.json(
+      { message: `Cannot ${verb} the last admin. ${LAST_ADMIN_MESSAGE}` },
+      { status: 409 },
+    );
   }
 
-  await updateUser(target.id, parsed.data);
-
   if (parsed.data.disabled === true) {
-    await revokeAllSessionsForUser(target.id);
+    // Everything that would otherwise come back on re-enable: sessions, mobile
+    // tokens, sign-in codes, agent grants. Personal API keys stay.
+    await signOutEverywhere(target.id, {}, { rotateCalendarFeed: false });
   }
 
   const after = await getUser(target.id);
@@ -74,7 +102,7 @@ export async function PATCH(req: Request, ctx: Ctx): Promise<NextResponse> {
     target: { kind: 'user', id: String(target.id) },
     metadata: { changedFields },
     context: {
-      peerIp: extractProxyIp(req),
+      peerIp: extractPeerIp(req),
       clientIp: extractClientIp(req),
       userAgent: req.headers.get('user-agent'),
     },
@@ -101,21 +129,33 @@ export async function DELETE(req: Request, ctx: Ctx): Promise<NextResponse> {
     return NextResponse.json({ message: 'Cannot delete your own account' }, { status: 409 });
   }
 
-  if (target.role === 'admin') {
-    const activeAdmins = await countActiveAdmins();
-    if (activeAdmins <= 1) {
-      return NextResponse.json({ message: 'Cannot delete the last admin' }, { status: 409 });
-    }
+  // Who holds admin access is decided by an admin's own sign-in: a personal
+  // API key or AI agent may delete members, never an admin.
+  if (target.role === 'admin' && isDelegatedCredential(auth.auth)) {
+    return NextResponse.json(
+      { message: 'Admins can only be deleted while signed in, not with an API key or agent.' },
+      { status: 403 },
+    );
   }
 
-  await deleteUser(target.id);
+  // Last-admin guard: checked and deleted under one lock (see PATCH).
+  const result = await deleteUserKeepingAnAdmin(target.id);
+  if (result === 'not-found') {
+    return NextResponse.json({ message: 'User not found' }, { status: 404 });
+  }
+  if (result === 'last-admin') {
+    return NextResponse.json(
+      { message: `Cannot delete the last admin. ${LAST_ADMIN_MESSAGE}` },
+      { status: 409 },
+    );
+  }
   await recordAuditEvent({
     actor: { kind: 'user', userId: auth.user.id, username: auth.user.username },
     action: 'user.delete',
     target: { kind: 'user', id: String(target.id) },
     metadata: { deletedUsername: target.username },
     context: {
-      peerIp: extractProxyIp(req),
+      peerIp: extractPeerIp(req),
       clientIp: extractClientIp(req),
       userAgent: req.headers.get('user-agent'),
     },

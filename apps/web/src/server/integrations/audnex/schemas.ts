@@ -17,6 +17,10 @@ export const AudnexBook = z.object({
   runtimeLengthMin: z.number().int().nullable().optional(),
   publisherName: z.string().nullable().optional(),
   language: z.string().nullable().optional(),
+  genres: z
+    .array(z.object({ name: z.string().nullable().optional() }))
+    .nullable()
+    .optional(),
 });
 
 export const AudnexSearchResponse = z.array(AudnexBook);

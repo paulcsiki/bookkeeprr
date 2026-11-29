@@ -1,19 +1,31 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedDb, type SeedHandle } from '../../integration/helpers/seed';
 import {
-  createGroup, listGroups, renameGroup, reparentGroup, groupPath,
-  moveSeriesToGroup, deleteGroupRecursive, groupCounts,
+  createGroup,
+  listGroups,
+  renameGroup,
+  reparentGroup,
+  groupPath,
+  moveSeriesToGroup,
+  deleteGroupRecursive,
+  groupCounts,
 } from '@/server/db/library-groups';
 import { getSeries, insertSeries } from '@/server/db/series';
 
 let h: SeedHandle;
-beforeEach(async () => { h = await seedDb(); });
+beforeEach(async () => {
+  h = await seedDb();
+});
 afterEach(() => h.cleanup());
 
 async function mkSeries(title: string, groupId?: number | null): Promise<number> {
   return insertSeries({
-    contentType: 'manga', anilistId: null, titleEnglish: title, status: 'releasing',
-    rootPath: `/media/manga/${title}`, qualityProfileId: h.qpId,
+    contentType: 'manga',
+    anilistId: null,
+    titleEnglish: title,
+    status: 'releasing',
+    rootPath: `/media/manga/${title}`,
+    qualityProfileId: h.qpId,
     groupId: groupId ?? null,
   });
 }

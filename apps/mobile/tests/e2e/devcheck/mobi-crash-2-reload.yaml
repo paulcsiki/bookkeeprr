@@ -1,0 +1,16 @@
+appId: com.bookkeeprr.app
+# Device check (Android), part 2 of mobi-crash-1-open.yaml (see there): after
+# the renderer was killed the reader offers Reload, and Reload reopens the
+# MOBI at the second section.
+---
+- extendedWaitUntil:
+    visible: { id: 'reader-mobi-crashed' }
+    timeout: 20000
+- takeScreenshot: mobi-crash-02-crashed
+- tapOn: { id: 'reader-mobi-reload' }
+- extendedWaitUntil:
+    visible: 'The second section of a tiny MOBI fixture.'
+    timeout: 30000
+- assertNotVisible: 'The first section of a tiny MOBI fixture.'
+- assertNotVisible: { id: 'reader-mobi-error' }
+- takeScreenshot: mobi-crash-03-reloaded

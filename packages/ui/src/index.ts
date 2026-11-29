@@ -11,11 +11,19 @@ export { ThemePicker } from './ThemePicker';
 export { cn } from './utils';
 export { ContentTypeFilter, type ContentTypeFilterValue } from './ContentTypeFilter';
 export { Spinner, type SpinnerProps } from './Spinner';
-export { Skeleton, SkeletonCard, SkeletonListRow, SkeletonHero, type SkeletonProps, type SkeletonVariant } from './Skeleton';
+export {
+  Skeleton,
+  SkeletonCard,
+  SkeletonListRow,
+  SkeletonHero,
+  type SkeletonProps,
+  type SkeletonVariant,
+} from './Skeleton';
 export { TopLoadbar, type TopLoadbarProps } from './TopLoadbar';
 export { Breadcrumbs, type BreadcrumbItem, type BreadcrumbsProps } from './Breadcrumbs';
 export { EmptyState, type EmptyStateProps, type EmptyStateVariant } from './EmptyState';
 export { ModeProvider, useMode, type Mode } from './mode';
+export { AccentModeLock, ACCENT_MODE_ONLY } from './AccentModeLock';
 export { Avatar, type AvatarProps } from './Avatar';
 // Pure, server-safe — must NOT come from the 'use client' Avatar module.
 export { colorFromSeed } from './avatar-color';

@@ -1,5 +1,12 @@
 'use client';
 
+import { addedDescription } from '@/components/add/add-toast-copy';
+import { LibraryDestination } from '@/components/add/LibraryDestination';
+import type { AddMonitoring } from '@/components/add/add-toast-copy';
+import { MonitoringSelect } from '@/components/add/MonitoringSelect';
+import { pickDefaultProfile } from '@/components/add/default-profile';
+import { throwIfSeriesExists, toastAddError } from '@/components/add/series-exists';
+import { count } from '@bookkeeprr/logic';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -15,6 +22,11 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { apiFetch } from '@/lib/api-fetch';
+import {
+  useSuwayomiCreateReport,
+  type CreateLinkOutcome,
+  type SuwayomiAddContext,
+} from '@/components/suwayomi/add-context';
 
 type ComicSearchHit = {
   comicvineId: number;
@@ -26,25 +38,30 @@ type ComicSearchHit = {
   description: string | null;
 };
 
-type QualityProfile = { id: number; name: string };
+type QualityProfile = { id: number; name: string; isDefault?: boolean };
 
 type Props = {
   hit: ComicSearchHit;
   onClose: () => void;
   /** "Add into" library group selection — null/omitted means Library root. */
   groupId?: number | null;
+  /** Adding a Suwayomi manga as a comic: link it on create. */
+  suwayomi?: SuwayomiAddContext;
+  /** Called once the series is created (before any Suwayomi link step settles). */
+  onAdded?: (seriesId?: number) => void;
 };
 
-function previewRootPath(hit: ComicSearchHit): string {
-  const publisher = hit.publisher ?? '';
-  const year = hit.startYear ? ` (${hit.startYear})` : '';
-  // Mirrors the comic series_folder default: {publisher}/{series_title} ({series_year})
-  return `/media/comics/${publisher ? publisher + '/' : ''}${hit.name}${year}`;
-}
-
-export function ComicAddSheet({ hit, onClose, groupId = null }: Props): React.JSX.Element {
+export function ComicAddSheet({
+  hit,
+  onClose,
+  groupId = null,
+  suwayomi,
+  onAdded,
+}: Props): React.JSX.Element {
   const router = useRouter();
+  const suwayomiReport = useSuwayomiCreateReport(suwayomi?.link);
   const [qpId, setQpId] = useState<number | null>(null);
+  const [monitoring, setMonitoring] = useState<AddMonitoring>('all');
 
   const { data: profiles } = useQuery<QualityProfile[]>({
     queryKey: ['quality-profiles'],
@@ -55,7 +72,7 @@ export function ComicAddSheet({ hit, onClose, groupId = null }: Props): React.JS
     },
   });
 
-  const defaultQpId = profiles?.[0]?.id ?? null;
+  const defaultQpId = pickDefaultProfile(profiles)?.id ?? null;
   const effectiveQpId = qpId ?? defaultQpId;
 
   const addMutation = useMutation({
@@ -70,71 +87,93 @@ export function ComicAddSheet({ hit, onClose, groupId = null }: Props): React.JS
         coverUrl: hit.coverUrl ?? undefined,
         description: hit.description ?? undefined,
         qualityProfileId: effectiveQpId,
-        rootPath: previewRootPath(hit),
+        monitoring,
         ...(groupId != null ? { groupId } : {}),
+        ...(suwayomi ? { suwayomiLink: suwayomi.link } : {}),
       };
       const r = await apiFetch('/api/series', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
       });
+      await throwIfSeriesExists(r);
       const respBody = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error((respBody as { error?: string }).error ?? `HTTP ${r.status}`);
-      return respBody as { id: number };
+      return respBody as {
+        id: number;
+        titleEnglish?: string | null;
+        suwayomiLink?: CreateLinkOutcome;
+      };
     },
     onSuccess: (data) => {
-      toast.success('Added to library');
-      onClose();
-      router.push(`/library/${data.id}`);
+      onAdded?.(data.id);
+      const finish = (): void => {
+        onClose();
+        router.push(`/library/${data.id}`);
+      };
+      if (suwayomi) {
+        // Finishes once the link is settled (it may ask for the granularity first).
+        suwayomiReport.report(data.id, data.titleEnglish ?? hit.name, data.suwayomiLink, finish);
+        return;
+      }
+      toast.success(`Added "${hit.name}"`, {
+        description: addedDescription('comic', monitoring),
+      });
+      finish();
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) =>
+      toastAddError(e, hit.name, (id) => {
+        onClose();
+        router.push(`/library/${id}`);
+      }),
   });
 
   return (
-    <Sheet open onOpenChange={(o) => !o && onClose()}>
-      <SheetContent className="space-y-4">
-        <SheetHeader>
-          <SheetTitle>{hit.name}</SheetTitle>
-        </SheetHeader>
-        <div className="text-sm text-muted-foreground">
-          {hit.publisher ?? '—'}
-          {hit.startYear ? ` · ${hit.startYear}` : ''}
-          {hit.issueCount != null ? ` · ${hit.issueCount} issues` : ''}
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="qp">Quality profile</Label>
-          <Select
-            value={effectiveQpId != null ? String(effectiveQpId) : ''}
-            onValueChange={(v) => setQpId(parseInt(v, 10))}
-          >
-            <SelectTrigger id="qp">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {(profiles ?? []).map((p) => (
-                <SelectItem key={p.id} value={String(p.id)}>
-                  {p.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="space-y-1">
-          <Label>Root path (preview)</Label>
-          <code className="block text-xs p-2 bg-muted rounded">{previewRootPath(hit)}</code>
-        </div>
-        <div className="flex gap-2 justify-end pt-2">
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            onClick={() => addMutation.mutate()}
-            disabled={addMutation.isPending || effectiveQpId === null}
-          >
-            {addMutation.isPending ? 'Adding…' : 'Add to library'}
-          </Button>
-        </div>
-      </SheetContent>
-    </Sheet>
+    <>
+      <Sheet open={!suwayomiReport.asking} onOpenChange={(o) => !o && onClose()}>
+        <SheetContent className="space-y-4">
+          <SheetHeader>
+            <SheetTitle>{hit.name}</SheetTitle>
+          </SheetHeader>
+          <div className="text-sm text-muted-foreground">
+            {hit.publisher ?? '—'}
+            {hit.startYear ? ` · ${hit.startYear}` : ''}
+            {hit.issueCount != null ? ` · ${count(hit.issueCount, 'issue')}` : ''}
+          </div>
+          <MonitoringSelect value={monitoring} onChange={setMonitoring} />
+          <div className="space-y-2">
+            <Label htmlFor="qp">Quality profile</Label>
+            <Select
+              value={effectiveQpId != null ? String(effectiveQpId) : ''}
+              onValueChange={(v) => setQpId(parseInt(v, 10))}
+            >
+              <SelectTrigger id="qp">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {(profiles ?? []).map((p) => (
+                  <SelectItem key={p.id} value={String(p.id)}>
+                    {p.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <LibraryDestination contentType="comic" />
+          <div className="flex gap-2 justify-end pt-2">
+            <Button variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => addMutation.mutate()}
+              disabled={addMutation.isPending || effectiveQpId === null}
+            >
+              {addMutation.isPending ? 'Adding…' : 'Add to library'}
+            </Button>
+          </div>
+        </SheetContent>
+      </Sheet>
+      {suwayomiReport.dialog}
+    </>
   );
 }

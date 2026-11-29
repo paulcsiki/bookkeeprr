@@ -7,7 +7,14 @@ import type { GroupNode } from '@/features/library/groups/lib';
 // pickerOptions preorder: root, Seinen, Shonen, Shonen/Classics.
 const GROUPS: GroupNode[] = [
   { id: 1, name: 'Shonen', parentId: null, path: 'Shonen', seriesCount: 2, subgroupCount: 1 },
-  { id: 2, name: 'Classics', parentId: 1, path: 'Shonen / Classics', seriesCount: 1, subgroupCount: 0 },
+  {
+    id: 2,
+    name: 'Classics',
+    parentId: 1,
+    path: 'Shonen / Classics',
+    seriesCount: 1,
+    subgroupCount: 0,
+  },
   { id: 3, name: 'Seinen', parentId: null, path: 'Seinen', seriesCount: 0, subgroupCount: 0 },
 ];
 
@@ -95,7 +102,7 @@ it('calls onSelect with the id and onClose when a group row is tapped', async ()
   const onClose = jest.fn();
   const { getByTestId } = await wrap(null, onSelect, onClose);
 
-  fireEvent.press(getByTestId('picker-row-1'));
+  await fireEvent.press(getByTestId('picker-row-1'));
 
   expect(onSelect).toHaveBeenCalledTimes(1);
   expect(onSelect).toHaveBeenCalledWith(1);
@@ -107,7 +114,7 @@ it('calls onSelect(null) and onClose when the root row is tapped', async () => {
   const onClose = jest.fn();
   const { getByTestId } = await wrap(1, onSelect, onClose);
 
-  fireEvent.press(getByTestId('picker-row-root'));
+  await fireEvent.press(getByTestId('picker-row-root'));
 
   expect(onSelect).toHaveBeenCalledWith(null);
   expect(onClose).toHaveBeenCalledTimes(1);

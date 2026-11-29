@@ -6,6 +6,8 @@ import {
   audioSec,
   spineToPosition,
   epubColumnPageCount,
+  epubSeedFromLocator,
+  landEpubPending,
 } from '@/components/reader/lib/position';
 
 describe('position mapping', () => {
@@ -68,5 +70,68 @@ describe('epubColumnPageCount', () => {
     expect(epubColumnPageCount(sw(3) - 0.4, COL, GAP, PAD)).toBe(3);
     expect(epubColumnPageCount(0, COL, GAP, PAD)).toBe(1);
     expect(epubColumnPageCount(sw(3), 0, GAP, PAD)).toBe(1); // colWidth 0 guard
+  });
+});
+
+describe('epubSeedFromLocator', () => {
+  it('reads pageInItem as an integer page, never as a scroll offset', () => {
+    expect(epubSeedFromLocator({ spineIdx: 1, pageInItem: 3 }, 4)).toEqual({
+      spineIdx: 1,
+      page: 3,
+      scrollFrac: 0,
+    });
+  });
+
+  it('reads the scroll offset from scrollFrac', () => {
+    expect(epubSeedFromLocator({ spineIdx: 2, pageInItem: 0, scrollFrac: 0.4 }, 4)).toEqual({
+      spineIdx: 2,
+      page: 0,
+      scrollFrac: 0.4,
+    });
+  });
+
+  it('reads a legacy fractional pageInItem as the scroll offset and page 0', () => {
+    expect(epubSeedFromLocator({ spineIdx: 0, pageInItem: 0.25 }, 4)).toEqual({
+      spineIdx: 0,
+      page: 0,
+      scrollFrac: 0.25,
+    });
+  });
+
+  it('clamps the spine index to the book', () => {
+    expect(epubSeedFromLocator({ spineIdx: 9, pageInItem: 0 }, 4).spineIdx).toBe(3);
+  });
+});
+
+describe('landEpubPending', () => {
+  it('a resume lands on the saved page without recording it', () => {
+    // Regression: reopening an EPUB rewrote the saved position from this
+    // device's pagination (to 0 when the measure clamped the page).
+    expect(landEpubPending({ page: 2, kind: 'resume' }, 5)).toEqual({
+      page: 2,
+      done: true,
+      commit: false,
+    });
+  });
+
+  it('a provisional measure shorter than the target clamps, keeps waiting, never records', () => {
+    expect(landEpubPending({ page: 2, kind: 'resume' }, 1)).toEqual({
+      page: 0,
+      done: false,
+      commit: false,
+    });
+    expect(landEpubPending({ page: 4, kind: 'jump' }, 3)).toEqual({
+      page: 2,
+      done: false,
+      commit: false,
+    });
+  });
+
+  it('a jump records the exact landed page', () => {
+    expect(landEpubPending({ page: 3, kind: 'jump' }, 4)).toEqual({
+      page: 3,
+      done: true,
+      commit: true,
+    });
   });
 });

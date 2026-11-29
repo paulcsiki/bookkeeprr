@@ -1,0 +1,9 @@
+Running altool at path '/Applications/Xcode.app/Contents/SharedFrameworks/ContentDelivery.framework/Resources/altool'...
+
+2026-11-28 10:11:01.717 ERROR: [ContentDelivery.Uploader.7730CA5800] Failed to create URL for 'CDUploaderStateInfoResumeFilePath'. The file doesn’t exist. (4) The file doesn’t exist.
+2026-11-28 10:11:01.723  INFO: [ContentDelivery.Uploader.7730CA5800] 
+==========================================
+UPLOAD SUCCEEDED with no errors
+Delivery UUID: 569d7a22-8751-44c1-b37f-679f952a1b14
+Transferred 20862258 bytes in 5.099 seconds (4.1MB/s, 32.735Mbps)
+==========================================

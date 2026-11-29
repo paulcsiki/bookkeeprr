@@ -13,10 +13,14 @@ import {
   pickVolumeEdition,
 } from '@/server/integrations/googlebooks';
 import { searchBooks, matchVolumeEdition, coverUrlByIsbn } from '@/server/integrations/openlibrary';
-import { googleBooksApiKeySetting, googleBooksApiKeyOrNull } from '@/server/db/settings/googlebooks';
+import {
+  googleBooksApiKeySetting,
+  googleBooksApiKeyOrNull,
+} from '@/server/db/settings/googlebooks';
 import { logger } from '@/server/logger';
 import type { JobKindDescriptor } from '../types';
 import { DEFAULT_RETRY_POLICY, DEFAULT_TIMEOUT_MS } from '../types';
+import { settleFutureFloor } from '@/server/series/future-floor';
 
 /**
  * Cap Open Library fallback lookups per run. OL is rate-limited, so a large
@@ -77,11 +81,16 @@ export const googleBooksHydrateDescriptor: JobKindDescriptor<
   kind: 'googlebooks_hydrate',
   retryPolicy: DEFAULT_RETRY_POLICY,
   timeoutMs: DEFAULT_TIMEOUT_MS * 5,
-  handler: async (raw) => {
+  handler: async (raw, jobId) => {
     const log = logger().child({ component: 'googlebooks_hydrate' });
     const { seriesId } = Payload.parse(raw);
     const series = await getSeries(seriesId);
-    const empty: GoogleBooksHydrateResult = { seriesId, totalVolumes: null, volumesAdded: 0, volumesUpdated: 0 };
+    const empty: GoogleBooksHydrateResult = {
+      seriesId,
+      totalVolumes: null,
+      volumesAdded: 0,
+      volumesUpdated: 0,
+    };
     if (!series) return empty;
     if (series.contentType !== 'light_novel') return empty;
 
@@ -101,10 +110,7 @@ export const googleBooksHydrateDescriptor: JobKindDescriptor<
       // inpublisher: filter can starve the result set. Retry title-only when the
       // publisher-filtered query yields too few volumes to be confident.
       if (!derived && series.publisher) {
-        derived = deriveSeriesFromEditions(
-          await searchSeriesVolumes(title, null, apiKey),
-          title,
-        );
+        derived = deriveSeriesFromEditions(await searchSeriesVolumes(title, null, apiKey), title);
       }
     } catch (err) {
       log.warn({ seriesId, err: (err as Error).message }, 'google books search failed');
@@ -127,7 +133,8 @@ export const googleBooksHydrateDescriptor: JobKindDescriptor<
     if (series.totalVolumes === null || derived.totalVolumes > series.totalVolumes) {
       patch.totalVolumes = derived.totalVolumes;
     }
-    if (derived.seriesCoverUrl && series.coverUrl !== derived.seriesCoverUrl) patch.coverUrl = derived.seriesCoverUrl; // always replace for novels
+    if (derived.seriesCoverUrl && series.coverUrl !== derived.seriesCoverUrl)
+      patch.coverUrl = derived.seriesCoverUrl; // always replace for novels
     if (series.description === null && derived.seriesDescription) {
       patch.description = derived.seriesDescription;
     }
@@ -163,7 +170,12 @@ export const googleBooksHydrateDescriptor: JobKindDescriptor<
     const gbToLookUp = gbGaps.slice(0, GB_TARGETED_MAX);
     if (gbGaps.length > GB_TARGETED_MAX) {
       log.info(
-        { seriesId, gaps: gbGaps.length, cap: GB_TARGETED_MAX, skipped: gbGaps.length - GB_TARGETED_MAX },
+        {
+          seriesId,
+          gaps: gbGaps.length,
+          cap: GB_TARGETED_MAX,
+          skipped: gbGaps.length - GB_TARGETED_MAX,
+        },
         'targeted google books cap reached; deferring remaining gaps to a later run',
       );
     }
@@ -192,7 +204,9 @@ export const googleBooksHydrateDescriptor: JobKindDescriptor<
     }
 
     // --- OL fallback: fill remaining gaps (ISBN probe + title search, combined cap) ---
-    const seriesTitles = [series.titleEnglish, series.titleRomaji].filter((t): t is string => Boolean(t));
+    const seriesTitles = [series.titleEnglish, series.titleRomaji].filter((t): t is string =>
+      Boolean(t),
+    );
 
     // Collect all gaps after targeted GB pass
     const olGapsAll: number[] = [];
@@ -203,7 +217,12 @@ export const googleBooksHydrateDescriptor: JobKindDescriptor<
     const olToLookUp = olGapsAll.slice(0, OL_FALLBACK_MAX);
     if (olGapsAll.length > OL_FALLBACK_MAX) {
       log.info(
-        { seriesId, gaps: olGapsAll.length, cap: OL_FALLBACK_MAX, skipped: olGapsAll.length - OL_FALLBACK_MAX },
+        {
+          seriesId,
+          gaps: olGapsAll.length,
+          cap: OL_FALLBACK_MAX,
+          skipped: olGapsAll.length - OL_FALLBACK_MAX,
+        },
         'open library fallback cap reached; deferring remaining gaps to a later run',
       );
     }
@@ -220,7 +239,12 @@ export const googleBooksHydrateDescriptor: JobKindDescriptor<
           }
         } catch (err) {
           log.warn(
-            { seriesId, volume: n, isbn: metaIsbn, err: err instanceof Error ? err.message : String(err) },
+            {
+              seriesId,
+              volume: n,
+              isbn: metaIsbn,
+              err: err instanceof Error ? err.message : String(err),
+            },
             'open library isbn cover lookup failed; falling through to title search',
           );
         }
@@ -310,7 +334,11 @@ export const googleBooksHydrateDescriptor: JobKindDescriptor<
       }
     }
 
-    log.info({ seriesId, totalVolumes: derived.totalVolumes, volumesAdded, volumesUpdated }, 'googlebooks hydrate complete');
+    log.info(
+      { seriesId, totalVolumes: derived.totalVolumes, volumesAdded, volumesUpdated },
+      'googlebooks hydrate complete',
+    );
+    await settleFutureFloor(seriesId, jobId);
     return { seriesId, totalVolumes: derived.totalVolumes, volumesAdded, volumesUpdated };
   },
 };

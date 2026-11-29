@@ -2,8 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import { Geist, Geist_Mono, Space_Grotesk } from 'next/font/google';
 import { Toaster } from '@/components/ui/sonner';
 import { ThemeProvider } from '@/components/ThemeProvider';
-import { ModeProvider } from '@bookkeeprr/ui';
-import { apiKeySetting, isApiKeyEnabled } from '@/server/db/settings/api-key';
+import { AccentModeLock, ModeProvider } from '@bookkeeprr/ui';
 import './globals.css';
 
 const geist = Geist({
@@ -79,21 +78,17 @@ export const metadata: Metadata = {
 
 export const dynamic = 'force-dynamic';
 
-export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const apiKey = await apiKeySetting.get();
-  const metaValue = isApiKeyEnabled(apiKey) ? (apiKey.key ?? '') : '';
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html
       lang="en"
       suppressHydrationWarning
       className={`${geist.variable} ${geistMono.variable} ${spaceGrotesk.variable}`}
     >
-      <head>
-        <meta name="x-api-key" content={metaValue} />
-      </head>
       <body className="min-h-screen bg-background text-foreground antialiased">
         <ModeProvider>
           <ThemeProvider>
+            <AccentModeLock />
             {children}
             <Toaster />
           </ThemeProvider>

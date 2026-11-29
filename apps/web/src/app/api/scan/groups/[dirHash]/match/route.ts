@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireAdmin } from '@/server/auth/require-admin';
 import { dirname } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { getDb } from '@/server/db/client';
@@ -16,6 +17,11 @@ export const dynamic = 'force-dynamic';
 type RouteContext = { params: Promise<{ dirHash: string }> };
 
 export async function POST(req: Request, ctx: RouteContext): Promise<NextResponse> {
+  // "Import from disk" is admin-only, like /api/library/import*.
+  const auth = await requireAdmin(req);
+  if ('status' in auth)
+    return NextResponse.json({ message: auth.message }, { status: auth.status });
+
   const { dirHash: targetHash } = await ctx.params;
 
   let parsed;

@@ -68,7 +68,7 @@ const releaseId = db
 const QBT_HASH = 'feedfacefeedfacefeedfacefeedfacefeedface';
 const downloadId = db
   .prepare(
-    `INSERT INTO downloads (release_id, qbt_hash, status, added_at, completed_at)
+    `INSERT INTO downloads (release_id, client_ref, status, added_at, completed_at)
      VALUES (?, ?, 'superseded', ?, ?)`,
   )
   .run(releaseId, QBT_HASH, now, now).lastInsertRowid;

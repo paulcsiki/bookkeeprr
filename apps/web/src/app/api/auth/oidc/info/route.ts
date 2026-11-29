@@ -1,5 +1,9 @@
 import { NextResponse } from 'next/server';
-import { oidcConfigSetting, isOidcConfigured } from '@/server/db/settings/oidc';
+import {
+  oidcConfigSetting,
+  isOidcConfigured,
+  localLoginDisabledFor,
+} from '@/server/db/settings/oidc';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,5 +12,6 @@ export async function GET(): Promise<NextResponse> {
   return NextResponse.json({
     enabled: isOidcConfigured(cfg),
     buttonLabel: cfg.buttonLabel,
+    localDisabled: localLoginDisabledFor(cfg),
   });
 }

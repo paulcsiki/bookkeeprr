@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
-import { seedDefaultIndexer, getIndexer } from '@/server/db/indexers';
+import { seedDefaultIndexer, getIndexer, insertIndexer } from '@/server/db/indexers';
 import { GET as LIST } from '@/app/api/indexers/route';
 import { PATCH } from '@/app/api/indexers/[id]/route';
 import { insertUser } from '@/server/db/users';
@@ -45,6 +45,35 @@ describe('indexers API', () => {
     const body = await res.json();
     const kinds = (body.indexers as Array<{ kind: string }>).map((r) => r.kind).sort();
     expect(kinds).toEqual(['filelist', 'nyaa']);
+  });
+
+  it('GET /api/indexers says whether each indexer has a secret stored, never the secret', async () => {
+    await insertIndexer({
+      kind: 'torznab',
+      name: 'Keyed',
+      baseUrl: 'http://prowlarr/1/api',
+      enabled: false,
+      configJson: {
+        kind: 'torznab',
+        queryTemplate: '{title}',
+        contentTypes: ['manga'],
+        categoryByContentType: { manga: '7030' },
+        apiKey: 'sekrit',
+        pollIntervalSeconds: 900,
+      },
+    });
+    const res = await LIST(getReq(await adminCookie()));
+    await expectShape(IndexersListResponse, res, 'GET /api/indexers');
+    const body = (await res.json()) as {
+      indexers: Array<{ name: string; kind: string; configJson: string; secretStored: boolean }>;
+    };
+    const keyed = body.indexers.find((r) => r.name === 'Keyed')!;
+    expect(keyed.secretStored).toBe(true);
+    expect(keyed.configJson).not.toContain('sekrit');
+    const filelist = body.indexers.find((r) => r.kind === 'filelist')!;
+    expect(filelist.secretStored).toBe(false);
+    const nyaa = body.indexers.find((r) => r.kind === 'nyaa')!;
+    expect(nyaa.secretStored).toBe(false);
   });
 
   it('PATCH /api/indexers/[id] toggles enabled', async () => {

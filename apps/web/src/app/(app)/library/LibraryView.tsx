@@ -1,17 +1,27 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { EmptyState } from '@bookkeeprr/ui';
-import { LibraryBig } from 'lucide-react';
+import { LibraryBig, ListChecks, Plus } from 'lucide-react';
+import { count, formatLibraryCounts, libraryContentCounts } from '@bookkeeprr/logic';
 import Link from 'next/link';
 import { toast } from 'sonner';
+import { promptRenameFiles, seriesRenameHref } from '@/components/library/rename-prompt';
 import { useLocalStorage } from '@/components/hooks/useLocalStorage';
 import { SeriesList } from '@/components/library/SeriesList';
+import { ContinueShelf } from '@/components/library/ContinueShelf';
+import type { ContinueItem } from '../dashboard/data';
 import { SeriesCard } from '@/components/library/SeriesCard';
+import { cardMetaLine } from '@/components/library/seriesMeta';
 import { BookSeriesCard } from '@/components/library/BookSeriesCard';
+import { CollectionWizard } from '@/components/library/CollectionWizard';
 import { RenameAllButton } from '@/components/library/RenameAllButton';
-import { FolderCard, type DropHandlers, type FanCover } from '@/components/library/groups/FolderCard';
+import {
+  FolderCard,
+  type DropHandlers,
+  type FanCover,
+} from '@/components/library/groups/FolderCard';
 import { GroupCrumbs } from '@/components/library/groups/GroupCrumbs';
 import { GroupContextMenu, GroupMenuButton } from '@/components/library/groups/GroupActionsMenu';
 import { useGroupManagement } from '@/components/library/groups/useGroupManagement';
@@ -54,6 +64,8 @@ type Props = {
   acquisition?: [number, AcquisitionCounts][];
   /** Per-series on-disk size in bytes, keyed by series id. */
   sizes?: [number, number][];
+  /** Per-series primary file format, keyed by series id. */
+  formats?: [number, string][];
   /** Per-series reading state for the current user, keyed by series id. */
   readStates?: [number, ReadState][];
   /** Per-series download health, keyed by series id. */
@@ -65,6 +77,15 @@ type Props = {
   bookSeriesList?: (BookSeriesRow & { memberCount: number })[];
   /** Junction rows: which series belong to which book series. */
   memberships?: Membership[];
+  continueItems?: ContinueItem[];
+  /** Admins can drag series into library groups (a series PATCH, admin-only). */
+  canMoveSeries?: boolean;
+  /** Import from disk is admin-only: members get no "Import a folder" button. */
+  canImport?: boolean;
+  /** Renaming the whole library is admin-only: members get no "Rename all". */
+  canRenameAll?: boolean;
+  /** Building collections from standalone titles is admin-only. */
+  canManageCollections?: boolean;
 };
 
 function getTitle(s: SeriesRow): string {
@@ -105,18 +126,32 @@ export function LibraryView({
   groups = [],
   acquisition,
   sizes,
+  formats,
   readStates,
   health,
   initialType = 'all',
   cacheEnabled = false,
   bookSeriesList = [],
   memberships = [],
+  continueItems = [],
+  canMoveSeries = false,
+  canImport = false,
+  canRenameAll = false,
+  canManageCollections = false,
 }: Props): React.JSX.Element {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const acquisitionMap = useMemo(() => new Map(acquisition ?? []), [acquisition]);
   const sizeMap = useMemo(() => new Map(sizes ?? []), [sizes]);
+  const formatMap = useMemo(() => new Map(formats ?? []), [formats]);
+  const metaFor = (s: SeriesRow): string =>
+    cardMetaLine(
+      s,
+      acquisitionMap.get(s.id),
+      formatMap.get(s.id) ?? null,
+      sizeMap.get(s.id) ?? null,
+    );
   const readMap = useMemo(() => new Map(readStates ?? []), [readStates]);
   const healthMap = useMemo(() => new Map(health ?? []), [health]);
   const [view, setView] = useLocalStorage<'grid' | 'list'>('bookkeeprr.library.view', 'grid');
@@ -128,6 +163,40 @@ export function LibraryView({
   const [healthFacet, setHealthFacet] = useState<HealthFacet>('all');
   const { open } = useAddDialog();
 
+  // ---- selection mode: convert standalone titles into a collection ---------
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
+  const [convertOpen, setConvertOpen] = useState(false);
+  const memberOf = useMemo(() => new Set(memberships.map((m) => m.seriesId)), [memberships]);
+  const selectActive = selecting && canManageCollections && view === 'grid';
+  const selectedType = useMemo(() => {
+    for (const s of series) if (selected.has(s.id)) return s.contentType;
+    return null;
+  }, [series, selected]);
+  function exitSelection(): void {
+    setSelecting(false);
+    setSelected(new Set());
+  }
+  /** Standalone ebook/audiobook titles; once one is picked, only its type stays eligible. */
+  function selectionFor(s: SeriesRow) {
+    if (!selectActive) return undefined;
+    const eligible =
+      (s.contentType === 'ebook' || s.contentType === 'audiobook') &&
+      !memberOf.has(s.id) &&
+      (selectedType === null || selectedType === s.contentType);
+    return {
+      selected: selected.has(s.id),
+      eligible,
+      onToggle: () =>
+        setSelected((prev) => {
+          const next = new Set(prev);
+          if (next.has(s.id)) next.delete(s.id);
+          else next.add(s.id);
+          return next;
+        }),
+    };
+  }
+
   // ---- groups: URL-synced path + optimistic dnd state ----------------------
 
   // The open group from `?group=<id>` — unknown/invalid ids fall back to root.
@@ -137,6 +206,14 @@ export function LibraryView({
     const id = Number.parseInt(groupParam, 10);
     return Number.isInteger(id) && groups.some((g) => g.id === id) ? id : null;
   }, [groupParam, groups]);
+
+  /** Drop the one-shot `?action=` deep link (set by the search palette). */
+  const clearActionParam = useCallback(() => {
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete('action');
+    const qs = params.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname);
+  }, [searchParams, router, pathname]);
 
   /** Navigate to a group (null = root) preserving every other search param. */
   function gotoGroup(id: number | null): void {
@@ -149,7 +226,11 @@ export function LibraryView({
 
   // ---- groups: management state (create / rename / delete) -----------------
 
-  const { groupActions, newGroupSlot, dialogs: groupDialogs } = useGroupManagement({
+  const {
+    groupActions,
+    newGroupSlot,
+    dialogs: groupDialogs,
+  } = useGroupManagement({
     path,
     groups,
     gotoGroup,
@@ -165,9 +246,7 @@ export function LibraryView({
 
   const effectiveSeries = useMemo(() => {
     if (moved.size === 0) return series;
-    return series.map((s) =>
-      moved.has(s.id) ? { ...s, groupId: moved.get(s.id) ?? null } : s,
-    );
+    return series.map((s) => (moved.has(s.id) ? { ...s, groupId: moved.get(s.id) ?? null } : s));
   }, [series, moved]);
 
   async function moveSeries(seriesId: number, target: number | null): Promise<void> {
@@ -185,6 +264,8 @@ export function LibraryView({
         const body = (await r.json().catch(() => ({}))) as { message?: string; error?: string };
         throw new Error(body.message ?? body.error ?? `HTTP ${r.status}`);
       }
+      const moved = (await r.json().catch(() => ({}))) as { misplacedFiles?: number };
+      promptRenameFiles(moved.misplacedFiles, seriesRenameHref(seriesId), (h) => router.push(h));
       router.refresh();
       setMoved((prev) => {
         const next = new Map(prev);
@@ -332,7 +413,8 @@ export function LibraryView({
         break;
       case 'media_type':
         xs = [...xs].sort(
-          (a, b) => a.contentType.localeCompare(b.contentType) || getTitle(a).localeCompare(getTitle(b)),
+          (a, b) =>
+            a.contentType.localeCompare(b.contentType) || getTitle(a).localeCompare(getTitle(b)),
         );
         break;
       case 'oldest':
@@ -357,6 +439,17 @@ export function LibraryView({
     return filtered.filter((s) => getTitle(s).toLowerCase().includes(q));
   }, [filtered, search]);
 
+  // Selection mode: a changed filter or search must not leave hidden titles
+  // selected (the bar would count, and Convert would act on, unseen cards).
+  useEffect(() => {
+    setSelected((prev) => {
+      if (prev.size === 0) return prev;
+      const visible = new Set(filteredWithSearch.map((s) => s.id));
+      const next = new Set([...prev].filter((id) => visible.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [filteredWithSearch]);
+
   // Any non-default facet or search switches to a flat, group-agnostic view
   // (folders + crumbs hidden, matches shown with a group tag).
   const flat = flatModeActive({
@@ -379,7 +472,9 @@ export function LibraryView({
   // Collapsed cards for browse mode and flat mode: book-series cards collapse
   // their member titles; standalone titles stay as series cards.
   const browseCards = useMemo(
-    () => collapseForView(browseSeries, memberships, bookSeriesList, { search: '', typeFilter: 'all' }).cards,
+    () =>
+      collapseForView(browseSeries, memberships, bookSeriesList, { search: '', typeFilter: 'all' })
+        .cards,
     [browseSeries, memberships, bookSeriesList],
   );
 
@@ -387,7 +482,11 @@ export function LibraryView({
   // pass typeFilter:'all' to collapseForView to avoid double-filtering book-series
   // cards. collapseForView handles text search here (C1 fix).
   const flatCards = useMemo(
-    () => collapseForView(filtered, memberships, bookSeriesList, { search: search.trim(), typeFilter: 'all' }).cards,
+    () =>
+      collapseForView(filtered, memberships, bookSeriesList, {
+        search: search.trim(),
+        typeFilter: 'all',
+      }).cards,
     [filtered, memberships, bookSeriesList, search],
   );
 
@@ -399,17 +498,28 @@ export function LibraryView({
           g.id,
           seriesUnderGroup(effectiveSeries, groups, g.id)
             .slice(0, 3)
-            .map((s) => ({ coverUrl: libraryCoverSrc(s.coverUrl, cacheEnabled) ?? null, seed: s.id })),
+            .map((s) => ({
+              coverUrl: libraryCoverSrc(s.coverUrl, cacheEnabled) ?? null,
+              seed: s.id,
+            })),
         ]),
       ),
     [folders, effectiveSeries, groups, cacheEnabled],
   );
 
-  /** Count of all series recursively under the currently-open group (for subtitle). */
-  const seriesUnderPathCount = useMemo(
-    () => (path !== null ? seriesUnderGroup(effectiveSeries, groups, path).length : 0),
-    [effectiveSeries, groups, path],
-  );
+  /**
+   * What each group holds (recursively), counted the way the grid shows it:
+   * book-series members collapse into their book series, so a group with one
+   * book series reads "1 book series", not "1 series" with no series card.
+   */
+  const contentCountsFor = useMemo(() => {
+    const bookSeriesOf = new Map(memberships.map((m) => [m.seriesId, m.bookSeriesId]));
+    return (groupId: number) =>
+      libraryContentCounts(
+        seriesUnderGroup(effectiveSeries, groups, groupId).map((s) => s.id),
+        (id) => bookSeriesOf.get(id),
+      );
+  }, [effectiveSeries, groups, memberships]);
 
   // Subtitle string for control bar (root / in-group / flat variants).
   // In flat mode the shown-count is the number of visible CARDS (not raw series
@@ -417,10 +527,10 @@ export function LibraryView({
   const subtitle = flat
     ? `${flatCards.length} of ${series.length} shown · filtered`
     : view === 'grid' && path !== null
-      ? `${displayPath(groups, path)} · ${folders.length} folders · ${seriesUnderPathCount} series`
+      ? `${displayPath(groups, path)} · ${formatLibraryCounts({ folders: folders.length, ...contentCountsFor(path) })}`
       : groups.length > 0
-        ? `${series.length} series — ${series.filter(isMonitored).length} monitored · ${groups.length} groups`
-        : `${series.length} series`;
+        ? `${count(series.length, 'series')} - ${series.filter(isMonitored).length} monitored · ${count(groups.length, 'group')}`
+        : count(series.length, 'series');
 
   const controlBar = (
     <>
@@ -442,10 +552,69 @@ export function LibraryView({
         onMonChange={setMonFacet}
         onHealthChange={setHealthFacet}
         onClearFacets={clearFacets}
-        actions={<RenameAllButton />}
+        actions={
+          <>
+            {/* The empty state carries its own Add series button. */}
+            {(series.length > 0 || groups.length > 0) && (
+              <Button variant="outline" size="sm" onClick={() => open()}>
+                <Plus className="h-3.5 w-3.5" />
+                Add series
+              </Button>
+            )}
+            {canManageCollections && view === 'grid' && (
+              <Button
+                variant="outline"
+                size="sm"
+                data-testid="library-select-toggle"
+                aria-pressed={selectActive}
+                onClick={() => (selecting ? exitSelection() : setSelecting(true))}
+              >
+                <ListChecks className="h-3.5 w-3.5" />
+                {selectActive ? 'Done' : 'Select'}
+              </Button>
+            )}
+            {canRenameAll && (
+              <RenameAllButton
+                autoOpen={searchParams.get('action') === 'rename-all'}
+                onAutoOpened={clearActionParam}
+              />
+            )}
+          </>
+        }
         newGroupSlot={newGroupSlot}
       />
       {groupDialogs}
+      {selectActive && (
+        <div
+          className="fixed inset-x-0 bottom-6 z-40 mx-auto flex w-fit items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 shadow-2xl"
+          data-testid="library-selection-bar"
+        >
+          <span className="font-mono text-[13px]">{selected.size} selected</span>
+          <Button
+            size="sm"
+            data-testid="library-convert"
+            disabled={selected.size === 0}
+            onClick={() => setConvertOpen(true)}
+          >
+            Convert to collection
+          </Button>
+          <Button variant="ghost" size="sm" onClick={exitSelection}>
+            Cancel
+          </Button>
+        </div>
+      )}
+      {selectedType === 'ebook' || selectedType === 'audiobook' ? (
+        <CollectionWizard
+          open={convertOpen}
+          onOpenChange={setConvertOpen}
+          mode="convert"
+          contentType={selectedType}
+          titles={series
+            .filter((s) => selected.has(s.id))
+            .map((s) => ({ id: s.id, title: getTitle(s) }))}
+          onDone={exitSelection}
+        />
+      ) : null}
     </>
   );
 
@@ -460,9 +629,11 @@ export function LibraryView({
           actions={
             <>
               <Button onClick={() => open()}>Add series</Button>
-              <Button variant="outline" asChild>
-                <Link href="/settings/library/scan">Import a folder</Link>
-              </Button>
+              {canImport && (
+                <Button variant="outline" asChild>
+                  <Link href="/library/import">Import a folder</Link>
+                </Button>
+              )}
             </>
           }
         />
@@ -479,12 +650,13 @@ export function LibraryView({
       <div>
         {controlBar}
         {filteredWithSearch.length === 0 ? (
-          <FilteredEmpty />
+          <FilteredEmpty search={search.trim()} />
         ) : (
           <SeriesList
             series={filteredWithSearch}
             acquisition={acquisitionMap}
             sizes={sizeMap}
+            formats={formatMap}
             cacheEnabled={cacheEnabled}
           />
         )}
@@ -498,7 +670,7 @@ export function LibraryView({
         {controlBar}
         <div className="library-grid">
           {flatCards.length === 0 ? (
-            <FilteredEmpty />
+            <FilteredEmpty search={search.trim()} />
           ) : (
             flatCards.map((card) =>
               card.kind === 'bookSeries' ? (
@@ -513,8 +685,10 @@ export function LibraryView({
                   key={card.series.id}
                   series={card.series}
                   acquisition={acquisitionMap.get(card.series.id)}
+                  meta={metaFor(card.series)}
                   cacheEnabled={cacheEnabled}
                   groupTag={displayPath(groups, card.series.groupId ?? null) || undefined}
+                  selection={selectionFor(card.series)}
                 />
               ),
             )
@@ -528,6 +702,7 @@ export function LibraryView({
   return (
     <div>
       {controlBar}
+      {path === null && !flat && view === 'grid' && <ContinueShelf items={continueItems} />}
       {path !== null && (
         <GroupCrumbs
           chain={crumbChain(groups, path)}
@@ -542,6 +717,7 @@ export function LibraryView({
             <FolderCard
               group={g}
               fanCovers={fanCoversByGroup.get(g.id) ?? []}
+              counts={contentCountsFor(g.id)}
               onOpen={gotoGroup}
               dropState={dropHot === g.id ? 'hot' : 'idle'}
               dropHandlers={dropHandlersFor(g.id)}
@@ -563,9 +739,11 @@ export function LibraryView({
               key={card.series.id}
               series={card.series}
               acquisition={acquisitionMap.get(card.series.id)}
+              meta={metaFor(card.series)}
               cacheEnabled={cacheEnabled}
-              draggable
-              onDragStart={(e) => onCardDragStart(e, card.series.id)}
+              draggable={canMoveSeries}
+              onDragStart={canMoveSeries ? (e) => onCardDragStart(e, card.series.id) : undefined}
+              selection={selectionFor(card.series)}
             />
           ),
         )}
@@ -576,11 +754,15 @@ export function LibraryView({
 }
 
 /** Filtered-empty state spanning the grid (dashed border). */
-function FilteredEmpty(): React.JSX.Element {
+export function FilteredEmpty({ search = '' }: { search?: string }): React.JSX.Element {
   return (
     <div className="lib-empty">
-      <div className="ttl">No series match</div>
-      <div className="sub">Try clearing a filter to see more of your library.</div>
+      <div className="ttl">{search ? `No titles match "${search}"` : 'No series match'}</div>
+      <div className="sub">
+        {search
+          ? 'Try a different search, or clear a filter.'
+          : 'Try clearing a filter to see more of your library.'}
+      </div>
     </div>
   );
 }

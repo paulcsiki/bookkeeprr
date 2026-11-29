@@ -11,9 +11,10 @@ type Ctx = { params: Promise<{ fileId: string; n: string }> };
  * Stream a single comic page image out of a cbz/cbr/zip/7z archive.
  *
  * The page index `n` is a position into the natural-sorted list of image
- * entries. Out-of-range indices are 404. Non-zip archives require the `7z`
- * binary (production only); when it is missing the archive read throws and we
- * surface 500 with the underlying message.
+ * entries (cached per file version, so pages do not re-list the archive).
+ * Out-of-range indices are 404. Non-zip archives need the `7z` binary; a
+ * missing binary and an unreadable archive surface as 500 with distinct
+ * messages.
  */
 export async function GET(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
   const userId = await requireUserId(req);
@@ -22,10 +23,7 @@ export async function GET(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
   const { fileId, n } = await ctx.params;
   const r = await resolveLibraryFilePath(Number(fileId));
   if (!r.ok) {
-    return NextResponse.json(
-      { error: r.error },
-      { status: r.error === 'forbidden' ? 403 : 404 },
-    );
+    return NextResponse.json({ error: r.error }, { status: r.error === 'forbidden' ? 403 : 404 });
   }
 
   let names: string[];

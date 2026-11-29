@@ -1,14 +1,11 @@
 'use client';
 
+import { count } from '@bookkeeprr/logic';
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import { Book, Clock, Flame, Target, Minus, Plus, Activity, type LucideIcon } from 'lucide-react';
-import {
-  Dialog,
-  DialogContent,
-  DialogTitle,
-  DialogDescription,
-} from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { fmtMins } from '@/components/dashboard/format';
 import type { ReadingGoals } from '@/server/db/reading-goals';
 
@@ -69,7 +66,7 @@ function GoalSwitch({
       aria-label={label}
       className="relative h-[23px] w-10 shrink-0 cursor-pointer rounded-full border transition-colors"
       style={{
-        background: on ? 'var(--color-primary)' : 'var(--color-elevated)',
+        background: on ? 'var(--color-primary)' : 'var(--color-muted)',
         borderColor: on ? 'var(--color-primary)' : 'var(--color-border)',
       }}
     >
@@ -102,7 +99,15 @@ function Stepper({
   disabled: boolean;
 }): React.JSX.Element {
   const set = (v: number): void => onChange(Math.max(min, Math.min(max, v)));
-  const StepBtn = ({ icon: Icon, delta, label }: { icon: LucideIcon; delta: number; label: string }) => (
+  const StepBtn = ({
+    icon: Icon,
+    delta,
+    label,
+  }: {
+    icon: LucideIcon;
+    delta: number;
+    label: string;
+  }) => (
     <button
       type="button"
       onClick={() => set(value + delta)}
@@ -146,8 +151,8 @@ function Slider({
 }): React.JSX.Element {
   const pct = ((value - min) / (max - min)) * 100;
   const track = disabled
-    ? 'var(--color-elevated)'
-    : `linear-gradient(90deg, var(${accentVar}) ${pct}%, var(--color-elevated) ${pct}%)`;
+    ? 'var(--color-muted)'
+    : `linear-gradient(90deg, var(${accentVar}) ${pct}%, var(--color-muted) ${pct}%)`;
   return (
     <input
       type="range"
@@ -188,8 +193,12 @@ function Chips({
             disabled={disabled}
             className="h-7 rounded-full border px-3 font-mono text-[11.5px] font-medium transition-colors disabled:cursor-default disabled:opacity-40"
             style={{
-              background: on ? 'color-mix(in srgb, var(--color-primary) 16%, transparent)' : 'var(--color-elevated)',
-              borderColor: on ? 'color-mix(in srgb, var(--color-primary) 38%, transparent)' : 'var(--color-border)',
+              background: on
+                ? 'color-mix(in srgb, var(--color-primary) 16%, transparent)'
+                : 'var(--color-elevated)',
+              borderColor: on
+                ? 'color-mix(in srgb, var(--color-primary) 38%, transparent)'
+                : 'var(--color-border)',
               color: on ? 'var(--color-primary)' : 'var(--color-foreground)',
             }}
           >
@@ -241,8 +250,12 @@ function GoalEditor({
         <span
           className="grid size-8 shrink-0 place-items-center rounded-[9px] border"
           style={{
-            background: on ? `color-mix(in srgb, var(${accentVar}) 16%, transparent)` : 'var(--color-elevated)',
-            borderColor: on ? `color-mix(in srgb, var(${accentVar}) 40%, transparent)` : 'var(--color-border)',
+            background: on
+              ? `color-mix(in srgb, var(${accentVar}) 16%, transparent)`
+              : 'var(--color-elevated)',
+            borderColor: on
+              ? `color-mix(in srgb, var(${accentVar}) 40%, transparent)`
+              : 'var(--color-border)',
             color: on ? `var(${accentVar})` : 'var(--color-muted-foreground)',
           }}
         >
@@ -277,6 +290,7 @@ export function GoalDialog({
   focus: GoalFocusKey;
 }): React.JSX.Element {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [draft, setDraft] = React.useState<Draft>(() => draftFromGoals(goals));
   const [saving, setSaving] = React.useState(false);
 
@@ -297,7 +311,9 @@ export function GoalDialog({
   const anyOn = yb.enabled || wt.enabled || st.enabled;
 
   const monthsLeft = 12 - new Date().getMonth();
-  const perMonth = yb.target ? String(Number((yb.target / 12).toFixed(1))).replace(/\.0$/, '') : '0';
+  const perMonth = yb.target
+    ? String(Number((yb.target / 12).toFixed(1))).replace(/\.0$/, '')
+    : '0';
   const remaining = Math.max(0, yb.target - progress.yearBooksDone);
   const perDay = Math.round(wt.target / 7);
   const weekPct = wt.target > 0 ? Math.round((progress.weekMinutesDone / wt.target) * 100) : 0;
@@ -321,6 +337,7 @@ export function GoalDialog({
           streakDays: st.enabled ? st.target : null,
         }),
       });
+      void queryClient.invalidateQueries({ queryKey: ['reader-goals'] });
       router.refresh();
       onOpenChange(false);
     } catch {
@@ -347,7 +364,7 @@ export function GoalDialog({
               {anyOn ? 'Edit reading goals' : 'Set a reading goal'}
             </DialogTitle>
             <DialogDescription className="mt-0.5 text-[12.5px] leading-snug text-muted-foreground">
-              Targets are yours alone — progress updates as you read.
+              Targets are yours alone. Progress updates as you read.
             </DialogDescription>
           </div>
         </div>
@@ -368,7 +385,7 @@ export function GoalDialog({
               step={1}
               min={1}
               max={365}
-              fmt={(v) => `${v} books`}
+              fmt={(v) => count(v, 'book')}
               disabled={!yb.enabled}
             />
             <div className="my-3.5">
@@ -449,7 +466,7 @@ export function GoalDialog({
               step={1}
               min={2}
               max={365}
-              fmt={(v) => `${v} days`}
+              fmt={(v) => count(v, 'day')}
               disabled={!st.enabled}
             />
             <div className="my-3.5">
@@ -470,7 +487,7 @@ export function GoalDialog({
               disabled={!st.enabled}
               fmt={(v) => `${v}d`}
             />
-            <PaceNote>Current {progress.streakDays} days</PaceNote>
+            <PaceNote>Current {count(progress.streakDays, 'day')}</PaceNote>
           </GoalEditor>
         </div>
 

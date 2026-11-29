@@ -1,12 +1,6 @@
 'use client';
 
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-} from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 
 export interface PdfSurfaceProps {
   fileId: number;
@@ -14,6 +8,8 @@ export interface PdfSurfaceProps {
   page: number;
   /** Reports the document's true page count once the PDF opens. */
   onNumPages: (n: number) => void;
+  /** `height` fits the whole page (default); `width` fills the width and scrolls. */
+  fit?: 'height' | 'width';
   /** Tap-zone navigation resolved to prev / next / toggle chrome. */
   onTap: (action: 'prev' | 'next' | 'toggle') => void;
 }
@@ -41,7 +37,7 @@ type PdfDoc = {
  * page is rasterized to a `<canvas>` at the container's device-pixel size. A
  * transparent overlay captures tap-zone nav.
  */
-export function PdfSurface({ fileId, page, onNumPages, onTap }: PdfSurfaceProps) {
+export function PdfSurface({ fileId, page, fit = 'height', onNumPages, onTap }: PdfSurfaceProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const docRef = useRef<PdfDoc | null>(null);
@@ -118,7 +114,10 @@ export function PdfSurface({ fileId, page, onNumPages, onTap }: PdfSurfaceProps)
     const base = pdfPage.getViewport({ scale: 1 });
     const cw = container.clientWidth || base.width;
     const ch = container.clientHeight || base.height;
-    const scale = Math.min(cw / base.width, ch / base.height) || 1;
+    // Width fit fills the container width and the page scrolls vertically;
+    // height fit keeps the whole page in view (the smaller of the two scales).
+    const scale =
+      (fit === 'width' ? cw / base.width : Math.min(cw / base.width, ch / base.height)) || 1;
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const viewport = pdfPage.getViewport({ scale: scale * dpr });
     canvas.width = Math.floor(viewport.width);
@@ -134,7 +133,12 @@ export function PdfSurface({ fileId, page, onNumPages, onTap }: PdfSurfaceProps)
     } finally {
       if (renderTaskRef.current === task) renderTaskRef.current = null;
     }
-  }, [page]);
+  }, [page, fit]);
+
+  // A new page (or a fit change) starts at the top of the page.
+  useEffect(() => {
+    containerRef.current?.scrollTo?.({ top: 0 });
+  }, [page, fit]);
 
   useEffect(() => {
     if (!ready) return;
@@ -162,19 +166,21 @@ export function PdfSurface({ fileId, page, onNumPages, onTap }: PdfSurfaceProps)
     position: 'absolute',
     inset: 0,
     display: 'grid',
-    placeItems: 'center',
-    overflow: 'hidden',
+    placeItems: fit === 'width' ? 'start center' : 'center',
+    overflowX: 'hidden',
+    overflowY: fit === 'width' ? 'auto' : 'hidden',
     background: 'var(--reader-page)',
   };
 
   return (
-    <div ref={containerRef} style={containerStyle}>
-      <canvas ref={canvasRef} style={{ display: 'block' }} />
-      <div
-        aria-hidden
-        onClick={onOverlayClick}
-        style={{ position: 'absolute', inset: 0, cursor: 'pointer' }}
-      />
+    <div
+      ref={containerRef}
+      style={containerStyle}
+      data-testid="pdf-surface"
+      data-fit={fit}
+      onClick={onOverlayClick}
+    >
+      <canvas ref={canvasRef} style={{ display: 'block', cursor: 'pointer' }} />
     </div>
   );
 }

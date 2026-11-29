@@ -1,0 +1,99 @@
+appId: com.bookkeeprr.app
+# NOTE: needs the below-iOS-26 emulation build (a build with UIDesignRequiresCompatibility on and the
+# native bottom accessory path off); on a stock iOS 26 build the mini player is the system accessory.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn: { id: 'btn-update-dismiss', optional: true }
+- extendedWaitUntil: { visible: { id: 'screen-library-grid' }, timeout: 30000 }
+# Below-iOS-26 behaviour (emulated on an iOS 26 simulator with the classic UI and the
+# bottom accessory path off): system tab bar with five tabs, a JS mini player docked
+# above it, position saving.
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: p26-01-bar-no-mini
+- assertVisible: { id: 'tab-home' }
+- assertVisible: { id: 'tab-library' }
+- assertVisible: { id: 'tab-discover' }
+- assertVisible: { id: 'tab-settings' }
+- assertVisible: { id: 'tab-search' }
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil: { visible: { id: 'screen-settings' }, timeout: 10000 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: p26-02-settings-bottom-no-mini
+# Start the seeded audiobook and play a few seconds.
+- tapOn:
+    id: 'tab-library'
+    repeat: 2
+- extendedWaitUntil: { visible: { id: 'screen-library-grid' }, timeout: 10000 }
+- scrollUntilVisible: { element: { id: 'grid-card-6' }, centerElement: true, timeout: 20000 }
+- tapOn: { id: 'grid-card-6' }
+- extendedWaitUntil: { visible: { id: 'screen-series-overview' }, timeout: 15000 }
+- takeScreenshot: p26-03-series-before
+- tapOn: { id: 'btn-primary-action' }
+- extendedWaitUntil: { visible: { id: 'reader-audio' }, timeout: 20000 }
+- assertNotVisible: { id: 'tab-home' }
+- tapOn: { id: 'reader-audio-playpause' }
+- extendedWaitUntil: { visible: { id: 'never-present' }, timeout: 12000, optional: true }
+- tapOn: { id: 'reader-audio-playpause' }
+- takeScreenshot: p26-04-player-open
+- assertNotVisible: { id: 'mini-player' }
+- tapOn: { id: 'reader-back' }
+- extendedWaitUntil: { visible: { id: 'mini-player' }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: p26-05-mini-docked
+- assertVisible: { id: 'mini-player-open' }
+- assertVisible: { id: 'mini-player-playpause' }
+- assertVisible: { id: 'mini-player-back' }
+# Insets with the mini player up.
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil: { visible: { id: 'screen-settings' }, timeout: 10000 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: p26-06-settings-bottom-with-mini
+- tapOn: { id: 'tab-home' }
+- extendedWaitUntil: { visible: { id: 'screen-home' }, timeout: 10000 }
+- takeScreenshot: p26-07-home-with-mini
+# The mini player hides in the Reader.
+- tapOn:
+    id: 'tab-library'
+    repeat: 2
+- extendedWaitUntil: { visible: { id: 'screen-library-grid' }, timeout: 10000 }
+- scrollUntilVisible: { element: { id: 'grid-card-2' }, timeout: 20000 }
+- tapOn: { id: 'grid-card-2' }
+- extendedWaitUntil: { visible: { id: 'btn-volumes' }, timeout: 15000 }
+- tapOn: { id: 'btn-volumes' }
+- scrollUntilVisible: { element: { id: 'vol-2' }, timeout: 10000, centerElement: true }
+- tapOn: { id: 'vol-2' }
+- extendedWaitUntil: { visible: { id: 'ctx-read|volume-action-read' }, timeout: 10000 }
+- tapOn: { id: 'ctx-read|volume-action-read' }
+- extendedWaitUntil: { visible: { id: 'reader-comics' }, timeout: 20000 }
+- assertNotVisible: { id: 'mini-player' }
+- assertNotVisible: { id: 'tab-home' }
+- takeScreenshot: p26-08-reader-no-bar-no-mini
+- tapOn: { id: 'back-button', optional: true }
+# Relaunch (keeps the sign-in) and check the saved listening position.
+- stopApp
+- extendedWaitUntil: { visible: { id: 'never-present' }, timeout: 15000, optional: true }
+- launchApp
+- extendedWaitUntil: { visible: { id: 'tab-home' }, timeout: 40000 }
+- takeScreenshot: p26-09-after-relaunch-home
+- tapOn:
+    id: 'tab-library'
+    repeat: 2
+- scrollUntilVisible: { element: { id: 'grid-card-6' }, centerElement: true, timeout: 20000 }
+- tapOn: { id: 'grid-card-6' }
+- extendedWaitUntil: { visible: { id: 'screen-series-overview' }, timeout: 15000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: p26-10-series-after-relaunch
+- assertNotVisible: 'Start from the beginning'
+- assertVisible: 'Continue listening'

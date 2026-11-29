@@ -138,3 +138,53 @@ describe('missing_search — content-type filtering', () => {
     expect(stored).toHaveLength(0);
   });
 });
+
+describe('missing_search - wanted volumes without a provider total', () => {
+  it('searches a series with no total whose volume rows are not all owned', async () => {
+    await updateSeries(h.seriesId, { totalVolumes: null });
+    let fetchCalled = false;
+    __setNyaaFetcherForTests(async () => {
+      fetchCalled = true;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => '<?xml version="1.0"?><rss><channel></channel></rss>',
+      };
+    });
+    await enqueueJob('missing_search', {});
+    await runOnce(missingSearchDescriptor);
+    expect(fetchCalled).toBe(true);
+  });
+});
+
+describe('missing_search - overlapping runs', () => {
+  it('a second run while one is in progress does nothing', async () => {
+    await updateSeries(h.seriesId, { totalVolumes: 5 });
+    let calls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    __setNyaaFetcherForTests(async () => {
+      calls++;
+      await gate;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => '<?xml version="1.0"?><rss><channel></channel></rss>',
+      };
+    });
+
+    const first = missingSearchDescriptor.handler({}, 1);
+    for (let i = 0; i < 50 && calls === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(calls).toBe(1);
+
+    const second = await Promise.race([
+      missingSearchDescriptor.handler({}, 2),
+      new Promise((r) => setTimeout(() => r('blocked'), 500)),
+    ]);
+    expect(second).toMatchObject({ skipped: 'already-running', seriesPolled: 0 });
+    expect(calls).toBe(1);
+
+    release();
+    await first;
+  });
+});

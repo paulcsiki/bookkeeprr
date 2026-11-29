@@ -1,0 +1,22 @@
+appId: com.bookkeeprr.app
+# Android DocumentsUI: pick BK_FILE from Downloads (opens the drawer when the
+# picker starts on Recent).
+---
+- extendedWaitUntil:
+    visible: '.*(Recent|Downloads|Files|Search).*'
+    timeout: 15000
+- runFlow:
+    when:
+      notVisible: '${BK_FILE}'
+    commands:
+      - tapOn:
+          id: '.*roots_toolbar|.*toolbar.*'
+          optional: true
+      - tapOn:
+          text: 'Show roots'
+          optional: true
+      - tapOn: 'Downloads'
+- extendedWaitUntil:
+    visible: '${BK_FILE}'
+    timeout: 15000
+- tapOn: '${BK_FILE}'

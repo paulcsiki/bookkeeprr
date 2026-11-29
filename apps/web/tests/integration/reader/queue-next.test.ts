@@ -70,7 +70,13 @@ async function progressForVolume(volumeId: number) {
 
 describe('queueNextInSeries', () => {
   it('queues the next owned volume as a 0% continue tile', async () => {
-    await queueNextInSeries({ userId, seriesId, currentVolumeId: vol1, contentType: 'manga', deviceId: null });
+    await queueNextInSeries({
+      userId,
+      seriesId,
+      currentVolumeId: vol1,
+      contentType: 'manga',
+      deviceId: null,
+    });
     const p = await progressForVolume(vol2);
     expect(p).not.toBeNull();
     expect(p!.finished).toBe(false);
@@ -80,16 +86,27 @@ describe('queueNextInSeries', () => {
 
   it('does nothing when there is no later owned volume', async () => {
     // finishing the last volume (vol2) → no vol3
-    await queueNextInSeries({ userId, seriesId, currentVolumeId: vol2, contentType: 'manga', deviceId: null });
+    await queueNextInSeries({
+      userId,
+      seriesId,
+      currentVolumeId: vol2,
+      contentType: 'manga',
+      deviceId: null,
+    });
     // no new rows created at all
-    const all = await getDb().select().from(readingProgress).where(eq(readingProgress.userId, userId));
+    const all = await getDb()
+      .select()
+      .from(readingProgress)
+      .where(eq(readingProgress.userId, userId));
     expect(all).toHaveLength(0);
   });
 
   it('does not clobber existing progress on the next volume', async () => {
-    const { readableKey } = await (await import('@/server/reader/readable')).resolveReadable({
+    const { readableKey } = (await (
+      await import('@/server/reader/readable')
+    ).resolveReadable({
       volumeId: vol2,
-    }) as { readableKey: string };
+    })) as { readableKey: string };
     await upsertProgress({
       userId,
       readableKey,
@@ -102,8 +119,98 @@ describe('queueNextInSeries', () => {
       deviceId: null,
       deviceName: null,
     });
-    await queueNextInSeries({ userId, seriesId, currentVolumeId: vol1, contentType: 'manga', deviceId: null });
+    await queueNextInSeries({
+      userId,
+      seriesId,
+      currentVolumeId: vol1,
+      contentType: 'manga',
+      deviceId: null,
+    });
     const p = await progressForVolume(vol2);
     expect(p!.position).toBe(0.5); // untouched
+  });
+
+  it("an offline replay of the next volume's progress beats the up-next placeholder", async () => {
+    // Offline: finished vol 1, then read some of vol 2 (queued at madeAt).
+    const madeAt = new Date(Date.now() - 60_000);
+    // Replaying vol 1's finish queues vol 2 as up next, at server-now.
+    await queueNextInSeries({
+      userId,
+      seriesId,
+      currentVolumeId: vol1,
+      contentType: 'manga',
+      deviceId: null,
+    });
+    const { readableKey } = (await (
+      await import('@/server/reader/readable')
+    ).resolveReadable({ volumeId: vol2 })) as { readableKey: string };
+    const res = await upsertProgress({
+      userId,
+      readableKey,
+      seriesId,
+      volumeId: vol2,
+      libraryFileId: null,
+      contentType: 'manga',
+      position: 0.3,
+      locator: { page: 30 },
+      deviceId: null,
+      deviceName: null,
+      clientUpdatedAt: madeAt,
+    });
+    expect(res.written).toBe(true);
+    expect((await progressForVolume(vol2))!.position).toBe(0.3);
+
+    // A real save clears the placeholder mark: older replays lose again.
+    const older = await upsertProgress({
+      userId,
+      readableKey,
+      seriesId,
+      volumeId: vol2,
+      libraryFileId: null,
+      contentType: 'manga',
+      position: 0.1,
+      locator: { page: 10 },
+      deviceId: null,
+      deviceName: null,
+      clientUpdatedAt: new Date(madeAt.getTime() - 1_000),
+    });
+    expect(older.written).toBe(false);
+    expect((await progressForVolume(vol2))!.position).toBe(0.3);
+  });
+
+  it('the placeholder write never clobbers a row that appeared meanwhile', async () => {
+    const mod = await import('@/server/reader/readable');
+    const { readableKey } = (await mod.resolveReadable({ volumeId: vol2 })) as {
+      readableKey: string;
+    };
+    await upsertProgress({
+      userId,
+      readableKey,
+      seriesId,
+      volumeId: vol2,
+      libraryFileId: null,
+      contentType: 'manga',
+      position: 0.4,
+      locator: { page: 40 },
+      deviceId: null,
+      deviceName: null,
+    });
+    // queue-next checked "no progress" before this row landed, then writes.
+    await upsertProgress({
+      userId,
+      readableKey,
+      seriesId,
+      volumeId: vol2,
+      libraryFileId: null,
+      contentType: 'manga',
+      position: 0.0001,
+      locator: null,
+      deviceId: null,
+      deviceName: null,
+      upNextPlaceholder: true,
+    });
+    const p = await progressForVolume(vol2);
+    expect(p!.position).toBe(0.4);
+    expect(p!.upNextPlaceholder).toBe(false);
   });
 });

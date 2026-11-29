@@ -1,6 +1,9 @@
 import { getWork, getAuthorName, buildCoverUrl } from '@/server/integrations/openlibrary/client';
 import { lookupByIsbn, GoogleBooksError } from '@/server/integrations/googlebooks/client';
-import { googleBooksApiKeyOrNull, googleBooksApiKeySetting } from '@/server/db/settings/googlebooks';
+import {
+  googleBooksApiKeyOrNull,
+  googleBooksApiKeySetting,
+} from '@/server/db/settings/googlebooks';
 import { logger } from '@/server/logger';
 
 export type EbookMetadata = {

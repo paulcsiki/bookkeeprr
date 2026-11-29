@@ -8,9 +8,24 @@ describe('book-series shared schemas', () => {
   });
   it('parses a detail response merging owned + missing books', () => {
     const parsed = BookSeriesDetailResponse.parse({
-      id: 1, name: 'HDM', contentType: 'ebook', coverUrl: null, totalBooks: 3,
-      memberCount: 2, source: 'googlebooks', description: null,
-      books: [{ position: 1, title: 'Northern Lights', externalRef: null, coverUrl: null, owned: true, seriesId: 7 }],
+      id: 1,
+      name: 'HDM',
+      contentType: 'ebook',
+      coverUrl: null,
+      totalBooks: 3,
+      memberCount: 2,
+      source: 'googlebooks',
+      description: null,
+      books: [
+        {
+          position: 1,
+          title: 'Northern Lights',
+          externalRef: null,
+          coverUrl: null,
+          owned: true,
+          seriesId: 7,
+        },
+      ],
     });
     expect(parsed.books[0]!.owned).toBe(true);
   });

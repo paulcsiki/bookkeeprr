@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireAdmin } from '@/server/auth/require-admin';
 import { manualGrab, type ManualGrabInput } from '@/server/grabber/manual';
 import { recordAuditEvent } from '@/server/audit/record';
 import { auditActor, auditContext } from '@/server/audit/request';
@@ -21,6 +22,10 @@ export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
 ): Promise<Response> {
+  // A free-form magnet or .torrent is admin-only: members grab releases the
+  // indexers found (releases/{id}/grab, search/interactive/grab).
+  const ctx = await requireAdmin(req);
+  if ('status' in ctx) return NextResponse.json({ message: ctx.message }, { status: ctx.status });
   const { id } = await params;
   if (!/^\d+$/.test(id)) {
     return NextResponse.json({ error: 'invalid id' }, { status: 400 });
@@ -88,7 +93,14 @@ export async function POST(
     case 'invalid-input':
       return NextResponse.json({ error: result.error.message }, { status: 400 });
     case 'duplicate':
-      return NextResponse.json({ error: result.error.message }, { status: 409 });
+      return NextResponse.json(
+        {
+          error: result.error.message,
+          code: 'duplicate-grab',
+          downloadId: result.error.downloadId,
+        },
+        { status: 409 },
+      );
     default:
       return mapGrabErrorToHttp(result.error);
   }

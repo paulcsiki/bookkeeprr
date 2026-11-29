@@ -97,7 +97,10 @@ describe('mangadex_volume_hydrate job', () => {
     await runOnce(mangadexVolumeHydrateDescriptor);
 
     const vols = await listVolumesBySeries(h.seriesId);
-    expect(JSON.parse(vols[0]!.metadataJson)).toEqual({ keep: 'me', coverUrl: 'https://cdn/v1.jpg' });
+    expect(JSON.parse(vols[0]!.metadataJson)).toEqual({
+      keep: 'me',
+      coverUrl: 'https://cdn/v1.jpg',
+    });
   });
 
   it('does not overwrite an existing releaseDate', async () => {
@@ -199,7 +202,9 @@ describe('mangadex_volume_hydrate job', () => {
     expect(await runOnce(mangadexVolumeHydrateDescriptor)).toBe('ran');
 
     const vols = await listVolumesBySeries(h.seriesId);
-    const byNum = new Map(vols.map((v) => [v.number, JSON.parse(v.metadataJson) as Record<string, unknown>]));
+    const byNum = new Map(
+      vols.map((v) => [v.number, JSON.parse(v.metadataJson) as Record<string, unknown>]),
+    );
     expect(byNum.get(1)?.coverUrl).toBe('https://cdn/v1.jpg'); // MangaDex wins
     expect(byNum.get(2)?.coverUrl).toBe('https://books.google.com/v2.jpg');
     expect(byNum.get(2)?.coverSource).toBe('googlebooks');
@@ -375,7 +380,19 @@ describe('mangadex_volume_hydrate job', () => {
       // GB fills only vol 2 this run; vol 3 stays a gap -> expect a re-enqueue.
       vi.spyOn(gb, 'searchVolumeEdition').mockImplementation(async (_t, n) =>
         n === 2
-          ? [{ id: 'gb2QBAJ', title: 'Test Series, Vol. 2', publisher: 'V', description: 'd', pageCount: 1, language: 'en', coverUrl: 'https://g/v2.jpg', viewability: 'PARTIAL', isbn: '2' }]
+          ? [
+              {
+                id: 'gb2QBAJ',
+                title: 'Test Series, Vol. 2',
+                publisher: 'V',
+                description: 'd',
+                pageCount: 1,
+                language: 'en',
+                coverUrl: 'https://g/v2.jpg',
+                viewability: 'PARTIAL',
+                isbn: '2',
+              },
+            ]
           : [],
       );
 
@@ -415,7 +432,19 @@ describe('mangadex_volume_hydrate job', () => {
       // terminal pass and must not spawn a pass 7.
       vi.spyOn(gb, 'searchVolumeEdition').mockImplementation(async (_t, n) =>
         n === 2
-          ? [{ id: 'gb2QBAJ', title: 'Test Series, Vol. 2', publisher: 'V', description: 'd', pageCount: 1, language: 'en', coverUrl: 'https://g/v2.jpg', viewability: 'PARTIAL', isbn: '2' }]
+          ? [
+              {
+                id: 'gb2QBAJ',
+                title: 'Test Series, Vol. 2',
+                publisher: 'V',
+                description: 'd',
+                pageCount: 1,
+                language: 'en',
+                coverUrl: 'https://g/v2.jpg',
+                viewability: 'PARTIAL',
+                isbn: '2',
+              },
+            ]
           : [],
       );
 
@@ -531,11 +560,33 @@ describe('mangadex_volume_hydrate job', () => {
       vi.spyOn(md, 'getChapters').mockResolvedValue([]);
       // GB + OL find nothing (default empty mocks). ComicVine has the series.
       vi.spyOn(cv, 'searchVolumes').mockResolvedValue([
-        { comicvineId: 999, name: 'Test Series', publisher: 'Viz', startYear: 2004, issueCount: 2, coverUrl: null, description: null },
+        {
+          comicvineId: 999,
+          name: 'Test Series',
+          publisher: 'Viz',
+          startYear: 2004,
+          issueCount: 2,
+          coverUrl: null,
+          description: null,
+        },
       ]);
       vi.spyOn(cv, 'listIssues').mockResolvedValue([
-        { comicvineIssueId: 1, issueNumber: '1', issueNumberSort: 1, name: null, coverDate: '2004-01-05', coverUrl: 'https://comicvine.gamespot.com/v1.jpg' },
-        { comicvineIssueId: 2, issueNumber: '2', issueNumberSort: 2, name: null, coverDate: '2005-06-01', coverUrl: 'https://comicvine.gamespot.com/v2.jpg' },
+        {
+          comicvineIssueId: 1,
+          issueNumber: '1',
+          issueNumberSort: 1,
+          name: null,
+          coverDate: '2004-01-05',
+          coverUrl: 'https://comicvine.gamespot.com/v1.jpg',
+        },
+        {
+          comicvineIssueId: 2,
+          issueNumber: '2',
+          issueNumberSort: 2,
+          name: null,
+          coverDate: '2005-06-01',
+          coverUrl: 'https://comicvine.gamespot.com/v2.jpg',
+        },
       ]);
 
       await enqueueJob('mangadex_volume_hydrate', { seriesId: h.seriesId });

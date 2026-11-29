@@ -1,0 +1,65 @@
+appId: com.bookkeeprr.app
+# Foldable Library on the Pixel Fold AVD against the seeded real server (series 2
+# 'Seed Comic', 7 'Seed Manga', group 1 'Seed Group'). Unfolded landscape: the
+# tablet library. Folded: the phone library. The type filter and an open filter
+# sheet survive a fold and an unfold.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../tablet/subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- extendedWaitUntil:
+    visible: { id: 'library-toolbar' }
+    timeout: 15000
+- takeScreenshot: library-unfolded-land
+
+# --- a type filter, then fold: the phone grid keeps the filter ---
+- tapOn: { id: 'chip-manga' }
+- extendedWaitUntil:
+    visible: 'Seed Misfiled'
+    timeout: 10000
+- assertNotVisible: 'Seed Comic'
+- runFlow: { file: subflows/fold-portrait.yaml }
+- assertNotVisible: { id: 'tablet-shell' }
+- assertVisible: { id: 'tab-bar' }
+- assertVisible: 'Seed Misfiled'
+- assertNotVisible: 'Seed Comic'
+- takeScreenshot: library-folded-manga
+- runFlow: { file: subflows/unfold-landscape.yaml }
+- assertVisible: { id: 'tablet-shell' }
+- assertVisible: 'Seed Misfiled'
+- assertNotVisible: 'Seed Comic'
+- tapOn: { id: 'chip-all' }
+- extendedWaitUntil:
+    visible: 'Seed Group'
+    timeout: 10000
+
+# --- the filter sheet stays open across a fold ---
+- tapOn: { id: 'btn-filter' }
+- extendedWaitUntil:
+    visible: { id: 'filter-sheet' }
+    timeout: 5000
+- runFlow: { file: subflows/fold-portrait.yaml }
+- assertVisible: { id: 'filter-sheet' }
+- takeScreenshot: library-folded-filter-sheet
+- runFlow: { file: subflows/unfold.yaml }
+- assertVisible: { id: 'filter-sheet' }
+- pressKey: back
+- assertNotVisible: { id: 'filter-sheet' }
+
+# --- list view while unfolded, fold keeps the library ---
+- tapOn: { id: 'library-view-list' }
+- extendedWaitUntil:
+    visible: { id: 'screen-library-list' }
+    timeout: 5000
+- runFlow: { file: subflows/fold-portrait.yaml }
+- assertVisible: { id: 'tab-bar' }
+- takeScreenshot: library-folded-list
+- runFlow: { file: subflows/unfold.yaml }
+- assertVisible: { id: 'tablet-shell' }

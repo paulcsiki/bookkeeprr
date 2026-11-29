@@ -1,0 +1,19 @@
+{
+  "data": {
+    "dequeueChapterDownload": null
+  },
+  "errors": [
+    {
+      "message": "Exception while fetching data (/dequeueChapterDownload) : Timed out waiting for 30000 ms",
+      "locations": [
+        {
+          "line": 3,
+          "column": 5
+        }
+      ],
+      "path": [
+        "dequeueChapterDownload"
+      ]
+    }
+  ]
+}

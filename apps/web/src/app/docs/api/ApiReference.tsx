@@ -26,9 +26,7 @@ const API = dynamic(
   },
   {
     ssr: false,
-    loading: () => (
-      <p className="p-12 text-center text-muted-foreground">Loading API reference…</p>
-    ),
+    loading: () => <p className="p-12 text-center text-muted-foreground">Loading API reference…</p>,
   },
 );
 

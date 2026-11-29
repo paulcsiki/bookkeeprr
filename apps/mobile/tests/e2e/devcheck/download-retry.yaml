@@ -1,0 +1,80 @@
+appId: com.bookkeeprr.app
+# Device check, real server behind the fault proxy (setup as in
+# server-down-recovery.yaml), run by hand.
+#
+# An offline download whose file answers 500 fails without keeping the error
+# body, and Retry downloads it cleanly once the server answers again: the
+# PDF ('Seed PDF', series 4, file 3) then opens from Downloads in airplane
+# mode (Android). Afterwards check on the device that the saved files are the
+# real ones (Android: adb shell run-as com.bookkeeprr.app ls -lR files/offline;
+# doc.pdf is the fixture's size, the cover is a JPEG when the series has one).
+---
+- runScript: { file: scripts/proxy.js, env: { DC: 'reset' } }
+- runFlow:
+    file: subflows/sign-in.yaml
+    env:
+      BK_SERVER_URL: '${BK_PROXY_URL}'
+- runScript: { file: scripts/proxy.js, env: { DC: 'set?fail=/api/reader/pdf/&status=500' } }
+- scrollUntilVisible:
+    element: { id: 'grid-card-4' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-4' }
+- extendedWaitUntil:
+    visible: { id: 'btn-download-phone' }
+    timeout: 15000
+- tapOn: { id: 'btn-download-phone' }
+- extendedWaitUntil:
+    visible: { id: 'download-sheet' }
+    timeout: 10000
+- tapOn: { id: 'download-choice-0' }
+- extendedWaitUntil:
+    notVisible: { id: 'download-sheet' }
+    timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'back-button' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- tapOn: { id: 'tab-settings' }
+- scrollUntilVisible:
+    element: { id: 'row-downloads' }
+    centerElement: true
+- tapOn: { id: 'row-downloads' }
+- extendedWaitUntil:
+    visible: { id: 'download-group-s-4' }
+    timeout: 20000
+- tapOn: { id: 'download-group-toggle-s-4' }
+# The failed transfer stops as Paused ("resumes where it stopped") or
+# Failed, depending on the error; either offers the way back.
+- extendedWaitUntil:
+    visible: { id: 'download-unit-(retry|resume)-.*' }
+    timeout: 60000
+- takeScreenshot: download-retry-01-failed
+- runScript: { file: scripts/proxy.js, env: { DC: 'reset' } }
+- tapOn: { id: 'download-unit-(retry|resume)-.*' }
+- extendedWaitUntil:
+    visible: { id: 'download-unit-open-.*' }
+    timeout: 90000
+- takeScreenshot: download-retry-02-done
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - setAirplaneMode: enabled
+      - tapOn: { id: 'download-unit-open-.*' }
+      - extendedWaitUntil:
+          visible: { id: 'reader-pdf' }
+          timeout: 30000
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 3000
+          optional: true
+      - assertNotVisible: { id: 'reader-pdf-error' }
+      - takeScreenshot: download-retry-03-offline-open
+      - setAirplaneMode: disabled

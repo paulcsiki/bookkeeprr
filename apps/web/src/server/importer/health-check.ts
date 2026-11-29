@@ -32,6 +32,15 @@ const EXPECTED_KINDS: Record<ContentType, Set<ReaderKind>> = {
   audiobook: new Set<ReaderKind>(['audio']),
 };
 
+/**
+ * Single formats accepted on top of the reader kinds: official digital manga
+ * and comics often ship as fixed-layout EPUB or PDF, which the reader renders.
+ */
+const EXTRA_FORMATS: Partial<Record<ContentType, Set<ReaderFormat>>> = {
+  manga: new Set<ReaderFormat>(['epub', 'pdf']),
+  comic: new Set<ReaderFormat>(['epub', 'pdf']),
+};
+
 // ---------------------------------------------------------------------------
 // 7z availability probe.
 //
@@ -100,7 +109,8 @@ export async function checkFile(path: string, contentType: ContentType): Promise
 
   // 2. Wrong-format guard (e.g. an .mp3 inside an ebook series).
   const kind = readerForFormat(fmt);
-  if (!EXPECTED_KINDS[contentType].has(kind)) {
+  const extraOk = EXTRA_FORMATS[contentType]?.has(fmt) ?? false;
+  if (!EXPECTED_KINDS[contentType].has(kind) && !extraOk) {
     return { status: 'bad', reason: 'wrong-format' };
   }
 

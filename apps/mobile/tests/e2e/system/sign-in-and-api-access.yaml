@@ -1,0 +1,40 @@
+appId: com.bookkeeprr.app
+# Server and access pages: Sign-in (one page of cards) and API access, against
+# the in-app fetch mock. Both are admin-only, so this relies on the AUTOAUTH
+# admin session from the connected onboarding flow.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+# connected.yaml does its own launchApp clearState - double-launching crashes
+# Android and flakes iOS (see library-list.yaml / calendar.yaml).
+- runFlow: { file: ../onboarding/connected.yaml }
+- tapOn: { id: 'btn-go-library' }
+- tapOn: { id: 'tab-settings' }
+- scrollUntilVisible:
+    element: { id: 'row-auth' }
+    centerElement: true
+- tapOn: { id: 'row-auth' }
+- assertVisible: { id: 'screen-auth' }
+- assertVisible: { id: 'public-url' }
+- assertVisible: { id: 'password-signin' }
+- assertVisible: { id: 'oidc-enabled' }
+# Editing a card raises the floating save bar; Discard puts it back.
+- tapOn: { id: 'public-url' }
+- inputText: 'https://books.example.com'
+- hideKeyboard
+- assertVisible: { id: 'save-bar' }
+- tapOn: { id: 'save-bar-discard' }
+- assertNotVisible: { id: 'save-bar' }
+- tapOn: { id: 'back-button' }
+- assertVisible: { id: 'screen-settings' }
+- scrollUntilVisible:
+    element: { id: 'row-api' }
+    centerElement: true
+- tapOn: { id: 'row-api' }
+- assertVisible: { id: 'screen-api-access' }
+- assertVisible: { id: 'apikey-status' }
+- assertVisible: { id: 'apikey-value' }
+# Regenerating (and turning off) always ask in a sheet first.
+- tapOn: { id: 'apikey-generate' }
+- assertVisible: { id: 'apikey-regenerate-sheet-confirm' }

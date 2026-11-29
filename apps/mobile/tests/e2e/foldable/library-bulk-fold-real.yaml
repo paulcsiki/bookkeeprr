@@ -1,0 +1,53 @@
+appId: com.bookkeeprr.app
+# Harness-only (--foldable, --flows; needs E2E_SEED_BULK=<n>): a long Library
+# keeps its place by SERIES across a fold and an unfold. Unfolded (tablet
+# Library): sort by title, jump to W with the A-Z rail, so a "Whiskey Bulk"
+# title is on screen. Fold: the phone Library opens on the same title (the
+# fraction of an estimated height used to land near it, on other series). Unfold:
+# the tablet Library is back on it. Titles are "<NATO word> Bulk 0001..".
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../tablet/subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- extendedWaitUntil:
+    visible: { id: 'library-toolbar' }
+    timeout: 90000
+- tapOn: { id: 'library-sort' }
+- extendedWaitUntil:
+    visible: { id: 'ctx-menu' }
+    timeout: 8000
+- tapOn: { id: 'ctx-sort-title:asc' }
+- extendedWaitUntil:
+    visible: { id: 'library-letter-rail-letters' }
+    timeout: 20000
+# W is slot 23 of 27 ('#', A-Z): 23/27 down the rail.
+- tapOn: { id: 'library-letter-rail-letters', point: '50%,87%' }
+- extendedWaitUntil:
+    visible: '.*Whiskey Bulk.*'
+    timeout: 15000
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: fold-bulk-01-unfolded-at-W
+
+- runFlow: { file: subflows/fold-portrait.yaml }
+- extendedWaitUntil:
+    visible: { id: 'tab-bar' }
+    timeout: 15000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: fold-bulk-02-folded
+# The phone Library lands on the same series, not near it.
+- assertVisible: '.*Whiskey Bulk.*'
+
+- runFlow: { file: subflows/unfold-landscape.yaml }
+- extendedWaitUntil:
+    visible: { id: 'tablet-shell' }
+    timeout: 15000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: fold-bulk-03-unfolded-again
+- assertVisible: '.*Whiskey Bulk.*'

@@ -1,11 +1,11 @@
 /**
- * Server-side data assembly for a household member's read-only profile dossier
+ * Server-side data assembly for the signed-in user's read-only profile dossier
  * (`/profile/[userId]`). Mirrors the dashboard's `data.ts` pattern: one pass
  * fetches every section's data and returns plain, serializable shapes the
  * (server) page renders. All-time scoped (the profile shows lifetime stats).
  *
- * Every per-user DAL it calls already takes a `userId`, so the same functions
- * that power the current user's dashboard power any member's profile.
+ * Profiles are private: only your own can be loaded (`userId` must equal
+ * `viewerId`, otherwise the loader returns null like an unknown user).
  */
 
 import type { ContentType } from '@bookkeeprr/types';
@@ -20,8 +20,10 @@ import {
 import { getLeaderboard, type LeaderboardEntry } from '@/server/db/dashboard-agg';
 import { listUserActivity, type ActivityFeedItem } from '@/server/db/activity-events';
 import { getUser, listUsers } from '@/server/db/users';
+import { avatarEmailFor } from '@/lib/avatar-email';
 import { getDailyStats } from '@/server/db/reading-stats';
 import { utcDayString, shiftDay } from '@/server/db/reading-stats-util';
+import { avatarUrlFor } from '@/lib/avatar-url';
 
 const CONTINUE_LIMIT = 8;
 const ACTIVITY_LIMIT = 12;
@@ -62,7 +64,10 @@ export type ProfileFormatView = {
 /** One day of the contribution heatmap (YYYY-MM-DD + minutes). */
 export type ProfileHeatDay = { date: string; value: number };
 
-/** A household member shown in the member strip (jump between profiles). */
+/**
+ * A household member chip. No longer filled (profiles are own-only); the
+ * `members` field stays, always empty, for app builds whose schema requires it.
+ */
 export type ProfileMember = {
   id: number;
   name: string;
@@ -80,6 +85,8 @@ export type ProfileIdentity = {
   avatarUrl: string | null;
   /** Seed string for Avatar gravatar + colour (email if set, else name). */
   avatarSeed: string;
+  /** Your sign-in email (the same `avatarEmailFor` rule the account pages use). */
+  email: string | null;
   /** Pre-formatted join date, e.g. "Jun 2026". */
   joinedLabel: string;
   /** Dominant content type over all time (the "loves" line), or null. */
@@ -89,7 +96,7 @@ export type ProfileIdentity = {
 /** Everything the profile page renders, assembled server-side. */
 export type ProfileData = {
   member: ProfileIdentity;
-  /** True when the viewed member is the current viewer. */
+  /** Always true: only your own profile can be loaded. */
   isYou: boolean;
   stats: PeriodStats;
   /** 1-based all-time rank by reading time, and total member count. */
@@ -105,6 +112,7 @@ export type ProfileData = {
   /** Distinct active days over the heatmap window. */
   activeDays: number;
   finished: ProfileFinishedItem[];
+  /** Always empty (see ProfileMember). */
   members: ProfileMember[];
 };
 
@@ -146,7 +154,10 @@ export function serverRankIn(entries: LeaderboardEntry[], userId: number): numbe
  * run. An empty history yields 0.
  */
 export function longestStreak(rows: { day: string; secondsRead: number }[]): number {
-  const read = rows.filter((r) => r.secondsRead > 0).map((r) => r.day).sort();
+  const read = rows
+    .filter((r) => r.secondsRead > 0)
+    .map((r) => r.day)
+    .sort();
   let best = 0;
   let run = 0;
   let prev: string | null = null;
@@ -171,16 +182,16 @@ function joinedLabel(createdAt: Date): string {
 }
 
 /**
- * Assemble the full profile payload for a viewed member. Returns `null` when the
- * member id is unknown (the page maps that to a Next `notFound()`). `viewerId`
- * is the current session user, used only to flag the "you" affordances.
- * `today` is injectable for deterministic tests.
+ * Assemble the full profile payload for the viewer's own profile. Returns
+ * `null` when the id is unknown or is not the viewer's (other members'
+ * profiles are private). `today` is injectable for deterministic tests.
  */
 export async function loadProfileData(
   userId: number,
   viewerId: number,
   today: string = utcDayString(new Date()),
 ): Promise<ProfileData | null> {
+  if (userId !== viewerId) return null;
   const user = await getUser(userId);
   if (user === null) return null;
 
@@ -192,7 +203,7 @@ export async function loadProfileData(
     continueRows,
     activity,
     leaderboard,
-    members,
+    memberCount,
     dailyRows,
   ] = await Promise.all([
     getPeriodStats(userId, 'all', today),
@@ -202,7 +213,7 @@ export async function loadProfileData(
     listContinueReading(userId, 64),
     listUserActivity(userId, ACTIVITY_LIMIT),
     getLeaderboard('all', 'time', today),
-    listUsers(),
+    listUsers().then((all) => all.length),
     getDailyStats(userId, shiftDay(today, -(HEATMAP_DAYS - 1))),
   ]);
 
@@ -253,30 +264,19 @@ export async function loadProfileData(
     name: user.displayName ?? user.username,
     roleLabel: user.role === 'admin' ? 'Owner' : 'Member',
     isAdmin: user.role === 'admin',
-    avatarUrl: user.avatarPath != null ? `/api/auth/me/avatar/${user.id}` : null,
-    // Only seed the avatar with the real email (→ Gravatar) for the viewer's own
-    // profile. Other members' emails are PII and must not be rendered into the
-    // page for any viewer; their avatars seed from a non-private identifier.
-    avatarSeed:
-      userId === viewerId
-        ? (user.email ?? user.displayName ?? user.username)
-        : (user.displayName ?? user.username),
+    avatarUrl: avatarUrlFor(user),
+    avatarSeed: avatarEmailFor(user) ?? user.displayName ?? user.username,
+    email: avatarEmailFor(user),
     joinedLabel: joinedLabel(user.createdAt),
     favType: favTypeOf(byType),
   };
 
-  const memberList: ProfileMember[] = members.map((m) => ({
-    id: m.id,
-    name: m.displayName ?? m.username,
-    avatarUrl: m.avatarPath != null ? `/api/auth/me/avatar/${m.id}` : null,
-  }));
-
   return {
     member,
-    isYou: userId === viewerId,
+    isYou: true,
     stats,
     serverRank: serverRankIn(leaderboard, userId),
-    memberCount: members.length,
+    memberCount,
     longestStreak: longestStreak(dailyRows),
     continueItems,
     activity,
@@ -285,6 +285,6 @@ export async function loadProfileData(
     heatmap,
     activeDays,
     finished,
-    members: memberList,
+    members: [],
   };
 }

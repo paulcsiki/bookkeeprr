@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireAdmin } from '@/server/auth/require-admin';
-import { queryAuditEvents, type AuditEventRow } from '@/server/db/audit';
+import { queryAuditEvents, type AuditEventFilter, type AuditEventRow } from '@/server/db/audit';
+import { AUDIT_ERROR_PATTERNS } from '@/server/audit/patterns';
 import { listUsers } from '@/server/db/users';
 
 export const dynamic = 'force-dynamic';
@@ -23,7 +24,16 @@ const FilterEnum = z.enum(['all', 'writes', 'logins', 'errors']);
 
 const QuerySchema = z.object({
   filter: FilterEnum.default('all'),
-  cursor: z.coerce.number().int().min(0).optional(),
+  action: z.string().min(1).max(200).optional(),
+  /**
+   * Opaque paging cursor: `k:<timestampMs>:<id>` (the last row of the previous
+   * page; keyset, so events written meanwhile never shift the next page), or a
+   * plain non-negative integer (the offset cursor older builds were given).
+   */
+  cursor: z
+    .string()
+    .regex(/^(\d{1,9}|k:\d{1,15}:\d{1,15})$/)
+    .optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
@@ -86,21 +96,39 @@ export async function GET(req: Request): Promise<NextResponse> {
   if (!parsed.success) {
     return NextResponse.json({ message: 'Invalid query parameters' }, { status: 400 });
   }
-  const { filter, cursor, limit } = parsed.data;
-  const offset = cursor ?? 0;
+  const { filter, cursor, limit, action } = parsed.data;
+  let offset = 0;
+  let before: { timestamp: Date; id: number } | undefined;
+  if (cursor !== undefined) {
+    const keyset = /^k:(\d+):(\d+)$/.exec(cursor);
+    if (keyset !== null) {
+      before = { timestamp: new Date(Number(keyset[1])), id: Number(keyset[2]) };
+    } else {
+      offset = Number(cursor);
+    }
+  }
 
-  // Map the mobile filter onto the audit query. `logins` and `errors` scope by
-  // action; `writes` and `all` are unfiltered server-side and reduced below.
-  const queryFilter =
-    filter === 'logins' ? { actionPrefix: 'auth.' } : {};
+  // Every filter runs in SQL so `total`, `hasMore` and the cursor describe the
+  // filtered set (a page of non-matching events never hides older matches).
+  const queryFilter: AuditEventFilter = {
+    ...(action !== undefined ? { action } : {}),
+    ...(filter === 'logins' ? { actionPrefix: 'auth.' } : {}),
+    ...(filter === 'errors' ? { actionContains: AUDIT_ERROR_PATTERNS } : {}),
+    // Same rule as `deriveVerb`: logins and logouts are not writes.
+    ...(filter === 'writes' ? { actionNotContains: ['login', 'logout'] } : {}),
+  };
 
-  const { rows, total } = await queryAuditEvents(queryFilter, { limit: limit + 1, offset });
+  const { rows, total } = await queryAuditEvents(queryFilter, {
+    limit: limit + 1,
+    offset,
+    ...(before !== undefined ? { before } : {}),
+  });
 
   // Resolve actor roles in one pass.
   const users = await listUsers();
   const roleById = new Map(users.map((u) => [u.id, u.role]));
 
-  let mapped = rows.map((row) => {
+  const mapped = rows.map((row) => {
     const verb = deriveVerb(row.action);
     const actor =
       row.actorUserId !== null
@@ -121,16 +149,11 @@ export async function GET(req: Request): Promise<NextResponse> {
     };
   });
 
-  // Refine filters that depend on the derived verb.
-  if (filter === 'writes') {
-    mapped = mapped.filter((e) => e.verb === 'create' || e.verb === 'update' || e.verb === 'delete');
-  } else if (filter === 'errors') {
-    mapped = mapped.filter((e) => e.action.toLowerCase().includes('failure'));
-  }
-
   const hasMore = mapped.length > limit;
   const page = hasMore ? mapped.slice(0, limit) : mapped;
-  const nextCursor = hasMore ? String(offset + limit) : undefined;
+  const last = page[page.length - 1];
+  const nextCursor =
+    hasMore && last !== undefined ? `k:${Date.parse(last.occurredAt)}:${last.id}` : undefined;
 
   return NextResponse.json({
     rows: page,

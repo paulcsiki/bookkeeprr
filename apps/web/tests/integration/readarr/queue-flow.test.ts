@@ -14,7 +14,8 @@ beforeEach(async () => {
 afterEach(() => h.cleanup());
 
 async function makeDownload(opts: {
-  status: 'queued' | 'downloading' | 'completed' | 'importing' | 'imported' | 'failed' | 'superseded';
+  status:
+    'queued' | 'downloading' | 'completed' | 'importing' | 'imported' | 'failed' | 'superseded';
   error?: string;
 }): Promise<{ downloadId: number; seriesId: number }> {
   const seriesId = await insertSeries({
@@ -37,7 +38,8 @@ async function makeDownload(opts: {
   });
   const downloadId = await insertDownload({
     releaseId,
-    qbtHash: `hash-${Date.now()}-${Math.random()}`,
+    client: 'qbittorrent',
+    clientRef: `hash-${Date.now()}-${Math.random()}`,
     status: opts.status,
   });
   if (opts.error !== undefined) {

@@ -16,8 +16,9 @@ appId: com.bookkeeprr.app
 #   3. Metro bundling with EXPO_PUBLIC_MOBILE_E2E=1 + _REAL_SERVER=1 +
 #      _AUTOAUTH=1 (same bundle as connected-real-server.yaml).
 #
-# The grid-card-1 / vol-1 testIDs assume a FRESH e2e DB: the readable seed is
-# the only series, so it gets series id 1 / volume id 1.
+# The book-series-row-1 / owned-book-1 testIDs (and fileId 1) assume a FRESH e2e DB:
+# the readable seed gets series id 1 / volume id 1, and seedBookSeries makes
+# series 1 a member of book series 1.
 #
 # Run with the URL injected as a Maestro param:
 #   maestro test -e BOOKKEEPRR_E2E_SERVER_URL=http://localhost:3000 \
@@ -31,23 +32,39 @@ env:
 # double-launching crashes Android and flakes iOS). Ends on the library grid.
 - runFlow: { file: ../onboarding/connected-real-server.yaml }
 
-# Open the seeded ebook series. The grid is fetched from the live /api/series,
-# so give the first card a moment to render.
-- extendedWaitUntil:
-    visible: { id: 'grid-card-1' }
+# Open the seeded ebook series. 'Seed Ebook' (series 1) is a member of the
+# seeded book series, so the library collapses it into book-series-row-1
+# instead of a grid card (no grid-card-1 exists). Reach it the way the
+# book-series flow does: row -> detail -> owned book -> SeriesOverview. The
+# live /api/book-series calls need a moment to resolve.
+# Android screens are shorter and an "Update available" banner can push the
+# row down: dismiss the banner and scroll the row into view.
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- scrollUntilVisible:
+    element: { id: 'book-series-row-1' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'book-series-row-1' }
+- scrollUntilVisible:
+    element: { id: 'owned-book-1' }
     timeout: 15000
-- tapOn: { id: 'grid-card-1' }
-- assertVisible: { id: 'screen-series-overview' }
-
-# Volumes tab → tap-to-read volume 1 (owned volumes carry libraryFileId, so
-# the row is a Pressable that opens the Reader route by fileId).
-- assertVisible: { id: 'btn-volumes' }
-- tapOn: { id: 'btn-volumes' }
-- assertVisible: { id: 'screen-series-volumes' }
+    centerElement: true
+- tapOn: { id: 'owned-book-1' }
 - extendedWaitUntil:
-    visible: { id: 'vol-1' }
+    visible: { id: 'screen-series-overview' }
+    timeout: 15000
+
+# 'Seed Ebook' has a single volume, so SeriesOverview renders the single-item
+# detail: no Volumes tab. Its primary CTA ("Read now") opens the Reader on the
+# first owned volume by fileId. (The label is "Continue reading" instead if
+# an earlier attempt in this job left progress; either opens the Reader.)
+- scrollUntilVisible:
+    element: { id: 'btn-primary-action' }
     timeout: 10000
-- tapOn: { id: 'vol-1' }
+    centerElement: true
+- tapOn: { id: 'btn-primary-action' }
 
 # The manifest (/api/reader/manifest?fileId=1) resolves the .epub → the text
 # reader mounts: reader surface + WebView host + chrome. First render fetches
@@ -61,15 +78,65 @@ env:
 - assertNotVisible: { id: 'reader-error' }
 
 # The real assertion this job exists for: the chapter document rendered
-# through the native WebView network stack. "Chapter One" is the <h1> of the
-# fixture epub's first spine item (tests/fixtures/reader/make-fixtures.mjs);
-# WKWebView exposes rendered text to the accessibility tree Maestro reads.
-# (The progress rail says "Chapter 1 / 2" — distinct string, no collision.)
+# through the native WebView network stack. The sentence is the first
+# paragraph of the fixture epub's first spine item
+# (apps/web/tests/fixtures/reader/make-fixtures.mjs); the WebView exposes
+# rendered text to the accessibility tree Maestro reads. (The chapter title
+# also appears in the chrome, so it is not the signal.)
 - extendedWaitUntil:
-    visible: 'Chapter One'
+    visible: '(The first page opened with a quiet promise of adventure|The second chapter drew the journey gently toward its close).'
     timeout: 20000
 
-# Leave the reader — back lands on the volumes list, proving the chrome's
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: reader-text-chrome
+
+# Contents lists the EPUB TOC; picking Chapter Two loads it (the subtitle and
+# rail name the chapter).
+- tapOn: { id: 'reader-toc-btn' }
+- extendedWaitUntil:
+    visible: { id: 'reader-toc-item-1' }
+    timeout: 10000
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: reader-text-contents
+- tapOn: { id: 'reader-toc-item-1' }
+- extendedWaitUntil:
+    visible: 'The second chapter drew the journey gently toward its close.'
+    timeout: 15000
+- assertVisible: { id: 'reader-subtitle', text: 'Chapter Two' }
+
+# Display: Match system, swatches, text size / line spacing / page flow.
+- tapOn: { id: 'reader-settings-btn' }
+- extendedWaitUntil:
+    visible: { id: 'reader-font-size' }
+    timeout: 10000
+- assertVisible: { id: 'reader-flow-pages' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: reader-text-display
+# The five font chips: each applies in the open chapter (the text stays on
+# screen); Book is put back last.
+- scrollUntilVisible:
+    element: { id: 'reader-font-dyslexic' }
+    centerElement: true
+- tapOn: { id: 'reader-font-serif' }
+- tapOn: { id: 'reader-font-sans' }
+- tapOn: { id: 'reader-font-mono' }
+- tapOn: { id: 'reader-font-dyslexic' }
+- assertVisible: { id: 'reader-font-dyslexic', selected: true }
+- tapOn: { id: 'reader-font-book' }
+- assertVisible: { id: 'reader-font-book', selected: true }
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'sheet-close' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- waitForAnimationToEnd: { timeout: 3000 }
+
+# Leave the reader: back lands on the series overview, proving the chrome's
 # back button is wired and navigation state survived the reader.
 - tapOn: { id: 'reader-back' }
-- assertVisible: { id: 'screen-series-volumes' }
+- assertVisible: { id: 'screen-series-overview' }

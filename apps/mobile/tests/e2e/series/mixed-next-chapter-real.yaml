@@ -1,0 +1,68 @@
+appId: com.bookkeeprr.app
+# Manga pages turn right to left: the next page is a tap on the LEFT edge.
+# Harness real-server flow: a manga with a volume and loose chapter files.
+# After the only volume is finished, the series Read opens the next chapter
+# (chapter 2), not the finished volume again.
+# Seed: series 9 'Seed Mixed': volume id 9 (#1, holds chapter 1) owned as
+# file 10; chapters 2, 3 loose, owned as chapter files 11, 12 (3-page CBZs).
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- scrollUntilVisible:
+    element: { id: 'grid-card-9' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-9' }
+- extendedWaitUntil:
+    visible: { id: 'btn-primary-action' }
+    timeout: 15000
+# Fresh seed: Read starts at the volume. (A retry inherits the finished
+# volume from the failed attempt and stops here, rather than passing without
+# checking the switch.)
+- assertVisible: '.*Vol\. 1.*'
+- takeScreenshot: mixed-01-detail
+
+# Read volume 1 to the end.
+- tapOn: { id: 'btn-primary-action' }
+- extendedWaitUntil:
+    visible: { id: 'reader-comics' }
+    timeout: 20000
+- extendedWaitUntil:
+    visible: 'Page . of 3'
+    timeout: 20000
+- repeat:
+    while:
+      notVisible: { id: 'reader-finished' }
+    times: 5
+    commands:
+      - tapOn: { id: 'reader-tap-overlay', point: '10%,50%' }
+      - waitForAnimationToEnd: { timeout: 2000 }
+- extendedWaitUntil:
+    visible: { id: 'reader-finished' }
+    timeout: 10000
+- takeScreenshot: mixed-02-finished
+- tapOn: { id: 'reader-finished-back' }
+
+# Read now points at chapter 2.
+- extendedWaitUntil:
+    visible: '.*Ch\. 2.*'
+    timeout: 15000
+- takeScreenshot: mixed-03-next-chapter-cta
+- tapOn: { id: 'btn-primary-action' }
+- extendedWaitUntil:
+    visible: { id: 'reader-comics' }
+    timeout: 20000
+- extendedWaitUntil:
+    visible: 'Page 1 of 3'
+    timeout: 20000
+- assertNotVisible: { id: 'reader-error' }
+# A reopened finished volume would show the restart toast instead.
+- assertNotVisible: { id: 'reader-restart-toast' }
+- takeScreenshot: mixed-04-chapter2-open
+- tapOn: { id: 'reader-back' }

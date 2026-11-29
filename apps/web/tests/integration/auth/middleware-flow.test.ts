@@ -120,6 +120,19 @@ describe('middleware authentication when users exist', () => {
     expect((await middleware(req('/api/mobile/exchange'))).status).not.toBe(401);
   });
 
+  it('allows the native mobile sign-in endpoints without auth', async () => {
+    for (const path of [
+      '/api/mobile/auth/login',
+      '/api/mobile/auth/login/totp',
+      '/api/mobile/auth/change-password',
+      '/api/mobile/auth/register-first-admin',
+    ]) {
+      expect((await middleware(req(path))).status, path).not.toBe(401);
+    }
+    // The admin-only summary under the same prefix stays gated.
+    expect((await middleware(req('/api/mobile/auth/config'))).status).toBe(401);
+  });
+
   it('still requires auth for token-bearing mobile endpoints', async () => {
     expect((await middleware(req('/api/mobile/push/register'))).status).toBe(401);
   });
@@ -169,5 +182,75 @@ describe('middleware authentication when users exist', () => {
   it('still allows /api/health unauthenticated', async () => {
     const r = await middleware(req('/api/health'));
     expect(r.status).not.toBe(401);
+  });
+});
+
+describe('middleware: temporary-password sessions are confined to the password change', () => {
+  let token: string;
+  let userId: number;
+  beforeEach(async () => {
+    await insertUser({
+      username: 'alice',
+      passwordHash: await hashPassword('password123'),
+      role: 'admin',
+      mustChangePassword: false,
+    });
+    await firstRunCompleteSetting.set(true);
+    const u = await insertUser({
+      username: 'temp',
+      passwordHash: 'h',
+      role: 'user',
+      mustChangePassword: true,
+    });
+    userId = u.id;
+    token = (await createSession({ userId: u.id, userAgent: null, ipAddress: null })).token;
+  });
+
+  it.each([
+    '/api/series',
+    '/api/mobile/pair-code',
+    '/api/auth/me/api-keys',
+    '/api/auth/me/profile',
+    '/api/auth/sessions',
+    '/api/first-run/media-root',
+    '/api/auth/oidc/config',
+    '/api/auth/oidc/test',
+    '/api/auth/forward-auth/config',
+    '/api/auth/forward-auth/validate',
+  ])('refuses %s with 403 must_change_password', async (path) => {
+    const r = await middleware(req(path, {}, { bookkeeprr_session: token }));
+    expect(r.status).toBe(403);
+    expect(await r.json()).toEqual({ message: 'must_change_password' });
+  });
+
+  it.each([
+    '/api/auth/change-password',
+    '/api/auth/logout',
+    '/api/auth/me',
+    '/api/auth/login',
+    '/api/auth/login/totp',
+    '/api/auth/oidc/start',
+    '/api/auth/oidc/callback',
+    '/api/auth/oidc/info',
+    '/api/health',
+  ])('still lets %s through', async (path) => {
+    const r = await middleware(req(path, {}, { bookkeeprr_session: token }));
+    expect(r.status).not.toBe(403);
+    expect(r.status).not.toBe(401);
+  });
+
+  it('lets the same user through once the password is changed', async () => {
+    const { updateUser } = await import('@/server/db/users');
+    await updateUser(userId, { mustChangePassword: false });
+    const r = await middleware(req('/api/series', {}, { bookkeeprr_session: token }));
+    expect(r.status).not.toBe(403);
+    const r2 = await middleware(req('/api/auth/me/api-keys', {}, { bookkeeprr_session: token }));
+    expect(r2.status).not.toBe(403);
+  });
+
+  it('does not gate the system X-Api-Key actor', async () => {
+    await apiKeySetting.set({ key: 'k', createdAt: '2026-05-24T00:00:00Z' });
+    const r = await middleware(req('/api/series', { 'x-api-key': 'k' }));
+    expect(r.status).not.toBe(403);
   });
 });

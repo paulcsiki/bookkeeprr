@@ -1,9 +1,12 @@
 import { NextResponse } from 'next/server';
-import { qbtConnectionSetting, QbtConnectionSchema } from '@/server/db/settings/qbt';
+import { zodErrorMessage } from '@/server/util/zod-error';
+import { qbtConnectionSetting } from '@/server/db/settings/qbt';
+import { QbtConnectionPutBody } from '@/server/openapi/schemas/settings';
+import { resolveSecret, sameQbtEndpoint } from '@/server/torrent-clients/secrets';
 import { requireAdmin } from '@/server/auth/require-admin';
 import { recordAuditEvent } from '@/server/audit/record';
 import { shallowDiff } from '@/server/audit/diff';
-import { extractProxyIp, extractClientIp } from '@/server/auth/forward-auth/peer';
+import { extractPeerIp, extractClientIp } from '@/server/auth/forward-auth/peer';
 
 export async function GET(): Promise<Response> {
   const v = await qbtConnectionSetting.get();
@@ -26,15 +29,19 @@ export async function PUT(req: Request): Promise<Response> {
   } catch {
     return NextResponse.json({ error: 'bad json' }, { status: 400 });
   }
-  const parsed = QbtConnectionSchema.safeParse(body);
+  const parsed = QbtConnectionPutBody.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.message }, { status: 400 });
+    return NextResponse.json({ error: zodErrorMessage(parsed.error) }, { status: 400 });
   }
   const before = await qbtConnectionSetting.get();
-  // Retain existing password if submitted blank.
-  if (parsed.data.password === '') {
-    parsed.data.password = before.password;
-  }
+  // Blank/masked password keeps the stored one only for an unchanged endpoint;
+  // otherwise it clears (same rule as PUT /api/settings/torrent-client).
+  const r = resolveSecret(
+    parsed.data.password,
+    before.password,
+    sameQbtEndpoint(parsed.data, before),
+  );
+  parsed.data.password = 'password' in r ? r.password : '';
   await qbtConnectionSetting.set(parsed.data);
   await recordAuditEvent({
     actor: { kind: 'user', userId: ctx.user.id, username: ctx.user.username },
@@ -47,7 +54,7 @@ export async function PUT(req: Request): Promise<Response> {
       ),
     },
     context: {
-      peerIp: extractProxyIp(req),
+      peerIp: extractPeerIp(req),
       clientIp: extractClientIp(req),
       userAgent: req.headers.get('user-agent'),
     },

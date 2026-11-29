@@ -13,14 +13,10 @@
  */
 
 import { READER_THEME_KEYS, type ReaderThemeKey } from './reader-theme';
-import {
-  FONT_SIZE_MAX,
-  FONT_SIZE_MIN,
-  LINE_H_MAX,
-  LINE_H_MIN,
-} from './text-settings';
+import { FONT_SIZE_MAX, FONT_SIZE_MIN, LINE_H_MAX, LINE_H_MIN } from './text-settings';
 import type {
   ReaderDir,
+  ReaderFit,
   ReaderFontKey,
   ReaderPageMode,
   ReaderSpread,
@@ -54,6 +50,10 @@ export interface PersistedReaderSettings {
   spread?: ReaderSpread;
   /** Comics reader: page-turn direction (rtl / ltr). */
   dir?: ReaderDir;
+  /** Comics reader: fit the page to the screen height or width. */
+  fit?: ReaderFit;
+  /** Comics reader: in a two-page spread, show the cover on its own. */
+  coverAlone?: boolean;
   /** Audio reader: playback rate, clamped to [0.5, 3]. */
   rate?: number;
   /** Audio reader: auto-scroll the chapter list while playing. */
@@ -68,10 +68,11 @@ export const SAVE_DEBOUNCE_MS = 500;
 export const RATE_MIN = 0.5;
 export const RATE_MAX = 3;
 
-const FONT_KEYS: readonly string[] = ['serif', 'sans', 'mono', 'dys'];
+const FONT_KEYS: readonly string[] = ['book', 'serif', 'sans', 'mono', 'dys'];
 const PAGE_MODES: readonly string[] = ['paged', 'scroll'];
 const SPREADS: readonly string[] = ['single', 'double', 'webtoon'];
 const DIRS: readonly string[] = ['rtl', 'ltr'];
+const FITS: readonly string[] = ['height', 'width'];
 
 function storageKey(kind: ReaderSettingsKind): string {
   return `${STORAGE_PREFIX}${kind}`;
@@ -125,6 +126,10 @@ export function sanitizeReaderSettings(raw: unknown): PersistedReaderSettings {
   if (typeof r.dir === 'string' && DIRS.includes(r.dir)) {
     out.dir = r.dir as ReaderDir;
   }
+  if (typeof r.fit === 'string' && FITS.includes(r.fit)) {
+    out.fit = r.fit as ReaderFit;
+  }
+  if (typeof r.coverAlone === 'boolean') out.coverAlone = r.coverAlone;
 
   const rate = finite(r.rate);
   if (rate !== undefined) out.rate = clamp(rate, RATE_MIN, RATE_MAX);
@@ -167,10 +172,7 @@ const pending = new Map<
 >();
 
 /** Persist a patch immediately (discrete picks: theme, font, spread, rate…). */
-export function saveReaderSettings(
-  kind: ReaderSettingsKind,
-  patch: PersistedReaderSettings,
-): void {
+export function saveReaderSettings(kind: ReaderSettingsKind, patch: PersistedReaderSettings): void {
   const p = pending.get(kind);
   if (p) {
     clearTimeout(p.timer);

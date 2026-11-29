@@ -26,13 +26,7 @@ export function LogoMark({ size = 28, className, variant = 'default' }: Props): 
       className={cn(className)}
       style={{ color: isWhite ? 'var(--color-primary-foreground)' : 'var(--color-primary)' }}
     >
-      <circle
-        cx="32"
-        cy="32"
-        r="30"
-        fill="currentColor"
-        fillOpacity={isWhite ? 0.16 : 1}
-      />
+      <circle cx="32" cy="32" r="30" fill="currentColor" fillOpacity={isWhite ? 0.16 : 1} />
       <rect
         x="14"
         y="22.5"

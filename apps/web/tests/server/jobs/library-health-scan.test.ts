@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
 import { seedDb, type SeedHandle } from '../../integration/helpers/seed';
 import { getDb } from '@/server/db/client';
-import { libraryFiles, jobs } from '@/server/db/schema';
+import { auditEvents, libraryFiles, jobs } from '@/server/db/schema';
 import { insertRelease, getRelease } from '@/server/db/releases';
 import { getLibraryFile } from '@/server/db/library-files';
 import { enqueueJob, getJob, listJobsByKind } from '@/server/db/jobs';
@@ -14,10 +14,7 @@ import {
   libraryHealthScanDescriptor,
   type LibraryHealthScanResult,
 } from '@/server/jobs/kinds/library-health-scan';
-import {
-  libraryHealthScanDrainEntry,
-  libraryHealthScanWeeklyEntry,
-} from '@/server/jobs/scheduler';
+import { libraryHealthScanDrainEntry, libraryHealthScanWeeklyEntry } from '@/server/jobs/scheduler';
 import {
   __setSevenZipProbeForTest,
   __resetSevenZipProbeForTest,
@@ -121,10 +118,7 @@ afterEach(() => {
   h.cleanup();
 });
 
-async function seedFile(
-  path: string,
-  sourceReleaseId: number | null,
-): Promise<number> {
+async function seedFile(path: string, sourceReleaseId: number | null): Promise<number> {
   const [row] = await getDb()
     .insert(libraryFiles)
     .values({
@@ -220,6 +214,93 @@ describe('library_health_scan job', () => {
     expect(requeued.length).toBe(1);
     const payload = JSON.parse(requeued[0]!.payloadJson) as { seriesId: number };
     expect(payload.seriesId).toBe(h.seriesId);
+  });
+
+  it('keeps a bad file the admin adopted in place (no source release) and reports it', async () => {
+    const badPath = join(comicsDir, 'mine.cbz');
+    writeFileSync(badPath, makeZip([{ name: 'readme.txt', data: Buffer.from('no images') }]));
+    const id = await seedFile(badPath, null);
+
+    const result = await runScan();
+
+    expect(result).toMatchObject({ bad: 1, deleted: 0, flagged: 1, seriesRequeued: 0 });
+    expect(result.flaggedPaths).toEqual([badPath]);
+    expect(await getLibraryFile(id)).not.toBeNull();
+    expect(existsSync(badPath)).toBe(true);
+
+    // A second scan still reports the file but does not audit it again.
+    const again = await runScan();
+    expect(again.flaggedPaths).toEqual([badPath]);
+    const events = await getDb()
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.targetId, String(id)));
+    expect(events.filter((e) => e.action === 'library.bad_content')).toHaveLength(1);
+  });
+
+  it('a missing file under an available root drops the orphan row but never rejects its release', async () => {
+    const goodPath = join(comicsDir, 'good.cbz');
+    copyFileSync(SAMPLE_CBZ, goodPath);
+    await seedFile(goodPath, null);
+    const relId = await insertRelease({
+      seriesId: h.seriesId,
+      indexerId: h.indexerId,
+      indexerGuid: 'g-missing-scan',
+      title: 'Fine Release [Group]',
+      link: 'magnet:?xt=urn:btih:missingscan',
+      targetKind: 'volume',
+      targetLow: 1,
+      targetHigh: 1,
+      groupName: 'Group',
+      language: 'en',
+      sizeBytes: 100,
+      seeders: 1,
+      leechers: 0,
+      publishedAt: new Date(),
+      score: 10,
+    });
+    const goneId = await seedFile(join(comicsDir, 'moved-away.cbz'), relId);
+
+    const result = await runScan();
+    expect(result).toMatchObject({ bad: 0, deleted: 0, missing: 1, seriesRequeued: 1 });
+    expect(await getLibraryFile(goneId)).toBeNull();
+    const rel = await getRelease(relId);
+    expect(rel?.rejectedAt ?? null).toBeNull();
+  });
+
+  it('never touches rows whose library root is unavailable (unmounted share)', async () => {
+    // The comics root exists but is empty, as an unmounted mount point would be.
+    const ids: number[] = [];
+    for (let i = 1; i <= 3; i++) ids.push(await seedFile(join(comicsDir, `v${i}.cbz`), null));
+
+    const result = await runScan();
+    expect(result.deleted).toBe(0);
+    expect(result.missing).toBe(0);
+    expect(result.inconclusive).toBe(3);
+    expect(result.seriesRequeued).toBe(0);
+    for (const id of ids) expect(await getLibraryFile(id)).not.toBeNull();
+
+    // A root that does not exist at all behaves the same.
+    rmSync(comicsDir, { recursive: true, force: true });
+    const again = await runScan();
+    expect(again.deleted).toBe(0);
+    expect(again.missing).toBe(0);
+    for (const id of ids) expect(await getLibraryFile(id)).not.toBeNull();
+  });
+
+  it('aborts missing-file cleanup when a large share of the library is missing', async () => {
+    const goodPath = join(comicsDir, 'good.cbz');
+    copyFileSync(SAMPLE_CBZ, goodPath);
+    await seedFile(goodPath, null);
+    const ids: number[] = [];
+    for (let i = 1; i <= 8; i++) ids.push(await seedFile(join(comicsDir, `gone${i}.cbz`), null));
+
+    const result = await runScan();
+    expect(result.missing).toBe(0);
+    expect(result.inconclusive).toBe(8);
+    expect(result.seriesRequeued).toBe(0);
+    expect(result.errors.join(' ')).toMatch(/missing/);
+    for (const id of ids) expect(await getLibraryFile(id)).not.toBeNull();
   });
 
   it('is a no-op (zero counts) on an empty library', async () => {

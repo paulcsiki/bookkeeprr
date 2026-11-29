@@ -6,6 +6,7 @@ import { insertVolume, listVolumesBySeries } from '@/server/db/volumes';
 import { logger } from '@/server/logger';
 import type { JobKindDescriptor } from '../types';
 import { DEFAULT_TIMEOUT_MS } from '../types';
+import { settleFutureFloor } from '@/server/series/future-floor';
 
 /** Maps a NovelUpdates `statusInCoo` string onto our series status enum. */
 function nuStatus(raw: string | null): 'releasing' | 'finished' | 'hiatus' | 'cancelled' | null {
@@ -57,6 +58,17 @@ export const metadataHydrateDescriptor: JobKindDescriptor<
         }
         return { volumesAdded: 0 };
       }
+      // MangaDex-anchored (or title-only) manga: there is no AniList record to
+      // read, so hand off to the MangaDex jobs, which resolve the series by its
+      // stored mangadexId (or a validated title match), create volume rows,
+      // sync chapters and settle the future floor.
+      if (series.contentType === 'manga') {
+        const { enqueueJob } = await import('@/server/db/jobs');
+        await enqueueJob('mangadex_volume_hydrate', { seriesId: series.id });
+        await enqueueJob('mangadex_chapter_sync', { seriesId: series.id });
+        log.info({ seriesId: series.id }, 'no anilistId; chained MangaDex hydrate');
+        return { volumesAdded: 0 };
+      }
       log.warn({ seriesId: series.id }, 'series has no anilistId; skipping hydrate');
       return { volumesAdded: 0 };
     }
@@ -88,11 +100,17 @@ export const metadataHydrateDescriptor: JobKindDescriptor<
 
     log.info({ seriesId: series.id, volumesAdded: added }, 'hydrate complete');
 
-    // Chain: trigger chapter sync + per-volume hydrate after hydrate succeeds
-    const { enqueueJob } = await import('@/server/db/jobs');
-    await enqueueJob('mangadex_chapter_sync', { seriesId: series.id });
-    await enqueueJob('mangadex_volume_hydrate', { seriesId: series.id });
+    // Chain: trigger chapter sync + per-volume hydrate after hydrate succeeds.
+    // MangaDex only catalogs comics, so this is manga-only: for a light novel a
+    // title lookup would resolve the manga adaptation and copy its chapters and
+    // volume art onto the novel.
+    if (series.contentType === 'manga') {
+      const { enqueueJob } = await import('@/server/db/jobs');
+      await enqueueJob('mangadex_chapter_sync', { seriesId: series.id });
+      await enqueueJob('mangadex_volume_hydrate', { seriesId: series.id });
+    }
 
+    await settleFutureFloor(series.id, jobId);
     return { volumesAdded: added };
   },
 };

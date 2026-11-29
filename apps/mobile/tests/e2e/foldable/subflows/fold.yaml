@@ -1,0 +1,7 @@
+appId: com.bookkeeprr.app
+# Moves the emulated foldable to 'fold' (harness --foldable) and lets the window
+# resize and the layout settle (the content eases back over 460 ms).
+---
+- runScript: { file: ../scripts/fold.js, env: { POSTURE: 'fold' } }
+- waitForAnimationToEnd: { timeout: 5000 }
+- waitForAnimationToEnd: { timeout: 3000 }

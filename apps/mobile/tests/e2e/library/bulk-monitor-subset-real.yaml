@@ -1,0 +1,58 @@
+appId: com.bookkeeprr.app
+# Harness-only (needs E2E_SEED_BULK=<n>, run via --flows). Android phone: bulk
+# Monitor on a small subset of the large Library (three cards at the top; every
+# bulk series starts monitored), the toast counts them, then Monitor again
+# restores them so the seed is unchanged. iOS has no selection mode.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+onFlowStart:
+  - setOrientation: PORTRAIT
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil:
+    visible: { id: 'screen-library-grid' }
+    timeout: 30000
+- extendedWaitUntil:
+    visible: { id: 'grid-card-.*' }
+    timeout: 60000
+# Title sort so cards read "Alpha Bulk 0001..." from the top.
+- tapOn: { id: 'btn-filter' }
+- extendedWaitUntil:
+    visible: { id: 'filter-sort-title:asc' }
+    timeout: 10000
+- tapOn: { id: 'filter-sort-title:asc' }
+- scrollUntilVisible:
+    element: { id: 'btn-filter-apply' }
+    centerElement: true
+- tapOn: { id: 'btn-filter-apply' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- assertVisible: '.*Alpha Bulk 0001.*'
+- takeScreenshot: bulk-sel-01-before-refresh
+
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - longPressOn: '.*Alpha Bulk 0001.*'
+      - tapOn: '.*Alpha Bulk 0002.*'
+      - tapOn: '.*Alpha Bulk 0003.*'
+      - assertVisible: { id: 'selection-bar-count', text: '3 selected' }
+      - tapOn: { id: 'selection-monitor' }
+      - extendedWaitUntil:
+          visible: '.*Stopped monitoring 3 series.*'
+          timeout: 15000
+      - takeScreenshot: bulk-mon-01-monitor-off
+      - longPressOn: '.*Alpha Bulk 0001.*'
+      - tapOn: '.*Alpha Bulk 0002.*'
+      - tapOn: '.*Alpha Bulk 0003.*'
+      - tapOn: { id: 'selection-monitor' }
+      - extendedWaitUntil:
+          visible: '.*Monitoring 3 series.*'
+          timeout: 15000
+      - takeScreenshot: bulk-mon-02-monitor-restored

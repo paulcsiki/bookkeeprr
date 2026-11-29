@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { authenticateRequest } from '@/server/auth/session-middleware';
-import { listSessionsForUser } from '@/server/db/sessions';
+import { hashSessionToken, listSessionsForUser } from '@/server/db/sessions';
 import { readSessionCookie } from '@/server/auth/session-cookie';
 
 export const dynamic = 'force-dynamic';
@@ -16,15 +16,17 @@ export async function GET(req: Request): Promise<NextResponse> {
   // `current` is only meaningful for cookie callers — a mobile bearer caller
   // has no current WEB session, so nothing is marked current.
   const cookieToken = readSessionCookie(req);
+  const cookieHash = cookieToken === null ? null : hashSessionToken(cookieToken);
 
   const rows = await listSessionsForUser(auth.actor.userId);
   const result = rows.map((s) => ({
+    // Sessions are stored by token hash; the id is a prefix of that hash.
     id: s.token.slice(0, 12),
     createdAt: s.createdAt.toISOString(),
     lastSeenAt: s.lastSeenAt.toISOString(),
     userAgent: s.userAgent ?? null,
     ipAddress: s.ipAddress ?? null,
-    current: cookieToken !== null && s.token === cookieToken,
+    current: cookieHash !== null && s.token === cookieHash,
   }));
 
   return NextResponse.json({ sessions: result });

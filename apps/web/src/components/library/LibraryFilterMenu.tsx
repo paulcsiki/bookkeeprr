@@ -61,7 +61,6 @@ type Props = {
  * Each group is single-select. The popover STAYS OPEN across selections so
  * multiple facets can be set in one pass. Tints primary when any facet is
  * active and shows a count badge of the number of active facets.
- * Source: docs/design/bookkeeprr-design-system.html lines 2493-2500, 6577-6612.
  */
 export function LibraryFilterMenu({
   facets,
@@ -133,7 +132,10 @@ export function LibraryFilterMenu({
   }
 
   return (
-    <div className={`filter-dd lib-filter-single${open ? ' open' : ''}${active ? ' active' : ''}`} ref={ref}>
+    <div
+      className={`filter-dd lib-filter-single${open ? ' open' : ''}${active ? ' active' : ''}`}
+      ref={ref}
+    >
       <button
         type="button"
         className="filter-trigger filter-icon-btn"

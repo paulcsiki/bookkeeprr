@@ -1,13 +1,10 @@
 import { useState } from 'react';
-import { View, Text, ScrollView, Pressable } from 'react-native';
+import { View, Text } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { ArrowLeft } from 'lucide-react-native';
-import { ScreenContainer } from '@/components/ScreenContainer';
-import { Button } from '@/components/Button';
-import { InlineAlert } from '@/components/InlineAlert';
+import { Badge, Banner, Button, Card, Lead, OfflineBanner, Screen } from '@/components/kit';
 import { useTokens } from '@/theme/ThemeProvider';
-import { text, fonts } from '@/theme/typography';
+import { text } from '@/theme/typography';
 import { useMe, useCloudSettings, useCloudDisconnect } from '@/api/hooks';
 import type { CloudSettings } from '@/api/schemas';
 import type { SettingsStackParamList } from '@/navigation/types';
@@ -17,24 +14,10 @@ import { SettingsOfflineState } from '@/features/settings/SettingsOfflineState';
 type DisconnectedNav = NativeStackNavigationProp<SettingsStackParamList, 'Cloud'>;
 
 function StatusBadge({ connected }: { connected: boolean }) {
-  const t = useTokens();
-  // SOLID badge — never translucent.
-  const bg = connected ? t.ok : t.surfaceMuted;
-  const fg = connected ? t.okFg : t.textMuted;
   return (
-    <View
-      style={{
-        backgroundColor: bg,
-        borderRadius: 6,
-        paddingHorizontal: 8,
-        paddingVertical: 3,
-        alignSelf: 'flex-start',
-      }}
-    >
-      <Text style={[text.monoSm, { color: fg, fontFamily: fonts.mono.medium, letterSpacing: 0.5 }]}>
-        {connected ? 'CONNECTED' : 'NOT CONNECTED'}
-      </Text>
-    </View>
+    <Badge testID="cloud-badge" tone={connected ? 'ok' : 'neutral'}>
+      {connected ? 'CONNECTED' : 'NOT CONNECTED'}
+    </Badge>
   );
 }
 
@@ -54,7 +37,13 @@ function Field({ label, value, mono }: { label: string; value: string; mono?: bo
   );
 }
 
-function ConnectedView({ config, onDisconnected }: { config: CloudSettings; onDisconnected: (devicesRemoved: number) => void }) {
+function ConnectedView({
+  config,
+  onDisconnected,
+}: {
+  config: CloudSettings;
+  onDisconnected: (devicesRemoved: number) => void;
+}) {
   const t = useTokens();
   const disconnect = useCloudDisconnect();
   const { gate, disabledProps } = useOnlineGate();
@@ -78,8 +67,7 @@ function ConnectedView({ config, onDisconnected }: { config: CloudSettings; onDi
   }
 
   return (
-    <View testID="cloud-status" style={{ gap: 16 }}>
-      <StatusBadge connected />
+    <Card testID="cloud-status" title="Cloud" action={<StatusBadge connected />}>
       {config.tenantId ? <Field label="Tenant ID" value={config.tenantId} mono /> : null}
       <Field label="Install UUID" value={config.installUuid} mono />
       <Field label="Cloud URL" value={config.cloudBaseUrl} mono />
@@ -93,7 +81,11 @@ function ConnectedView({ config, onDisconnected }: { config: CloudSettings; onDi
         <Field label="Accepted at" value={new Date(config.acceptedAt).toLocaleString()} />
       ) : null}
 
-      {err ? <InlineAlert tone="err" body={err} testID="cloud-disconnect-error" /> : null}
+      {err ? (
+        <Banner tone="err" testID="cloud-disconnect-error">
+          {err}
+        </Banner>
+      ) : null}
 
       {confirming ? (
         <Text style={[text.bodySm, { color: t.errFg }]}>Tap again to confirm disconnect</Text>
@@ -111,7 +103,7 @@ function ConnectedView({ config, onDisconnected }: { config: CloudSettings; onDi
         onPress={gate(onDisconnect)}
         disabled={disconnect.isPending || disabledProps.disabled}
       />
-    </View>
+    </Card>
   );
 }
 
@@ -126,24 +118,18 @@ function DisconnectedView({
   const { gate, disabledProps } = useOnlineGate();
 
   return (
-    <View testID="cloud-status" style={{ gap: 16 }}>
-      <StatusBadge connected={false} />
+    <Card testID="cloud-status" title="Cloud" action={<StatusBadge connected={false} />}>
       {devicesRemoved != null ? (
-        <InlineAlert
-          tone="info"
-          body={`Disconnected. ${devicesRemoved} push device${devicesRemoved === 1 ? '' : 's'} removed.`}
-          testID="cloud-disconnect-result"
-        />
+        <Banner tone="info" testID="cloud-disconnect-result">
+          {`Disconnected. ${devicesRemoved} push device${devicesRemoved === 1 ? '' : 's'} removed.`}
+        </Banner>
       ) : null}
       <Field label="Cloud URL" value={config.cloudBaseUrl} mono />
       <Field label="Install UUID" value={config.installUuid} mono />
       {config.lastRegisterError ? (
-        <InlineAlert
-          tone="err"
-          title="Last registration error"
-          body={config.lastRegisterError}
-          testID="cloud-register-error"
-        />
+        <Banner tone="err" title="Last registration error" testID="cloud-register-error">
+          {config.lastRegisterError}
+        </Banner>
       ) : null}
       <Button
         testID="cloud-connect"
@@ -151,7 +137,7 @@ function DisconnectedView({
         onPress={gate(() => nav.navigate('CloudConnect'))}
         disabled={disabledProps.disabled}
       />
-    </View>
+    </Card>
   );
 }
 
@@ -172,56 +158,51 @@ function CloudAdminView() {
   }
   if (q.isError) {
     return (
-      <View style={{ paddingTop: 8 }}>
-        <InlineAlert tone="err" body="Couldn't load cloud settings." testID="cloud-load-error" />
-      </View>
+      <Banner tone="err" testID="cloud-load-error">
+        Couldn&apos;t load cloud settings.
+      </Banner>
     );
   }
 
-  return (
-    <ScrollView contentContainerStyle={{ paddingBottom: 40, paddingHorizontal: 4 }}>
-      {config.enabled ? (
-        <ConnectedView config={config} onDisconnected={setDevicesRemoved} />
-      ) : (
-        <DisconnectedView config={config} devicesRemoved={devicesRemoved} />
-      )}
-    </ScrollView>
+  return config.enabled ? (
+    <ConnectedView config={config} onDisconnected={setDevicesRemoved} />
+  ) : (
+    <DisconnectedView config={config} devicesRemoved={devicesRemoved} />
   );
 }
 
 export default function Cloud() {
-  const t = useTokens();
   const navigation = useNavigation();
   const me = useMe();
+  const online = useIsOnline();
   const isAdmin = me.data?.role === 'admin';
 
   return (
-    <ScreenContainer testID="screen-cloud">
-      <View
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          paddingTop: 16,
-          paddingBottom: 12,
-          gap: 10,
-        }}
-      >
-        <Pressable testID="btn-back-cloud" onPress={() => navigation.goBack()} hitSlop={8}>
-          <ArrowLeft size={22} color={t.text} strokeWidth={1.75} />
-        </Pressable>
-        <Text style={[text.displayMd, { flex: 1, color: t.text }]}>Cloud Connection</Text>
-      </View>
+    <Screen
+      testID="screen-cloud"
+      title="Cloud connection"
+      back={{ label: 'Settings', onPress: () => navigation.goBack() }}
+      banner={
+        isAdmin && !online ? (
+          <OfflineBanner message="Cloud connection opens again when you reconnect." />
+        ) : undefined
+      }
+    >
       {me.data !== undefined && !isAdmin ? (
-        <View style={{ paddingHorizontal: 4, paddingTop: 8 }}>
-          <InlineAlert
-            tone="info"
-            body="Cloud connection requires an administrator account."
-            testID="cloud-readonly-note"
-          />
-        </View>
+        <Banner tone="info" testID="cloud-readonly-note">
+          Cloud connection requires an administrator account.
+        </Banner>
       ) : isAdmin ? (
-        <CloudAdminView />
+        <>
+          <Lead>
+            Connecting registers this installation with bookkeeprr cloud for push notifications and
+            remote device features.
+          </Lead>
+          <View style={{ marginTop: 16 }}>
+            <CloudAdminView />
+          </View>
+        </>
       ) : null}
-    </ScreenContainer>
+    </Screen>
   );
 }

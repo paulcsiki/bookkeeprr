@@ -155,3 +155,117 @@ it('gracefully skips a libraryRoot that does not exist', async () => {
   const items = await scanLibraryRootsForImport();
   expect(items.filter((i) => i.contentType === 'ebook')).toHaveLength(0);
 });
+
+it('groups an Author/Title audiobook layout into one item per book', async () => {
+  for (const title of ['Project Hail Mary', 'The Martian']) {
+    const d = join(bookDir, 'Andy Weir', title);
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, '01.mp3'), 'a');
+    writeFileSync(join(d, '02.mp3'), 'b');
+  }
+  // Multi-disc book: disc folders belong to their book.
+  for (const disc of ['CD1', 'CD2']) {
+    const d = join(bookDir, 'Frank Herbert', 'Dune', disc);
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, 'track.mp3'), 'c');
+  }
+  const paths = emptyPaths();
+  paths.audiobook = { libraryRoot: bookDir, qbtCategory: '' };
+  await contentTypePathsSetting.set(paths);
+
+  const ab = (await scanLibraryRootsForImport()).filter((i) => i.contentType === 'audiobook');
+  expect(ab.map((i) => i.detectedTitle).sort()).toEqual([
+    'Andy Weir - Project Hail Mary',
+    'Andy Weir - The Martian',
+    'Frank Herbert - Dune',
+  ]);
+  expect(ab.find((i) => i.detectedTitle === 'Frank Herbert - Dune')!.files).toHaveLength(2);
+});
+
+it('offers loose files directly in a folder-type root as their own items', async () => {
+  writeFileSync(join(bookDir, 'Loose Comic v01.cbz'), 'zip');
+  writeFileSync(join(bookDir, 'Lonely Book.m4b'), 'audio');
+  const paths = emptyPaths();
+  paths.manga = { libraryRoot: bookDir, qbtCategory: '' };
+  await contentTypePathsSetting.set(paths);
+
+  const manga = (await scanLibraryRootsForImport()).filter((i) => i.contentType === 'manga');
+  expect(manga).toHaveLength(1);
+  expect(manga[0]!.files).toEqual([join(bookDir, 'Loose Comic v01.cbz')]);
+  expect(manga[0]!.path).toBe(join(bookDir, 'Loose Comic v01.cbz'));
+  expect(manga[0]!.detectedTitle).toBe('Loose Comic');
+});
+
+it('keeps volume subfolders and publisher folders in their series item', async () => {
+  for (const v of ['Vol 01', 'Vol 02']) {
+    const d = join(bookDir, 'Berserk', v);
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, `Berserk ${v}.cbz`), 'zip');
+  }
+  const saga = join(bookDir, 'Image', 'Saga (2012)');
+  mkdirSync(saga, { recursive: true });
+  writeFileSync(join(saga, 'Saga v01.cbz'), 'zip');
+  const paths = emptyPaths();
+  paths.comic = { libraryRoot: bookDir, qbtCategory: '' };
+  await contentTypePathsSetting.set(paths);
+
+  const items = (await scanLibraryRootsForImport()).filter(
+    (i) => i.contentType === 'manga' || i.contentType === 'comic',
+  );
+  const byTitle = new Map(items.map((i) => [i.detectedTitle, i]));
+  expect([...byTitle.keys()].sort()).toEqual(['Berserk', 'Saga (2012)']);
+  expect(byTitle.get('Berserk')!.files).toHaveLength(2);
+  expect(byTitle.get('Berserk')!.path).toBe(join(bookDir, 'Berserk'));
+});
+
+it('accepts the scanner extensions (.7z comics)', async () => {
+  mkdirSync(join(bookDir, 'Seven'));
+  writeFileSync(join(bookDir, 'Seven', 'Seven v01.7z'), 'x');
+  const paths = emptyPaths();
+  paths.manga = { libraryRoot: bookDir, qbtCategory: '' };
+  await contentTypePathsSetting.set(paths);
+  const items = await scanLibraryRootsForImport();
+  expect(items.some((i) => i.detectedTitle === 'Seven')).toBe(true);
+});
+
+it('scans a chosen folder, detecting the content type per folder', async () => {
+  const pick = join(bookDir, 'old-stuff');
+  mkdirSync(join(pick, 'Akira'), { recursive: true });
+  writeFileSync(join(pick, 'Akira', 'Akira v01.cbz'), 'zip');
+  mkdirSync(join(pick, 'Ursula K Le Guin', 'Earthsea'), { recursive: true });
+  writeFileSync(join(pick, 'Ursula K Le Guin', 'Earthsea', 'a.m4b'), 'a');
+  writeFileSync(join(pick, 'Neuromancer.epub'), 'e');
+
+  const items = await scanLibraryRootsForImport({ root: pick });
+  const summary = items.map((i) => `${i.contentType}:${i.detectedTitle}`).sort();
+  expect(summary).toEqual([
+    'audiobook:Ursula K Le Guin - Earthsea',
+    'ebook:Neuromancer',
+    'manga:Akira',
+  ]);
+});
+
+it('treats a chosen folder of audiobook tracks as one book', async () => {
+  const book = join(bookDir, 'Dune');
+  mkdirSync(book);
+  for (const n of ['01', '02', '03']) writeFileSync(join(book, `${n}.mp3`), 'x');
+  const items = await scanLibraryRootsForImport({ root: book });
+  expect(items).toHaveLength(1);
+  expect(items[0]).toMatchObject({ contentType: 'audiobook', detectedTitle: 'Dune' });
+  expect(items[0]!.files).toHaveLength(3);
+});
+
+it('treats a chosen folder of one series volumes as one item but keeps unrelated loose files apart', async () => {
+  const series = join(bookDir, 'Berserk');
+  mkdirSync(series);
+  for (const n of ['v01', 'v02']) writeFileSync(join(series, `Berserk ${n}.cbz`), 'x');
+  const one = await scanLibraryRootsForImport({ root: series });
+  expect(one).toHaveLength(1);
+  expect(one[0]!.files).toHaveLength(2);
+
+  const mixed = join(bookDir, 'mixed');
+  mkdirSync(mixed);
+  writeFileSync(join(mixed, 'Berserk v01.cbz'), 'x');
+  writeFileSync(join(mixed, 'Akira v01.cbz'), 'x');
+  expect(await scanLibraryRootsForImport({ root: mixed })).toHaveLength(2);
+});

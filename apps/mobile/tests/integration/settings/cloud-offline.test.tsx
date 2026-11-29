@@ -42,7 +42,7 @@ beforeEach(() => {
 
 it('offline + no data: shows the offline state, not the Loading… spinner', async () => {
   setOffline();
-  render(
+  await render(
     <ThemeProvider>
       <Cloud />
     </ThemeProvider>,
@@ -54,7 +54,7 @@ it('offline + no data: shows the offline state, not the Loading… spinner', asy
 it('offline + cached connected data: Disconnect is disabled and gated', async () => {
   setOffline();
   mockCloudQ.mockReturnValue({ data: CONNECTED, isLoading: false, isError: false });
-  render(
+  await render(
     <ThemeProvider>
       <Cloud />
     </ThemeProvider>,
@@ -65,22 +65,22 @@ it('offline + cached connected data: Disconnect is disabled and gated', async ()
   // Disabled (greyed) AND gated: a disabled Pressable swallows the press, so the
   // disconnect mutation never fires.
   expect(btn.props.accessibilityState?.disabled).toBe(true);
-  fireEvent.press(btn);
+  await fireEvent.press(btn);
   expect(mockDisconnect).not.toHaveBeenCalled();
 });
 
 it('online + connected data: Disconnect arms confirm then fires (no regression)', async () => {
   mockDisconnect.mockResolvedValue({ devicesRemoved: 0 });
   mockCloudQ.mockReturnValue({ data: CONNECTED, isLoading: false, isError: false });
-  render(
+  await render(
     <ThemeProvider>
       <Cloud />
     </ThemeProvider>,
   );
   await waitFor(() => expect(screen.getByTestId('cloud-disconnect')).toBeTruthy());
   // First press arms the confirm; second press fires the mutation.
-  fireEvent.press(screen.getByTestId('cloud-disconnect'));
+  await fireEvent.press(screen.getByTestId('cloud-disconnect'));
   await waitFor(() => expect(screen.getByText('Tap again to confirm disconnect')).toBeTruthy());
-  fireEvent.press(screen.getByTestId('cloud-disconnect'));
+  await fireEvent.press(screen.getByTestId('cloud-disconnect'));
   await waitFor(() => expect(mockDisconnect).toHaveBeenCalledTimes(1));
 });

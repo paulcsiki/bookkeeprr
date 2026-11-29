@@ -19,7 +19,12 @@ let userId: number;
 beforeEach(async () => {
   h = await seedDb();
   userId = (
-    await insertUser({ username: 'reader', passwordHash: 'x', role: 'user', mustChangePassword: false })
+    await insertUser({
+      username: 'reader',
+      passwordHash: 'x',
+      role: 'user',
+      mustChangePassword: false,
+    })
   ).id;
 });
 afterEach(() => h.cleanup());
@@ -48,12 +53,24 @@ it('getVolumeReadStates: finished / reading / unread per volume', async () => {
   const v3 = await insertVolume({ seriesId: h.seriesId, number: 3 });
   // v1 finished (pos >= 0.999), v2 in progress, v3 untouched.
   await upsertProgress({
-    userId, readableKey: 'page:file:101', seriesId: h.seriesId, volumeId: v1,
-    libraryFileId: null, contentType: 'manga', position: 1, locator: { page: 99 },
+    userId,
+    readableKey: 'page:file:101',
+    seriesId: h.seriesId,
+    volumeId: v1,
+    libraryFileId: null,
+    contentType: 'manga',
+    position: 1,
+    locator: { page: 99 },
   });
   await upsertProgress({
-    userId, readableKey: 'page:file:102', seriesId: h.seriesId, volumeId: v2,
-    libraryFileId: null, contentType: 'manga', position: 0.4, locator: { page: 40 },
+    userId,
+    readableKey: 'page:file:102',
+    seriesId: h.seriesId,
+    volumeId: v2,
+    libraryFileId: null,
+    contentType: 'manga',
+    position: 0.4,
+    locator: { page: 40 },
   });
   const states = await getVolumeReadStates(userId, h.seriesId);
   expect(states.get(v1)).toBe('finished');
@@ -75,13 +92,25 @@ it('position>=0.999 marks finished', async () => {
 it('keeps ONE shared row per readable across devices (last-write-wins)', async () => {
   // Phone partway through…
   await upsertProgress({
-    userId, readableKey: 'page:file:9', seriesId: h.seriesId, contentType: 'manga',
-    position: 0.3, locator: { page: 30 }, deviceId: 'phone', deviceName: 'iPhone',
+    userId,
+    readableKey: 'page:file:9',
+    seriesId: h.seriesId,
+    contentType: 'manga',
+    position: 0.3,
+    locator: { page: 30 },
+    deviceId: 'phone',
+    deviceName: 'iPhone',
   });
   // …then finished on web. Same readable → same single row, updated in place.
   await upsertProgress({
-    userId, readableKey: 'page:file:9', seriesId: h.seriesId, contentType: 'manga',
-    position: 1, locator: { page: 99 }, deviceId: 'web', deviceName: 'Chrome',
+    userId,
+    readableKey: 'page:file:9',
+    seriesId: h.seriesId,
+    contentType: 'manga',
+    position: 1,
+    locator: { page: 99 },
+    deviceId: 'web',
+    deviceName: 'Chrome',
   });
   const rows = await getDb()
     .select()
@@ -148,7 +177,9 @@ it('listContinueReading collapses per readable across devices: finished on any d
     deviceId: 'web',
     deviceName: 'Chrome on Linux',
   });
-  const rows = (await listContinueReading(userId, 10)).filter((r) => r.readableKey === 'page:file:1');
+  const rows = (await listContinueReading(userId, 10)).filter(
+    (r) => r.readableKey === 'page:file:1',
+  );
   // One collapsed entry, finished, at the max position — so the dashboard's
   // !finished filter drops it instead of showing the stale phone row.
   expect(rows).toHaveLength(1);
@@ -158,14 +189,24 @@ it('listContinueReading collapses per readable across devices: finished on any d
 
 it('listContinueReading collapses to the furthest progress when unfinished on all devices', async () => {
   await upsertProgress({
-    userId, readableKey: 'page:file:2', seriesId: h.seriesId, contentType: 'manga',
-    position: 0.2, deviceId: 'a',
+    userId,
+    readableKey: 'page:file:2',
+    seriesId: h.seriesId,
+    contentType: 'manga',
+    position: 0.2,
+    deviceId: 'a',
   });
   await upsertProgress({
-    userId, readableKey: 'page:file:2', seriesId: h.seriesId, contentType: 'manga',
-    position: 0.6, deviceId: 'b',
+    userId,
+    readableKey: 'page:file:2',
+    seriesId: h.seriesId,
+    contentType: 'manga',
+    position: 0.6,
+    deviceId: 'b',
   });
-  const rows = (await listContinueReading(userId, 10)).filter((r) => r.readableKey === 'page:file:2');
+  const rows = (await listContinueReading(userId, 10)).filter(
+    (r) => r.readableKey === 'page:file:2',
+  );
   expect(rows).toHaveLength(1);
   expect(rows[0]!.finished).toBe(false);
   expect(rows[0]!.position).toBeCloseTo(0.6);
@@ -205,10 +246,18 @@ it('listContinueReading falls back to the series cover when the volume has none'
 
 it('getSeriesResume returns the most-recent in-progress readable, skipping finished', async () => {
   await upsertProgress({
-    userId, readableKey: 'page:file:1', seriesId: h.seriesId, contentType: 'manga', position: 1,
+    userId,
+    readableKey: 'page:file:1',
+    seriesId: h.seriesId,
+    contentType: 'manga',
+    position: 1,
   });
   await upsertProgress({
-    userId, readableKey: 'page:file:2', seriesId: h.seriesId, contentType: 'manga', position: 0.4,
+    userId,
+    readableKey: 'page:file:2',
+    seriesId: h.seriesId,
+    contentType: 'manga',
+    position: 0.4,
   });
   const r = await getSeriesResume(userId, h.seriesId);
   expect(r?.readableKey).toBe('page:file:2');
@@ -217,7 +266,11 @@ it('getSeriesResume returns the most-recent in-progress readable, skipping finis
 
 it('getSeriesResume returns null when nothing in the series is in progress', async () => {
   await upsertProgress({
-    userId, readableKey: 'page:file:1', seriesId: h.seriesId, contentType: 'manga', position: 1,
+    userId,
+    readableKey: 'page:file:1',
+    seriesId: h.seriesId,
+    contentType: 'manga',
+    position: 1,
   });
   expect(await getSeriesResume(userId, h.seriesId)).toBeNull();
 });

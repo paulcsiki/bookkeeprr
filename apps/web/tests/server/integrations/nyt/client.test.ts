@@ -41,7 +41,10 @@ describe('getAudioBestsellers', () => {
     await nytApiKeySetting.set('test-key');
     __setNytFetcherForTests(async (url) => {
       const body = url.includes('audio-fiction')
-        ? listBody(book({ rank: 1, title: 'Shared Title' }), book({ rank: 2, title: 'Fiction Only' }))
+        ? listBody(
+            book({ rank: 1, title: 'Shared Title' }),
+            book({ rank: 2, title: 'Fiction Only' }),
+          )
         : listBody(
             book({ rank: 1, title: 'shared title', author: 'Other Author' }),
             book({ rank: 2, title: 'Nonfiction Only', author: 'Nonfic Author' }),
@@ -76,14 +79,12 @@ describe('getAudioBestsellers', () => {
 
   it('maps blank/absent optional fields to null', async () => {
     await nytApiKeySetting.set('k');
-    __setNytFetcherForTests(async () =>
-      ({
-        ok: true,
-        status: 200,
-        text: async () =>
-          listBody({ title: 'Bare', author: '', book_image: '   ', primary_isbn13: null }),
-      }),
-    );
+    __setNytFetcherForTests(async () => ({
+      ok: true,
+      status: 200,
+      text: async () =>
+        listBody({ title: 'Bare', author: '', book_image: '   ', primary_isbn13: null }),
+    }));
 
     const hits = await getAudioBestsellers();
     const bare = hits.find((x) => x.title === 'Bare')!;
@@ -105,6 +106,20 @@ describe('getAudioBestsellers', () => {
 
     const hits = await getAudioBestsellers();
     expect(hits.map((h) => h.title)).toEqual(['Survivor']);
+  });
+
+  it('never puts the api key in a transport-failure message', async () => {
+    await nytApiKeySetting.set('SEKRIT-NYT-KEY');
+    __setNytFetcherForTests(async () => {
+      throw new TypeError('fetch failed');
+    });
+    const err = await getAudioBestsellers().then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(NytError);
+    expect((err as Error).message).not.toContain('SEKRIT-NYT-KEY');
+    expect((err as Error).message).toContain('audio-');
   });
 
   it('throws NytError when both lists fail', async () => {

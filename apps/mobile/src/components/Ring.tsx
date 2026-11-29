@@ -26,7 +26,14 @@ export function Ring({
     <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
       <Svg width={size} height={size} style={{ position: 'absolute' }}>
         <G rotation={-90} originX={size / 2} originY={size / 2}>
-          <Circle cx={size / 2} cy={size / 2} r={r} stroke={track} strokeWidth={thickness} fill="none" />
+          <Circle
+            cx={size / 2}
+            cy={size / 2}
+            r={r}
+            stroke={track}
+            strokeWidth={thickness}
+            fill="none"
+          />
           <Circle
             cx={size / 2}
             cy={size / 2}

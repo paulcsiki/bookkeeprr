@@ -1,9 +1,10 @@
 import type { ReactElement } from 'react';
-import { render, screen } from '@testing-library/react-native';
+import { render, screen, fireEvent } from '@testing-library/react-native';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 import { AuthProvider } from '@/auth/AuthContext';
 import { QueueRow } from '@/features/activity/QueueRow';
-import { HistoryRow } from '@/features/activity/HistoryRow';
+import { HistoryRow, downloadA11yLabel } from '@/features/activity/HistoryRow';
+import { HistorySwipeRow, QueueSwipeRow } from '@/features/activity/SwipeRows';
 
 // The rows read the server URL via useAuth to resolve a root-relative cover
 // path into an absolute device-loadable URL. Provide a stable authenticated
@@ -58,7 +59,52 @@ it('QueueRow falls back to release title when series is null', async () => {
 it('HistoryRow shows error note for failed downloads', async () => {
   const failed = { ...dl, id: 2, status: 'failed' as const, error: 'connection reset' };
   await renderRow(<HistoryRow download={failed} />);
+  // The reason chip is collapsed by default; tapping it reveals the full error.
+  await fireEvent.press(screen.getByTestId('history-reason-2'));
   expect(screen.getByText(/connection reset/i)).toBeTruthy();
+});
+
+it('HistoryRow shows the release title and a content-type pill', async () => {
+  const row = {
+    ...dl,
+    id: 4,
+    status: 'imported' as const,
+    series: { id: 1, title: 'Vinland Saga', coverUrl: null, contentType: 'manga' as const },
+  };
+  await renderRow(<HistoryRow download={row} />);
+  expect(screen.getByText('Vinland.Saga.v28.cbz')).toBeTruthy();
+  expect(screen.getByText('manga')).toBeTruthy();
+});
+
+it('HistoryRow shows a STALLED reason chip for stalled-5m', async () => {
+  const failed = { ...dl, id: 7, status: 'failed' as const, error: 'stalled-5m' };
+  await renderRow(<HistoryRow download={failed} />);
+  expect(screen.getByTestId('history-reason-7')).toBeTruthy();
+  expect(screen.getByText('STALLED')).toBeTruthy();
+});
+
+it('HistoryRow reason chip is labelled and reports its expanded state', async () => {
+  const failed = { ...dl, id: 9, status: 'failed' as const, error: 'stalled-5m' };
+  await renderRow(<HistoryRow download={failed} />);
+  const chip = screen.getByTestId('history-reason-9');
+  expect(chip.props.accessibilityLabel).toBe('STALLED, show full error');
+  expect(chip.props.accessibilityState).toMatchObject({ expanded: false });
+  await fireEvent.press(chip);
+  expect(screen.getByTestId('history-reason-9').props.accessibilityState).toMatchObject({
+    expanded: true,
+  });
+});
+
+it('HistoryRow prefers the server errorKind for the chip', async () => {
+  const failed = {
+    ...dl,
+    id: 8,
+    status: 'failed' as const,
+    error: 'whatever',
+    errorKind: 'health_rejected',
+  };
+  await renderRow(<HistoryRow download={failed} />);
+  expect(screen.getByText('HEALTH CHECK')).toBeTruthy();
 });
 
 it('HistoryRow shows imported note for imported downloads', async () => {
@@ -80,4 +126,71 @@ it('QueueRow renders without crashing when a series cover is present', async () 
   };
   await renderRow(<QueueRow download={withCover} />);
   expect(screen.getByTestId('queue-row-1')).toBeTruthy();
+});
+
+it('downloadA11yLabel reads title, status and, for failures, the reason', () => {
+  expect(downloadA11yLabel(dl)).toBe('Vinland Saga, downloading');
+  expect(downloadA11yLabel({ ...dl, status: 'failed' as const, error: 'stalled-5m' })).toBe(
+    'Vinland Saga, failed, STALLED',
+  );
+  expect(downloadA11yLabel({ ...dl, status: 'superseded' as const })).toBe(
+    'Vinland Saga, superseded, replaced by a better release',
+  );
+});
+
+it('the swipe row carries the row testID and the inner row does not duplicate it', async () => {
+  await renderRow(<QueueSwipeRow download={dl} label="Cancel" onDelete={jest.fn()} />);
+  expect(screen.getAllByTestId('queue-row-1')).toHaveLength(1);
+  expect(screen.getByTestId('queue-row-1').props.accessible).toBe(true);
+  const failed = { ...dl, id: 6, status: 'failed' as const, error: 'boom' };
+  await renderRow(<HistorySwipeRow download={failed} label="Remove" onDelete={jest.fn()} />);
+  expect(screen.getAllByTestId('history-row-6')).toHaveLength(1);
+  expect(screen.getByTestId('history-row-6').props.accessible).toBe(true);
+});
+
+it('QueueSwipeRow is one accessible row with a cancel action', async () => {
+  const onDelete = jest.fn();
+  await renderRow(<QueueSwipeRow download={dl} label="Cancel" onDelete={onDelete} />);
+  const row = screen.getByTestId('queue-row-1');
+  expect(row.props.accessible).toBe(true);
+  expect(row.props.accessibilityLabel).toBe('Vinland Saga, downloading');
+  expect(row.props.accessibilityActions).toEqual([{ name: 'delete', label: 'Cancel' }]);
+  await fireEvent(row, 'accessibilityAction', { nativeEvent: { actionName: 'delete' } });
+  expect(onDelete).toHaveBeenCalledTimes(1);
+});
+
+it('HistorySwipeRow toggles the full error from the details accessibility action', async () => {
+  const failed = { ...dl, id: 3, status: 'failed' as const, error: 'stalled-5m' };
+  const onRetry = jest.fn();
+  await renderRow(
+    <HistorySwipeRow
+      download={failed}
+      label="Remove"
+      onDelete={jest.fn()}
+      secondary={{ label: 'Re-search', onPress: onRetry, testID: 'swipe-research-3' }}
+    />,
+  );
+  const row = screen.getByTestId('history-row-3');
+  expect(row.props.accessibilityLabel).toBe('Vinland Saga, failed, STALLED');
+  expect(row.props.accessibilityActions.map((a: { name: string }) => a.name)).toEqual([
+    'details',
+    'secondary',
+    'delete',
+  ]);
+  expect(screen.queryByTestId('history-error-3')).toBeNull();
+  await fireEvent(row, 'accessibilityAction', { nativeEvent: { actionName: 'details' } });
+  expect(screen.getByTestId('history-error-3')).toBeTruthy();
+  // The visible chip toggles the same state.
+  await fireEvent.press(screen.getByTestId('history-reason-3'));
+  expect(screen.queryByTestId('history-error-3')).toBeNull();
+  await fireEvent(row, 'accessibilityAction', { nativeEvent: { actionName: 'secondary' } });
+  expect(onRetry).toHaveBeenCalledTimes(1);
+});
+
+it('HistorySwipeRow offers no details action for a non-failed row', async () => {
+  const imported = { ...dl, id: 4, status: 'imported' as const };
+  await renderRow(<HistorySwipeRow download={imported} label="Remove" onDelete={jest.fn()} />);
+  expect(screen.getByTestId('history-row-4').props.accessibilityActions).toEqual([
+    { name: 'delete', label: 'Remove' },
+  ]);
 });

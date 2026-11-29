@@ -1,77 +1,38 @@
 'use client';
 
-import { useEffect, type CSSProperties } from 'react';
-import { RIcon } from './icons';
-import { inkA } from './lib/colors';
-import { ensureReaderKeyframes } from './anim';
+import { RotateCw, X } from 'lucide-react';
 
 export interface RestartToastProps {
-  /** Optional dismiss handler — when provided, a close affordance is shown. */
+  /** When provided, a close affordance is shown. */
   onDismiss?: () => void;
-  compact?: boolean;
 }
 
 /**
- * The "Finished last time — starting over" toast. Shown for one beat when an
- * already-finished readable is reopened and reset to the beginning. Token-only
- * colors so it reads on any reader page surface.
+ * "You finished this last time. Starting from the beginning." Shown for one
+ * beat (the caller auto-dismisses after 2.6 s) when a finished readable is
+ * reopened and reset to the start. Sits above the bottom rail.
  */
-export function RestartToast({ onDismiss, compact = false }: RestartToastProps) {
-  useEffect(() => {
-    ensureReaderKeyframes();
-  }, []);
-
-  const wrapStyle: CSSProperties = {
-    position: 'absolute',
-    top: compact ? 92 : 64,
-    left: 0,
-    right: 0,
-    zIndex: 45,
-    display: 'flex',
-    justifyContent: 'center',
-    pointerEvents: 'none',
-  };
-
+export function RestartToast({ onDismiss }: RestartToastProps): React.JSX.Element {
   return (
-    <div style={wrapStyle}>
-      <div
-        style={{
-          pointerEvents: 'auto',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 10,
-          maxWidth: '86%',
-          background: 'var(--reader-chrome-2)',
-          border: `1px solid var(--reader-line)`,
-          borderRadius: 99,
-          padding: '8px 14px',
-          boxShadow: `0 8px 24px ${inkA(0.18)}`,
-          animation: 'rd-fade .24s ease',
-        }}
-      >
-        <RIcon name="refresh" size={15} color="var(--reader-accent)" />
-        <span style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--reader-ink)' }}>
-          Finished last time — starting over.
-        </span>
-        {onDismiss && (
-          <button
-            type="button"
-            onClick={onDismiss}
-            aria-label="Dismiss"
-            style={{
-              border: 'none',
-              background: 'transparent',
-              color: 'var(--reader-ink-soft)',
-              cursor: 'pointer',
-              padding: 2,
-              display: 'grid',
-              placeItems: 'center',
-            }}
-          >
-            <RIcon name="close" size={14} />
-          </button>
-        )}
-      </div>
+    <div
+      role="status"
+      data-testid="reader-restart-toast"
+      className="rd-popin absolute bottom-6 left-1/2 z-50 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-2.5 rounded-full border border-[var(--reader-line-2)] bg-[var(--reader-chrome)] py-2 pl-3 pr-2 shadow-2xl"
+    >
+      <RotateCw className="size-4 shrink-0 text-[var(--reader-accent)]" aria-hidden />
+      <span className="text-[13.5px] text-[var(--reader-ink)]">
+        You finished this last time. Starting from the beginning.
+      </span>
+      {onDismiss && (
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Dismiss"
+          className="grid size-7 shrink-0 place-items-center rounded-full text-[var(--reader-ink-soft)] hover:bg-[var(--reader-chrome-2)]"
+        >
+          <X className="size-3.5" aria-hidden />
+        </button>
+      )}
     </div>
   );
 }

@@ -4,7 +4,7 @@ import { requireAdmin } from '@/server/auth/require-admin';
 import { updatesConfigSetting } from '@/server/db/settings/updates';
 import { recordAuditEvent } from '@/server/audit/record';
 import { shallowDiff } from '@/server/audit/diff';
-import { extractProxyIp, extractClientIp } from '@/server/auth/forward-auth/peer';
+import { extractPeerIp, extractClientIp } from '@/server/auth/forward-auth/peer';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,7 +39,7 @@ export async function PATCH(req: Request): Promise<NextResponse> {
     target: { kind: 'settings', id: 'updates' },
     metadata: { changedFields },
     context: {
-      peerIp: extractProxyIp(req),
+      peerIp: extractPeerIp(req),
       clientIp: extractClientIp(req),
       userAgent: req.headers.get('user-agent'),
     },

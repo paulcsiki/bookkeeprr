@@ -4,6 +4,8 @@ import { getDb } from '@/server/db/client';
 import { downloads, releases } from '@/server/db/schema';
 import { insertSeries } from '@/server/db/series';
 import { insertRelease } from '@/server/db/releases';
+import { insertVolume } from '@/server/db/volumes';
+import { insertLibraryFile } from '@/server/db/library-files';
 import { createReplayRun, getReplayRun } from '@/server/db/replay-runs';
 import { listReplayDiffs } from '@/server/db/release-match-replays';
 import { replayMatcher } from '@/server/matcher/replay';
@@ -126,12 +128,24 @@ describe('replayMatcher', () => {
     });
     const releaseIds = [r1, r2, r3, r4, r5, r6];
 
+    // Volumes 3-5 are owned: stored releases for them would otherwise extend
+    // the wanted set past totalVolumes (auto-grab wants every known volume).
+    for (const n of [3, 4, 5]) {
+      const volumeId = await insertVolume({ seriesId, number: n, title: `v${n}` });
+      await insertLibraryFile({
+        seriesId,
+        volumeId,
+        path: `/media/comics/Replay Series/v${n}.cbz`,
+        sizeBytes: 1,
+      });
+    }
+
     // Historical downloads: R1 and R2 (completed, so NOT in activeDownloadReleaseIds).
     await getDb()
       .insert(downloads)
       .values([
-        { releaseId: r1, qbtHash: 'hash1', status: 'completed' },
-        { releaseId: r2, qbtHash: 'hash2', status: 'completed' },
+        { releaseId: r1, clientRef: 'hash1', status: 'completed' },
+        { releaseId: r2, clientRef: 'hash2', status: 'completed' },
       ]);
 
     // Replay run with seederMultiplier=100 (default 5).

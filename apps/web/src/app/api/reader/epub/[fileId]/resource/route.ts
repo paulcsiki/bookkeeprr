@@ -51,10 +51,7 @@ export async function GET(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
 
   const r = await resolveLibraryFilePath(Number(fileId));
   if (!r.ok) {
-    return NextResponse.json(
-      { error: r.error },
-      { status: r.error === 'forbidden' ? 403 : 404 },
-    );
+    return NextResponse.json({ error: r.error }, { status: r.error === 'forbidden' ? 403 : 404 });
   }
 
   const entryName = req.nextUrl.searchParams.get('path');
@@ -68,10 +65,23 @@ export async function GET(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
       status: 200,
       headers: {
         'content-type': contentType,
+        // Lets a client that unpacks the book check each entry against the
+        // size listed by `/entries` and refuse a short body.
+        'content-length': String(buffer.length),
         'cache-control': 'private, max-age=86400',
+        // EPUBs come from untrusted sources: a chapter opened directly must
+        // never run its own scripts with the viewer's session. Styles, images
+        // and fonts stay allowed so the book renders; the readers' own
+        // pagination code is injected by the client, not loaded by the page.
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "script-src 'none'; object-src 'none'; base-uri 'none'",
       },
     });
-  } catch {
-    return NextResponse.json({ error: 'resource not found' }, { status: 404 });
+  } catch (err) {
+    // A damaged entry is a server-side failure, never a 200 with an error body.
+    if (err instanceof Error && /^epub entry not found/.test(err.message)) {
+      return NextResponse.json({ error: 'resource not found' }, { status: 404 });
+    }
+    return NextResponse.json({ error: 'resource unreadable' }, { status: 500 });
   }
 }

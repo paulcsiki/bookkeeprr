@@ -1,17 +1,22 @@
 import { z } from 'zod';
-import { listTorrentsInCategory, deleteTorrent, QbittorrentError } from '@/server/integrations/qbittorrent';
-import { qbtConnectionSetting, isQbtConfigured } from '@/server/db/settings/qbt';
-import { listPendingDownloads, updateDownload, type DownloadStatus } from '@/server/db/downloads';
-import { getRelease } from '@/server/db/releases';
-import { getSeries } from '@/server/db/series';
+import {
+  listPendingDownloads,
+  updateDownload,
+  type DownloadClientKind,
+  type DownloadStatus,
+} from '@/server/db/downloads';
+import type { DownloadRow } from '@/server/db/schema';
 import { enqueueJob, hasPendingImportFor } from '@/server/db/jobs';
 import { logger } from '@/server/logger';
-import type { ContentType } from '@/server/content-type';
-import { getQbtCategory } from '@/server/content-type/paths';
+import { getDownloadClient, type ClientStatus } from '@/server/download-clients';
 import { runUntilIdle } from '@/server/jobs/runner';
 import { importDescriptor } from './import';
 import type { JobKindDescriptor } from '../types';
 import { DEFAULT_RETRY_POLICY, DEFAULT_TIMEOUT_MS } from '../types';
+import { runOutsideAgent } from '@/server/mcp/agent-context';
+import { autoGrabSetting } from '@/server/db/settings/auto-grab';
+import { recordReleaseStall } from '@/server/db/releases';
+import { isTorrentKind } from '@/server/db/settings/torrent-client';
 
 /**
  * Kick the just-enqueued import job(s) immediately instead of waiting for the
@@ -23,71 +28,182 @@ import { DEFAULT_RETRY_POLICY, DEFAULT_TIMEOUT_MS } from '../types';
  */
 function kickImport(): void {
   if (process.env.VITEST) return;
-  void runUntilIdle(importDescriptor).catch(() => {});
+  void runOutsideAgent(() => runUntilIdle(importDescriptor).catch(() => {}));
 }
 
 const Payload = z.object({}).passthrough();
 
 type Result = {
   skipped?: 'not-configured' | 'no-active-downloads';
+  /** Pending downloads the clients reported as present (not 'missing'). */
   torrentsSeen: number;
   statusesChanged: number;
   importsEnqueued: number;
-  errors: { hash: string; message: string }[];
+  errors: { client: DownloadClientKind; message: string }[];
 };
 
-async function activeCategories(): Promise<string[]> {
-  const pending = await listPendingDownloads();
-  if (pending.length === 0) return [];
-  const contentTypes = new Set<ContentType>();
-  for (const d of pending) {
-    const release = await getRelease(d.releaseId);
-    if (!release || release.seriesId === null) continue;
-    const seriesRow = await getSeries(release.seriesId);
-    if (seriesRow) contentTypes.add(seriesRow.contentType);
+/** Per-client watch tuning. */
+export type WatchPolicy = {
+  /** A downloading item with no progress for this long is failed + removed. */
+  stallMs: number;
+  /** Error recorded when the client no longer knows the item (after grace). */
+  missingError?: string;
+};
+
+// Grace before a pending download the client no longer reports is marked
+// failed - covers the window where the client hasn't yet registered a fresh add.
+const MISSING_GRACE_MS = 10 * 60 * 1000;
+
+const DEFAULT_STALL_MS = 5 * 60 * 1000;
+
+const POLICIES: Partial<Record<DownloadClientKind, WatchPolicy>> = {
+  suwayomi: { stallMs: 15 * 60 * 1000, missingError: 'chapter missing from suwayomi queue' },
+};
+
+/** Torrent clients use the admin's "Stalled download timeout" setting. */
+async function policyFor(kind: DownloadClientKind): Promise<WatchPolicy> {
+  if (isTorrentKind(kind)) {
+    const { stallTimeoutMinutes } = await autoGrabSetting.get();
+    return {
+      stallMs: stallTimeoutMinutes * 60 * 1000,
+      missingError: `torrent missing from ${kind}`,
+    };
   }
-  const cats: string[] = [];
-  const seen = new Set<string>();
-  for (const t of contentTypes) {
-    const cat = await getQbtCategory(t);
-    if (!seen.has(cat)) {
-      seen.add(cat);
-      cats.push(cat);
+  return POLICIES[kind] ?? { stallMs: DEFAULT_STALL_MS };
+}
+
+/**
+ * Apply one client-reported status to its download row. Shared by every
+ * download client so transitions, stall detection, missing-grace and import
+ * enqueueing behave identically regardless of where the bytes come from.
+ */
+export async function applyClientStatus(
+  d: DownloadRow,
+  s: ClientStatus,
+  policy: WatchPolicy,
+): Promise<'changed' | 'unchanged' | 'import-enqueued'> {
+  const log = logger().child({ component: 'qbt_watch', client: d.client });
+
+  if (s.status === 'missing') {
+    // Too new: give the client time to register a fresh add.
+    if (d.addedAt.getTime() > Date.now() - MISSING_GRACE_MS) return 'unchanged';
+    await updateDownload(d.id, {
+      status: 'failed',
+      error: policy.missingError ?? `download missing from ${d.client}`,
+    });
+    return 'changed';
+  }
+
+  const newStatus: DownloadStatus = s.status;
+
+  // Stall detection: only applies to downloads we track as `downloading` that
+  // the client also reports as downloading (not completed/failed). Progress is
+  // measured in bytes when the client reports them, else fractional progress.
+  if (d.status === 'downloading' && newStatus === 'downloading') {
+    // Paused by the user, or held by the client (queued behind its active
+    // limit, rechecking, moving): zero speed and no progress are expected,
+    // never a stall. Keep restarting the stall clock so the transfer gets a
+    // full window instead of being failed (and its files deleted).
+    if (s.paused || s.waiting) {
+      await updateDownload(d.id, { lastProgressAt: new Date() });
+      return 'unchanged';
+    }
+    const useBytes = s.bytesDownloaded !== undefined;
+    const current = useBytes ? (s.bytesDownloaded ?? 0) : (s.progress ?? 0);
+    const stored = useBytes ? (d.bytesDownloaded ?? 0) : (d.progress ?? 0);
+    if (current > stored) {
+      await updateDownload(
+        d.id,
+        useBytes
+          ? {
+              bytesDownloaded: current,
+              // Torrent progress covers only the selected files, so it reaches
+              // 1 when some are deselected; bytes / release size never would.
+              ...(s.progress !== undefined ? { progress: s.progress } : {}),
+              lastProgressAt: new Date(),
+            }
+          : { progress: current, lastProgressAt: new Date() },
+      );
+      return 'unchanged';
+    }
+    const speed = s.speed ?? 0;
+    const lastProgressAt = d.lastProgressAt ?? d.addedAt;
+    const stalledMs = Date.now() - lastProgressAt.getTime();
+    if (speed === 0 && stalledMs >= policy.stallMs) {
+      const minutes = Math.round(policy.stallMs / 60_000);
+      log.warn(
+        { downloadId: d.id, clientRef: d.clientRef, stalledMs },
+        'download stalled - marking failed and removing from client',
+      );
+      await updateDownload(d.id, { status: 'failed', error: `stalled-${minutes}m` });
+      // A torrent's second stall rejects its release (never grabbed again).
+      const stalls = isTorrentKind(d.client) ? await recordReleaseStall(d.releaseId) : 0;
+      try {
+        // The first stall keeps the data: a stall is often a seeder being away,
+        // and a re-add of the same release can resume it. The stall that
+        // rejects the release removes it, since nothing will pick it up again.
+        await getDownloadClient(d.client).remove(d.clientRef, { deleteFiles: stalls >= 2 });
+      } catch (err) {
+        log.warn(
+          { err: (err as Error).message, downloadId: d.id, clientRef: d.clientRef },
+          'stalled download remove failed; download still marked failed',
+        );
+      }
+      return 'changed';
+    }
+    return 'unchanged';
+  }
+
+  if (newStatus === d.status) {
+    // A completed download whose import found the client's files not ready yet
+    // (marked `not-ready:` by the import job): retry the import each tick.
+    if (newStatus === 'completed' && d.error?.startsWith('not-ready:')) {
+      if (await hasPendingImportFor(d.id)) return 'unchanged';
+      await enqueueJob('import', { downloadId: d.id });
+      return 'import-enqueued';
+    }
+    return 'unchanged';
+  }
+
+  // Fractional-progress clients (no byte counts): entering `downloading` records
+  // the progress and restarts the stall clock, so time spent waiting in the
+  // client's queue never counts as a stall. Byte-tracked clients keep their
+  // stall clock (unless the client reports the item paused or held in its
+  // queue) but still record the progress they report, for display.
+  const fractional =
+    (s.bytesDownloaded === undefined || s.paused || s.waiting) && newStatus === 'downloading'
+      ? { progress: s.progress ?? 0, lastProgressAt: new Date() }
+      : newStatus === 'downloading' && s.progress !== undefined
+        ? { progress: s.progress }
+        : {};
+  await updateDownload(d.id, {
+    status: newStatus,
+    ...fractional,
+    completedAt: newStatus === 'completed' ? new Date() : d.completedAt,
+    ...(newStatus === 'failed' ? { error: s.error ?? `${d.client}-failed` } : {}),
+  });
+  if (newStatus === 'completed' && d.status !== 'completed' && d.status !== 'imported') {
+    // Dedup: a download whose client state flaps across restarts can hit the
+    // completed-transition repeatedly. Skip enqueueing a second import if one
+    // is already pending/running for this download - otherwise the duplicate
+    // jobs spam notifications and run against an already-cleaned payload
+    // (404). The status-transition guard above is the first line of defence;
+    // this covers the case where the row hasn't yet flipped to 'imported' but
+    // an import is already in flight.
+    if (await hasPendingImportFor(d.id)) {
+      log.info({ downloadId: d.id }, 'import already pending/running; skip enqueue');
+    } else {
+      await enqueueJob('import', { downloadId: d.id });
+      return 'import-enqueued';
     }
   }
-  return cats;
+  return 'changed';
 }
 
-const COMPLETED_STATES = new Set([
-  'uploading',
-  'pausedUP',
-  'stalledUP',
-  'queuedUP',
-  'checkingUP',
-  'forcedUP',
-]);
-const FAILED_STATES = new Set(['error', 'missingFiles']);
-
-// Grace before a pending download whose torrent is absent from qBit is marked
-// failed — covers the window where qBit hasn't yet registered a fresh add.
-const MISSING_TORRENT_GRACE_MS = 10 * 60 * 1000;
-
-// A downloading torrent is considered stalled when no bytes arrived for this long.
-const STALL_TIMEOUT_MS = 5 * 60 * 1000;
-
-export function mapQbtState(state: string, progress: number): DownloadStatus {
-  // Progress wins over state: if the file is fully on disk, treat the
-  // download as completed regardless of what the tracker/peer machinery is
-  // doing. qBit can report `state: 'error'` for WebSeed-only torrents
-  // (tracker returns no peers, all data came from the WebSeed URL) even
-  // though `progress === 1` and the bytes are written. Without this check,
-  // those downloads get marked `failed` and the importer never runs.
-  if (progress >= 1.0) return 'completed';
-  if (FAILED_STATES.has(state)) return 'failed';
-  if (COMPLETED_STATES.has(state)) return 'completed';
-  return 'downloading';
-}
-
+/**
+ * Watch every pending download, grouped by download client. The job kind keeps
+ * its historical `qbt_watch` name (scheduler, jobs API and OpenAPI enum).
+ */
 export const qbtWatchDescriptor: JobKindDescriptor<Record<string, unknown>, Result> = {
   kind: 'qbt_watch',
   retryPolicy: DEFAULT_RETRY_POLICY,
@@ -96,22 +212,12 @@ export const qbtWatchDescriptor: JobKindDescriptor<Record<string, unknown>, Resu
     const log = logger().child({ component: 'qbt_watch' });
     Payload.parse(rawPayload);
     const errors: Result['errors'] = [];
+    let torrentsSeen = 0;
     let statusesChanged = 0;
     let importsEnqueued = 0;
 
-    const cfg = await qbtConnectionSetting.get();
-    if (!isQbtConfigured(cfg)) {
-      return {
-        skipped: 'not-configured',
-        torrentsSeen: 0,
-        statusesChanged: 0,
-        importsEnqueued: 0,
-        errors: [],
-      };
-    }
-
-    const cats = await activeCategories();
-    if (cats.length === 0) {
+    const pending = await listPendingDownloads();
+    if (pending.length === 0) {
       return {
         skipped: 'no-active-downloads',
         torrentsSeen: 0,
@@ -121,123 +227,56 @@ export const qbtWatchDescriptor: JobKindDescriptor<Record<string, unknown>, Resu
       };
     }
 
-    let torrents: Awaited<ReturnType<typeof listTorrentsInCategory>> = [];
-    for (const cat of cats) {
-      try {
-        const catTorrents = await listTorrentsInCategory(cfg, cat);
-        torrents = torrents.concat(catTorrents);
-      } catch (err) {
-        const message = err instanceof QbittorrentError ? err.message : (err as Error).message;
-        log.warn({ err: message, category: cat }, 'qbt list failed for category');
-        throw err; // bubble to runner retry
-      }
+    const byClient = new Map<DownloadClientKind, DownloadRow[]>();
+    for (const d of pending) {
+      const arr = byClient.get(d.client) ?? [];
+      arr.push(d);
+      byClient.set(d.client, arr);
     }
 
-    const pending = await listPendingDownloads();
-    const byHash = new Map(pending.map((d) => [d.qbtHash, d]));
-
-    const now = Date.now();
-    for (const t of torrents) {
-      const d = byHash.get(t.hash);
-      if (!d) continue;
-      const newStatus = mapQbtState(t.state, t.progress);
-
-      // Stall detection: only applies to downloads we track as `downloading`.
-      // Condition: the torrent is still `downloading` in our DB AND the qBit
-      // state also maps to `downloading` (not completed/failed). Then:
-      //   - If `completed` bytes increased vs stored, update progress fields.
-      //   - Else if dlspeed=0 AND now-lastProgressAt >= STALL_TIMEOUT_MS, stall.
-      if (d.status === 'downloading' && newStatus === 'downloading') {
-        const completedBytes = t.completed ?? 0;
-        const storedBytes = d.bytesDownloaded ?? 0;
-        if (completedBytes > storedBytes) {
-          // Progress made — update the progress tracking fields.
-          await updateDownload(d.id, {
-            bytesDownloaded: completedBytes,
-            lastProgressAt: new Date(),
-          });
-        } else {
-          // No new bytes. Check if stalled.
-          const dlspeed = t.dlspeed ?? 0;
-          const lastProgressAt = d.lastProgressAt ?? d.addedAt;
-          const stalledMs = now - lastProgressAt.getTime();
-          if (dlspeed === 0 && stalledMs >= STALL_TIMEOUT_MS) {
-            // Stalled: mark failed and delete torrent to free the slot.
-            log.warn(
-              { downloadId: d.id, qbtHash: d.qbtHash, stalledMs },
-              'download stalled — marking failed and deleting torrent',
-            );
-            statusesChanged++;
-            await updateDownload(d.id, {
-              status: 'failed',
-              error: `stalled-5m`,
-            });
-            try {
-              await deleteTorrent(cfg, d.qbtHash, { deleteFiles: true });
-            } catch (err) {
-              log.warn(
-                { err: (err as Error).message, downloadId: d.id, qbtHash: d.qbtHash },
-                'stalled torrent delete failed; download still marked failed',
-              );
-            }
-            continue; // skip normal status-change logic for this download
-          }
-        }
-        // No status change — continue without the normal transition block.
+    let anyConfigured = false;
+    for (const [kind, rows] of byClient) {
+      // One client failing (unreachable, auth expired, not registered) must
+      // not stop the others; its rows keep their current status this tick.
+      let statuses: ClientStatus[];
+      try {
+        const client = getDownloadClient(kind);
+        if (!(await client.isConfigured())) continue;
+        anyConfigured = true;
+        statuses = await client.poll(rows);
+      } catch (err) {
+        const message = (err as Error).message;
+        log.warn({ err: message, client: kind }, 'download client poll failed');
+        errors.push({ client: kind, message });
         continue;
       }
 
-      if (newStatus !== d.status) {
-        statusesChanged++;
-        await updateDownload(d.id, {
-          status: newStatus,
-          completedAt: newStatus === 'completed' ? new Date() : d.completedAt,
-        });
-        if (newStatus === 'completed' && d.status !== 'completed' && d.status !== 'imported') {
-          // Dedup: a torrent whose qBit state flaps across restarts can hit the
-          // completed-transition repeatedly. Skip enqueueing a second import if
-          // one is already pending/running for this download — otherwise the
-          // duplicate jobs spam notifications and run against an already-cleaned
-          // torrent (404). The status-transition guard above is the first line
-          // of defence; this covers the case where the row hasn't yet flipped
-          // to 'imported' but an import is already in flight.
-          if (await hasPendingImportFor(d.id)) {
-            log.info({ downloadId: d.id }, 'import already pending/running; skip enqueue');
-          } else {
-            await enqueueJob('import', { downloadId: d.id });
-            importsEnqueued++;
-          }
-        }
-        if (newStatus === 'failed') {
-          await updateDownload(d.id, { error: `qbt-state:${t.state}` });
-        }
+      const policy = await policyFor(kind);
+      const byRef = new Map(statuses.map((s) => [s.ref, s]));
+      for (const d of rows) {
+        const s = byRef.get(d.clientRef);
+        if (!s) continue;
+        if (s.status !== 'missing') torrentsSeen++;
+        const outcome = await applyClientStatus(d, s, policy);
+        if (outcome !== 'unchanged') statusesChanged++;
+        if (outcome === 'import-enqueued') importsEnqueued++;
       }
     }
 
-    // Reconcile downloads whose torrent has vanished from qBittorrent (manually
-    // removed, etc.) so they don't sit 'queued' forever. Use a grace period so a
-    // freshly-grabbed torrent qBit hasn't registered yet isn't failed by mistake.
-    const seenHashes = new Set(torrents.map((t) => t.hash.toLowerCase()));
-    const graceCutoff = Date.now() - MISSING_TORRENT_GRACE_MS;
-    for (const d of pending) {
-      if (seenHashes.has(d.qbtHash.toLowerCase())) continue;
-      if (d.addedAt.getTime() > graceCutoff) continue; // too new — give qBit time
-      statusesChanged++;
-      await updateDownload(d.id, {
-        status: 'failed',
-        error: 'torrent missing from qbittorrent',
-      });
+    if (!anyConfigured && errors.length === 0) {
+      return {
+        skipped: 'not-configured',
+        torrentsSeen: 0,
+        statusesChanged: 0,
+        importsEnqueued: 0,
+        errors: [],
+      };
     }
 
     // Run any newly-enqueued imports right away (fire-and-forget); the
     // per-minute worker tick remains the fallback.
     if (importsEnqueued > 0) kickImport();
 
-    return {
-      torrentsSeen: torrents.length,
-      statusesChanged,
-      importsEnqueued,
-      errors,
-    };
+    return { torrentsSeen, statusesChanged, importsEnqueued, errors };
   },
 };

@@ -7,7 +7,11 @@
    page so a paper page never floats inside a black bar, and vice-versa).
 
    Values are copied verbatim from `READER_THEMES` in
-   docs/design/reader-prototype/reader-core.jsx.
+   the reader prototype.
+
+   `--reader-backdrop` is the surface around a page (the margin a comic page or
+   a two-page spread floats in, loading / finished screens). It sits one step
+   darker than `--reader-page` so the page edge reads without a border.
 
    `--reader-accent` choices:
      - paper → var(--color-primary): on a light paper page the app's themable
@@ -29,6 +33,7 @@
   --reader-line-2: hsl(38 12% 78%);
   --reader-sel: hsl(45 90% 62% / 0.34);
   --reader-accent: var(--color-primary);
+  --reader-backdrop: #ebe6db;
 }
 
 [data-reader-theme='sepia'] {
@@ -42,6 +47,7 @@
   --reader-line-2: hsl(33 28% 70%);
   --reader-sel: hsl(35 80% 55% / 0.34);
   --reader-accent: oklch(0.55 0.13 40);
+  --reader-backdrop: #e6d6b6;
 }
 
 [data-reader-theme='dark'] {
@@ -55,6 +61,7 @@
   --reader-line-2: hsl(240 6% 26%);
   --reader-sel: hsl(263 70% 60% / 0.32);
   --reader-accent: var(--color-primary);
+  --reader-backdrop: hsl(240 9% 7%);
 }
 
 [data-reader-theme='oled'] {
@@ -68,4 +75,5 @@
   --reader-line-2: hsl(240 6% 22%);
   --reader-sel: hsl(263 70% 60% / 0.34);
   --reader-accent: var(--color-primary);
+  --reader-backdrop: #000000;
 }

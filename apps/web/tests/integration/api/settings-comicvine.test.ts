@@ -1,11 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
+import { requestWith, sessionCookie } from '../helpers/sessions';
 import { expectShape } from '../../helpers/assert-spec';
-import { ErrorResponse } from '@/server/openapi/schemas/common';
-import {
-  ComicVineSettingsResponse,
-  SettingsOkResponse,
-} from '@/server/openapi/schemas/settings';
+import { ErrorResponse, MessageResponse } from '@/server/openapi/schemas/common';
+import { ComicVineSettingsResponse, SettingsOkResponse } from '@/server/openapi/schemas/settings';
 import { comicVineApiKeySetting } from '@/server/db/settings/comicvine';
 import { GET, PUT } from '@/app/api/settings/comicvine/route';
 import { insertUser } from '@/server/db/users';
@@ -32,14 +30,14 @@ async function adminCookie(): Promise<string> {
 describe('GET/PUT /api/settings/comicvine', () => {
   it('GET returns redacted apiKey when set', async () => {
     await comicVineApiKeySetting.set('secretkey');
-    const res = await GET();
+    const res = await GET(requestWith(await sessionCookie('admin', 'reader-admin')));
     await expectShape(ComicVineSettingsResponse, res, 'GET /api/settings/comicvine');
     const body = await res.json();
     expect(body.apiKey).toBe('****');
   });
 
   it('GET returns empty string when not set', async () => {
-    const res = await GET();
+    const res = await GET(requestWith(await sessionCookie('admin', 'reader-admin')));
     const body = await res.json();
     expect(body.apiKey).toBe('');
   });
@@ -83,5 +81,19 @@ describe('GET/PUT /api/settings/comicvine', () => {
     );
     expect(res.status).toBe(400);
     await expectShape(ErrorResponse, res, 'PUT /api/settings/comicvine (400)');
+  });
+});
+
+describe('GET /api/settings/comicvine is admin-only', () => {
+  it('401 without a session', async () => {
+    const res = await GET(requestWith(null));
+    expect(res.status).toBe(401);
+    await expectShape(MessageResponse, res, 'GET /api/settings/comicvine (401)');
+  });
+
+  it('403 for a member', async () => {
+    const res = await GET(requestWith(await sessionCookie('user', 'reader-member')));
+    expect(res.status).toBe(403);
+    await expectShape(MessageResponse, res, 'GET /api/settings/comicvine (403)');
   });
 });

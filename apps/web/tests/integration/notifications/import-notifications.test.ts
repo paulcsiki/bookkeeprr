@@ -58,7 +58,8 @@ beforeEach(async () => {
   });
   downloadId = await insertDownload({
     releaseId,
-    qbtHash: 'a'.repeat(40),
+    client: 'qbittorrent',
+    clientRef: 'a'.repeat(40),
     status: 'completed',
   });
 });

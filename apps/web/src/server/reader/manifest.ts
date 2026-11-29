@@ -14,6 +14,18 @@ import { pdfPageCount, pdfOutline } from '@/server/reader/formats/pdf';
 import { describeAudio } from '@/server/reader/formats/audio';
 import { resolveReadable, type ReadableRef, type ResolveError } from '@/server/reader/readable';
 import { mintEpubToken } from '@/server/reader/epub-token';
+import { findNextOwnedVolumeId } from '@/server/reader/queue-next';
+import { proxiedCoverUrl } from '@/server/images/allowlist';
+
+/** `metadataJson.coverUrl` of a volume row (filled by the hydrate jobs), if any. */
+function volumeCoverUrl(metadataJson: string): string | null {
+  try {
+    const meta = JSON.parse(metadataJson) as Record<string, unknown> | null;
+    return typeof meta?.coverUrl === 'string' && meta.coverUrl !== '' ? meta.coverUrl : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Build the full manifest a player consumes for a readable. Resolves the
@@ -131,7 +143,7 @@ export async function buildManifest(
     pageCount = await pdfPageCount(resolved.file!.path);
     const outline = await pdfOutline(resolved.file!.path);
     if (outline.length > 0) {
-      toc = outline.map(({ title, page }) => ({ label: title, href: '', page }));
+      toc = outline.map(({ title, page, depth }) => ({ label: title, href: '', page, depth }));
     }
   } else if (resolved.format === 'mobi' || resolved.format === 'azw3') {
     // MOBI/AZW3 are parsed and paginated entirely client-side by foliate-js
@@ -176,6 +188,28 @@ export async function buildManifest(
     };
   }
 
+  // --- up next: the next owned volume of the series (for the Finished card) ---
+  let upNext: ReaderManifest['upNext'];
+  if (resolved.volumeId !== null) {
+    const nextId = await findNextOwnedVolumeId(resolved.seriesId, resolved.volumeId);
+    if (nextId !== null) {
+      const nextVol = await getVolume(nextId);
+      const nextResolved = await resolveReadable({ volumeId: nextId });
+      if (nextVol && !('error' in nextResolved)) {
+        upNext = {
+          volumeId: nextId,
+          title: nextVol.title ?? `Vol. ${nextVol.number}`,
+          reader: nextResolved.reader,
+          fileId: nextResolved.file?.id ?? null,
+          // The next volume's own cover when hydrated, else the series cover;
+          // through the caching /api/img proxy like other covers (the mobile
+          // client can't send CDN Referers).
+          coverUrl: proxiedCoverUrl(volumeCoverUrl(nextVol.metadataJson) ?? coverUrl),
+        };
+      }
+    }
+  }
+
   const manifest = {
     ...base,
     ...(pageCount !== undefined ? { pageCount } : {}),
@@ -186,6 +220,7 @@ export async function buildManifest(
     ...(chapters !== undefined ? { chapters } : {}),
     ...(totalSec !== undefined ? { totalSec } : {}),
     ...(epubResourceToken !== undefined ? { epubResourceToken } : {}),
+    ...(upNext !== undefined ? { upNext } : {}),
     progress,
   };
 

@@ -28,10 +28,17 @@ import { topAudiobooks, type ITunesAudiobookHit } from '@/server/integrations/it
 import { nytApiKeySetting, isNytConfigured } from '@/server/db/settings/nyt';
 import { getMangaRankingMal } from '@/server/integrations/mal';
 import { malClientIdSetting, isMalConfigured } from '@/server/db/settings/mal';
+import {
+  searchProvidersSetting,
+  type SearchProviders,
+} from '@/server/db/settings/search-providers';
 import { formatDetail } from './format-detail';
 import { findInLib } from './in-lib';
 import type { ContentType } from '@/server/content-type';
+import type { DiscoverResult } from './search';
+import type { MetadataProvider } from './providers';
 import { logger } from '@/server/logger';
+import { ProviderErrorCollector, type DiscoverProviderError } from './provider-errors';
 
 const BROWSE_TIMEOUT_MS = 4_000;
 // Some providers are reliably slow on a cold fetch. Open Library's /trending
@@ -52,9 +59,15 @@ export type BrowseResultItem = {
   author?: string | null;
   isbn?: string | null;
   coverUrl?: string | null;
+  /** Synopsis, present on Suwayomi items only. */
+  description?: string | null;
   source: string;
   detail: string | null;
   inLib: boolean;
+  /** Library series this result already is (title + content type match), else null. */
+  inLibSeriesId?: number | null;
+  /** Present on Suwayomi items (`source: 'suwayomi'`); drives the Add-from-source flow. */
+  suwayomi?: DiscoverResult['suwayomi'];
   /**
    * MyAnimeList id for manga items, when known. null/absent otherwise. Mirrors
    * `sources.mal` and is what the Add flow reads to persist the cross-link.
@@ -81,7 +94,29 @@ export type BrowseRowId =
   | 'comic-recent'
   | 'audio-bestsellers'
   | 'audio-librivox'
-  | 'audio-itunes-top';
+  | 'audio-itunes-top'
+  | 'suwayomi-popular'
+  | 'suwayomi-latest';
+
+/**
+ * Provider tag per browse row, used to filter rows by provider. `trending` is
+ * absent: its provider (anilist or mal) comes from the Settings -> Discover
+ * trending source at runtime. Audio rows are tagged with their own sources,
+ * none of which is a Discover provider filter, so they show only under All.
+ */
+export const ROW_PROVIDER: Record<Exclude<BrowseRowId, 'trending'>, string> = {
+  popular: 'anilist',
+  fresh: 'anilist',
+  'novel-trending': 'anilist',
+  'novel-fresh': 'anilist',
+  'ebook-trending': 'openlibrary',
+  'comic-recent': 'comicvine',
+  'audio-bestsellers': 'nyt',
+  'audio-librivox': 'librivox',
+  'audio-itunes-top': 'itunes',
+  'suwayomi-popular': 'suwayomi',
+  'suwayomi-latest': 'suwayomi',
+};
 
 export type BrowseRow = {
   id: BrowseRowId;
@@ -90,18 +125,41 @@ export type BrowseRow = {
   items: BrowseResultItem[];
 };
 
-/** Wraps a promise with a timeout. Resolves to [] if the promise times out or rejects. */
+/** Where a browse fetch reports its failure: provider + content type it served. */
+type BrowseSink = { collector: ProviderErrorCollector; contentType: ContentType };
+
+/**
+ * Wraps a promise with a timeout. Resolves to [] if the promise times out or
+ * rejects, so one provider never breaks the page; the failure is reported to
+ * `sink` (when given) under the provider named by `source`'s first segment
+ * (`anilist-trending` -> `anilist`).
+ */
 async function withTimeout<T>(
   p: Promise<T[]>,
   source: string,
   timeoutMs: number = BROWSE_TIMEOUT_MS,
+  sink?: BrowseSink,
 ): Promise<T[]> {
-  const timeout = new Promise<T[]>((resolve) => setTimeout(() => resolve([]), timeoutMs));
+  const TIMED_OUT = Symbol('timeout');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<typeof TIMED_OUT>((resolve) => {
+    timer = setTimeout(() => resolve(TIMED_OUT), timeoutMs);
+  });
+  const provider = source.split('-')[0]!;
   try {
-    return await Promise.race([p, timeout]);
+    const out = await Promise.race([p, timeout]);
+    if (out === TIMED_OUT) {
+      logger().child({ component: 'browse', source }).warn('provider timed out');
+      sink?.collector.add(provider, sink.contentType, `timed out after ${timeoutMs / 1000}s`);
+      return [];
+    }
+    return out;
   } catch (err) {
     logger().child({ component: 'browse', source }).warn({ err }, 'provider timed out or failed');
+    sink?.collector.add(provider, sink.contentType, err);
     return [];
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -121,6 +179,7 @@ function mapMangaHits(hits: Awaited<ReturnType<typeof trendingManga>>): BrowseRe
     source: 'anilist',
     detail: formatDetail('manga', { year: h.startYear, status: h.status }),
     inLib: false,
+    inLibSeriesId: null,
     sources: { anilist: h.anilistId },
   }));
 }
@@ -137,6 +196,7 @@ function mapMalHits(hits: Awaited<ReturnType<typeof getMangaRankingMal>>): Brows
     source: 'mal',
     detail: formatDetail('manga', { year: h.year, status: h.status }),
     inLib: false,
+    inLibSeriesId: null,
     malId: h.malId,
     sources: { mal: h.malId },
   }));
@@ -174,9 +234,7 @@ async function browseMalTrending(page = 1): Promise<BrowseResultItem[]> {
   );
 }
 
-function mapNovelHits(
-  hits: Awaited<ReturnType<typeof trendingNovels>>,
-): BrowseResultItem[] {
+function mapNovelHits(hits: Awaited<ReturnType<typeof trendingNovels>>): BrowseResultItem[] {
   return hits.map((h) => ({
     contentType: 'light_novel' as const,
     sourceId: String(h.anilistId),
@@ -187,6 +245,7 @@ function mapNovelHits(
     source: 'anilist',
     detail: formatDetail('light_novel', { year: h.startYear }),
     inLib: false,
+    inLibSeriesId: null,
     sources: { anilist: h.anilistId },
   }));
 }
@@ -214,6 +273,7 @@ function mapEbookHits(hits: Awaited<ReturnType<typeof trendingBooks>>): BrowseRe
     source: 'openlibrary',
     detail: formatDetail('ebook', { year: h.firstPublishYear }),
     inLib: false,
+    inLibSeriesId: null,
   }));
 }
 
@@ -235,6 +295,7 @@ function mapComicHits(hits: Awaited<ReturnType<typeof recentVolumes>>): BrowseRe
     source: 'comicvine',
     detail: formatDetail('comic', { year: h.startYear, volumeCount: h.issueCount }),
     inLib: false,
+    inLibSeriesId: null,
   }));
 }
 
@@ -294,6 +355,7 @@ function mapNytHits(hits: NytAudioHit[]): BrowseResultItem[] {
     source: 'nyt',
     detail: formatDetail('audiobook', {}),
     inLib: false,
+    inLibSeriesId: null,
   }));
 }
 
@@ -310,6 +372,7 @@ function mapLibriVoxHits(
     source: 'librivox',
     detail: formatDetail('audiobook', {}),
     inLib: false,
+    inLibSeriesId: null,
   }));
 }
 
@@ -346,17 +409,20 @@ function mapITunesHits(hits: ITunesAudiobookHit[]): BrowseResultItem[] {
     source: 'itunes',
     detail: formatDetail('audiobook', { year: h.releaseYear }),
     inLib: false,
+    inLibSeriesId: null,
   }));
 }
 
 /** Batch-populates the inLib flag on a list of browse items. */
-async function enrichWithInLib(items: BrowseResultItem[]): Promise<BrowseResultItem[]> {
+export async function enrichWithInLib(items: BrowseResultItem[]): Promise<BrowseResultItem[]> {
   if (items.length === 0) return items;
-  const inLibSet = await findInLib(items.map((r) => ({ title: r.title, contentType: r.contentType })));
-  return items.map((r) => ({
-    ...r,
-    inLib: inLibSet.has(`${r.contentType}::${r.title.toLowerCase().trim()}`),
-  }));
+  const inLibSet = await findInLib(
+    items.map((r) => ({ title: r.title, contentType: r.contentType })),
+  );
+  return items.map((r) => {
+    const inLibSeriesId = inLibSet.get(`${r.contentType}::${r.title.toLowerCase().trim()}`) ?? null;
+    return { ...r, inLib: inLibSeriesId !== null, inLibSeriesId };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -372,19 +438,72 @@ async function enrichWithInLib(items: BrowseResultItem[]): Promise<BrowseResultI
  *   - comic      → recently added (ComicVine date_added:desc) when configured, else []
  *   - audiobook  → no browse source → [] (search-only state)
  */
-export async function getBrowseRows(contentType: ContentType): Promise<BrowseRow[]> {
+export async function getBrowseRows(
+  contentType: ContentType,
+  provider?: MetadataProvider,
+): Promise<BrowseRow[]> {
+  return (await getBrowseRowsWithErrors(contentType, provider)).rows;
+}
+
+/**
+ * `getBrowseRows` plus the providers that failed or timed out while building
+ * the rows (each failed row is simply empty). With a provider filter, only
+ * that provider's failures are reported.
+ */
+export async function getBrowseRowsWithErrors(
+  contentType: ContentType,
+  provider?: MetadataProvider,
+): Promise<{ rows: BrowseRow[]; providerErrors: DiscoverProviderError[] }> {
+  // Audio rows never match a provider filter; skip their fetches entirely.
+  if (provider && contentType === 'audiobook') return { rows: [], providerErrors: [] };
+  const sink: BrowseSink = { collector: new ProviderErrorCollector(), contentType };
+  const rows = await getAllBrowseRows(contentType, sink);
+  const providerErrors = sink.collector.list();
+  if (!provider) return { rows, providerErrors };
+  const trendingTag = await trendingProviderTag();
+  return {
+    rows: rows.filter((r) => (r.id === 'trending' ? trendingTag : ROW_PROVIDER[r.id]) === provider),
+    providerErrors: providerErrors.filter((e) => e.provider === provider),
+  };
+}
+
+async function getAllBrowseRows(contentType: ContentType, sink: BrowseSink): Promise<BrowseRow[]> {
+  // A provider switched off under Search Providers is never called, browse included.
+  const providers = await searchProvidersSetting.get();
   switch (contentType) {
     case 'manga':
-      return getMangaBrowseRows();
+      return getMangaBrowseRows(sink, providers);
     case 'light_novel':
-      return getNovelBrowseRows();
+      return providers.anilist ? getNovelBrowseRows(sink) : [];
     case 'ebook':
-      return getEbookBrowseRows();
+      return providers.openlibrary ? getEbookBrowseRows(sink) : [];
     case 'comic':
-      return getComicBrowseRows();
+      return providers.comicvine ? getComicBrowseRows(sink) : [];
     case 'audiobook':
-      return getAudiobookBrowseRows();
+      return getAudiobookBrowseRows(sink);
   }
+}
+
+/**
+ * The manga "Trending now" source. MyAnimeList when chosen (Settings ->
+ * Discover) or when AniList is switched off, as long as MAL is configured and
+ * enabled; else AniList when enabled; null when neither may be called (the
+ * Search Providers toggles mean "never call this provider", browse included).
+ */
+async function trendingSource(providers: SearchProviders): Promise<'anilist' | 'mal' | null> {
+  const [pref, malConfigured] = await Promise.all([
+    discoverTrendingSourceSetting.get(),
+    malClientIdSetting.get().then(isMalConfigured),
+  ]);
+  const malOk = malConfigured && providers.mal;
+  if (malOk && (pref === 'mal' || !providers.anilist)) return 'mal';
+  if (providers.anilist) return 'anilist';
+  return null;
+}
+
+/** The "Trending now" row's provider tag (anilist when no trending row is built). */
+async function trendingProviderTag(): Promise<'anilist' | 'mal'> {
+  return (await trendingSource(await searchProvidersSetting.get())) ?? 'anilist';
 }
 
 // ---------------------------------------------------------------------------
@@ -439,38 +558,40 @@ async function fetchCategoryPage(
     hasMore: items.length >= CATEGORY_PAGE_SIZE,
   });
 
+  const providers = await searchProvidersSetting.get();
   switch (contentType) {
     case 'manga': {
       if (rowId === 'trending') {
-        const [trendingPref, malOn] = await Promise.all([
-          discoverTrendingSourceSetting.get(),
-          malClientIdSetting.get().then(isMalConfigured),
-        ]);
-        if (trendingPref === 'mal' && malOn) {
+        const src = await trendingSource(providers);
+        if (src === 'mal') {
           const items = mapMalHits(
             await getMangaRankingMal('bypopularity', CATEGORY_PAGE_SIZE, offset),
           );
           return full(items);
         }
-        return full(mapMangaHits(await trendingManga(page)));
+        if (src === 'anilist') return full(mapMangaHits(await trendingManga(page)));
+        break;
       }
+      if (!providers.anilist) break;
       if (rowId === 'popular') return full(mapMangaHits(await popularManga(page)));
       if (rowId === 'fresh') return full(mapMangaHits(await recentManga(page)));
       break;
     }
     case 'light_novel': {
+      if (!providers.anilist) break;
       if (rowId === 'novel-trending') return full(mapNovelHits(await trendingNovels(page)));
       if (rowId === 'novel-fresh') return full(mapNovelHits(await recentNovels(page)));
       break;
     }
     case 'ebook': {
+      if (!providers.openlibrary) break;
       if (rowId === 'ebook-trending') {
         return full(mapEbookHits(await trendingBooks('daily', CATEGORY_PAGE_SIZE, offset)));
       }
       break;
     }
     case 'comic': {
-      if (rowId === 'comic-recent') {
+      if (rowId === 'comic-recent' && providers.comicvine) {
         const apiKey = await comicVineApiKeySetting.get();
         if (!isComicVineConfigured(apiKey)) return { items: [], hasMore: false };
         return full(mapComicHits(await recentVolumes(apiKey, CATEGORY_PAGE_SIZE, offset)));
@@ -507,13 +628,13 @@ async function fetchCategoryPage(
  * (LibriVox public-domain classics, no key needed). Both rows' tiles resolve an
  * Audible ASIN at add time — see the add flow.
  */
-async function getAudiobookBrowseRows(): Promise<BrowseRow[]> {
+async function getAudiobookBrowseRows(sink: BrowseSink): Promise<BrowseRow[]> {
   const rows: BrowseRow[] = [];
 
   // Popular (Apple) — keyless and deep (~100), so it leads and gives "show all"
   // real depth. Best-effort: a feed hiccup must not drop the other rows.
   try {
-    const top = await withTimeout(getITunesTopCached(), 'itunes-top');
+    const top = await withTimeout(getITunesTopCached(), 'itunes-top', BROWSE_TIMEOUT_MS, sink);
     const items = await enrichWithInLib(mapITunesHits(top).slice(0, ROW_CAP));
     if (items.length > 0) {
       rows.push({ id: 'audio-itunes-top', label: 'Popular audiobooks', meta: 'Apple', items });
@@ -526,7 +647,12 @@ async function getAudiobookBrowseRows(): Promise<BrowseRow[]> {
   // free LibriVox classics.
   const apiKey = await nytApiKeySetting.get();
   if (isNytConfigured(apiKey)) {
-    const raw = await withTimeout(browseNytAudiobooks(apiKey), 'nyt-audio');
+    const raw = await withTimeout(
+      browseNytAudiobooks(apiKey),
+      'nyt-audio',
+      BROWSE_TIMEOUT_MS,
+      sink,
+    );
     rows.push({
       id: 'audio-bestsellers',
       label: 'Audiobook bestsellers',
@@ -534,7 +660,7 @@ async function getAudiobookBrowseRows(): Promise<BrowseRow[]> {
       items: await enrichWithInLib(raw),
     });
   } else {
-    const lv = await withTimeout(browseLibriVoxAudiobooks(), 'librivox');
+    const lv = await withTimeout(browseLibriVoxAudiobooks(), 'librivox', BROWSE_TIMEOUT_MS, sink);
     rows.push({
       id: 'audio-librivox',
       label: 'Free audiobooks',
@@ -546,35 +672,39 @@ async function getAudiobookBrowseRows(): Promise<BrowseRow[]> {
   return rows;
 }
 
-async function getComicBrowseRows(): Promise<BrowseRow[]> {
+async function getComicBrowseRows(sink: BrowseSink): Promise<BrowseRow[]> {
   if (!isComicVineConfigured(await comicVineApiKeySetting.get())) return [];
-  const recentRaw = await withTimeout(browseComicsRecent(), 'comicvine-recent');
+  const recentRaw = await withTimeout(
+    browseComicsRecent(),
+    'comicvine-recent',
+    BROWSE_TIMEOUT_MS,
+    sink,
+  );
   const recent = await enrichWithInLib(recentRaw);
-  return [
-    { id: 'comic-recent', label: 'Recently added', meta: 'ComicVine', items: recent },
-  ];
+  return [{ id: 'comic-recent', label: 'Recently added', meta: 'ComicVine', items: recent }];
 }
 
-async function getNovelBrowseRows(): Promise<BrowseRow[]> {
+async function getNovelBrowseRows(sink: BrowseSink): Promise<BrowseRow[]> {
   const [trendingRaw, freshRaw] = await Promise.all([
-    withTimeout(browseNovelTrending(), 'anilist-novel-trending'),
-    withTimeout(browseNovelRecent(), 'anilist-novel-recent'),
+    withTimeout(browseNovelTrending(), 'anilist-novel-trending', BROWSE_TIMEOUT_MS, sink),
+    withTimeout(browseNovelRecent(), 'anilist-novel-recent', BROWSE_TIMEOUT_MS, sink),
   ]);
   const [trending, fresh] = await Promise.all([
     enrichWithInLib(trendingRaw),
     enrichWithInLib(freshRaw),
   ]);
   return [
-    { id: 'novel-trending', label: 'Trending now',  meta: 'AniList · trending', items: trending },
-    { id: 'novel-fresh',    label: 'New this week', meta: 'Recent entries',     items: fresh },
+    { id: 'novel-trending', label: 'Trending now', meta: 'AniList · trending', items: trending },
+    { id: 'novel-fresh', label: 'New this week', meta: 'Recent entries', items: fresh },
   ];
 }
 
-async function getEbookBrowseRows(): Promise<BrowseRow[]> {
+async function getEbookBrowseRows(sink: BrowseSink): Promise<BrowseRow[]> {
   const trendingRaw = await withTimeout(
     browseEbookTrending(),
     'openlibrary-trending',
     SLOW_PROVIDER_TIMEOUT_MS,
+    sink,
   );
   const trending = await enrichWithInLib(trendingRaw);
   return [
@@ -582,30 +712,30 @@ async function getEbookBrowseRows(): Promise<BrowseRow[]> {
   ];
 }
 
-async function getMangaBrowseRows(): Promise<BrowseRow[]> {
-  // Three named rows: trending, popular, fresh.
-  // The trending row's source is configurable (Settings → Discover):
-  //   - 'anilist' (default): AniList's real TRENDING_DESC sort.
-  //   - 'mal': MyAnimeList's popularity ranking, when MAL is configured;
-  //     otherwise falls back to AniList trending.
-  // popular/fresh still use curated queries / sorted browse.
-  const [trendingPref, malOn] = await Promise.all([
-    discoverTrendingSourceSetting.get(),
-    malClientIdSetting.get().then(isMalConfigured),
-  ]);
+async function getMangaBrowseRows(
+  sink: BrowseSink,
+  providers: SearchProviders,
+): Promise<BrowseRow[]> {
+  // Three named rows: trending, popular, fresh. Trending comes from MyAnimeList
+  // or AniList (see trendingSource); popular and fresh are AniList only, so
+  // they are left out when AniList is switched off.
+  const src = await trendingSource(providers);
   // withTimeout already resolves to [] on timeout/error, so each row is resilient.
-  const trendingSource =
-    trendingPref === 'mal' && malOn
-      ? withTimeout(browseMalTrending(), 'mal-trending')
-      : withTimeout(browseAnilistTrending(), 'anilist-trending');
-
+  const empty = Promise.resolve([] as BrowseResultItem[]);
   const [trendingRaw, popularRaw, freshRaw] = await Promise.all([
-    trendingSource,
+    src === 'mal'
+      ? withTimeout(browseMalTrending(), 'mal-trending', BROWSE_TIMEOUT_MS, sink)
+      : src === 'anilist'
+        ? withTimeout(browseAnilistTrending(), 'anilist-trending', BROWSE_TIMEOUT_MS, sink)
+        : empty,
     // popular: AniList POPULARITY_DESC, manga-only (consistent + paginatable).
-    withTimeout(browsePopularManga(), 'anilist-popular'),
-    // fresh: genuinely recent manga via AniList's sorted browse (a text query
-    // like "new release 2024" matches no titles).
-    withTimeout(browseRecentManga(), 'anilist-recent'),
+    providers.anilist
+      ? withTimeout(browsePopularManga(), 'anilist-popular', BROWSE_TIMEOUT_MS, sink)
+      : empty,
+    // fresh: genuinely recent manga via AniList's sorted browse.
+    providers.anilist
+      ? withTimeout(browseRecentManga(), 'anilist-recent', BROWSE_TIMEOUT_MS, sink)
+      : empty,
   ]);
 
   const [trending, popular, fresh] = await Promise.all([
@@ -614,12 +744,14 @@ async function getMangaBrowseRows(): Promise<BrowseRow[]> {
     enrichWithInLib(freshRaw),
   ]);
 
-  const trendingMeta =
-    trendingPref === 'mal' && malOn ? 'MyAnimeList · popularity' : 'AniList · trending';
-
-  return [
-    { id: 'trending', label: 'Trending now',        meta: trendingMeta,        items: trending },
-    { id: 'popular',  label: 'Popular',             meta: 'AniList · popular',  items: popular },
-    { id: 'fresh',    label: 'New this week',        meta: 'Recent entries',     items: fresh },
-  ];
+  const rows: BrowseRow[] = [];
+  if (src !== null) {
+    const meta = src === 'mal' ? 'MyAnimeList · popularity' : 'AniList · trending';
+    rows.push({ id: 'trending', label: 'Trending now', meta, items: trending });
+  }
+  if (providers.anilist) {
+    rows.push({ id: 'popular', label: 'Popular', meta: 'AniList · popular', items: popular });
+    rows.push({ id: 'fresh', label: 'New this week', meta: 'Recent entries', items: fresh });
+  }
+  return rows;
 }

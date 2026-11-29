@@ -2,10 +2,12 @@ import { test, expect, type Page } from '@playwright/test';
 import { composeDownUp } from './fixtures/compose';
 import { createFirstAdmin, signIn } from './helpers/auth';
 import { seedReaderFixtures, type ReaderSeed } from './helpers/reader-seed';
+import { seedSeriesWithFile } from './helpers/acquisition-seed';
 
 test.describe.configure({ timeout: 180_000 });
 
 let seed: ReaderSeed;
+let pdfVolumeId = 0;
 
 test.beforeAll(async ({ browser }) => {
   composeDownUp();
@@ -17,6 +19,7 @@ test.beforeAll(async ({ browser }) => {
   await ctx.close();
 
   seed = seedReaderFixtures();
+  pdfVolumeId = seedSeriesWithFile('Seed PDF Book', 'ebook', 'sample.pdf').volumeId;
 });
 
 /** Sign in, then return the page already authenticated. */
@@ -112,6 +115,90 @@ test.describe('Web reader', () => {
     expect(progress.position).toBe(0.5);
   });
 
+  test('epub font list is Book, Serif, Sans, Mono, Dyslexic; Book is the default and adds no font rule', async ({
+    page,
+  }) => {
+    await loggedIn(page);
+    await page.goto(`/read/f/${seed.ebook.fileId}`);
+    const iframe = page.locator('iframe[title="EPUB content"]');
+    await expect(iframe).toBeVisible();
+    const frame = page.frameLocator('iframe[title="EPUB content"]');
+    await expect(frame.locator('body')).not.toBeEmpty();
+
+    await page.mouse.move(200, 200);
+    await page.getByRole('button', { name: 'Display settings' }).click();
+    const fonts = page.getByRole('radiogroup', { name: 'Font' });
+    await expect(fonts.getByRole('radio')).toHaveText([
+      'Book',
+      'Serif',
+      'Sans',
+      'Mono',
+      'Dyslexic',
+    ]);
+    await expect(fonts.getByRole('radio', { name: 'Book' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+
+    // Book leaves the publisher's CSS alone: no font-family rule, no injected face.
+    const injected = (): Promise<{ css: string; face: boolean }> =>
+      frame.locator('body').evaluate((b) => ({
+        css: b.ownerDocument.getElementById('rd-inject')?.textContent ?? '',
+        face: b.ownerDocument.getElementById('rd-font') !== null,
+      }));
+    await expect.poll(async () => (await injected()).css.length).toBeGreaterThan(0);
+    expect((await injected()).css).not.toMatch(/font-family/);
+    expect((await injected()).face).toBe(false);
+  });
+
+  test('epub Sans applies Geist inside the book document', async ({ page }) => {
+    await loggedIn(page);
+    await page.goto(`/read/f/${seed.ebook.fileId}`);
+    const frame = page.frameLocator('iframe[title="EPUB content"]');
+    await expect(frame.locator('body')).not.toBeEmpty();
+
+    await page.mouse.move(200, 200);
+    await page.getByRole('button', { name: 'Display settings' }).click();
+    await page
+      .getByRole('radiogroup', { name: 'Font' })
+      .getByRole('radio', { name: 'Sans' })
+      .click();
+
+    await expect
+      .poll(() => frame.locator('body').evaluate((b) => getComputedStyle(b).fontFamily))
+      .toContain('Geist');
+    const loaded = await frame.locator('body').evaluate(async (b) => {
+      await b.ownerDocument.fonts.load('16px Geist');
+      return b.ownerDocument.fonts.check('16px Geist');
+    });
+    expect(loaded).toBe(true);
+  });
+
+  test('pdf Fit width fills the width and scrolls a tall page; Fit page does not', async ({
+    page,
+  }) => {
+    await loggedIn(page);
+    await page.goto(`/read/v/${pdfVolumeId}`);
+    const surface = page.getByTestId('pdf-surface');
+    await expect(surface).toBeVisible({ timeout: 20_000 });
+    await expect(surface).toHaveAttribute('data-fit', 'height');
+    const overflows = (): Promise<boolean> =>
+      surface.evaluate((el) => el.scrollHeight > el.clientHeight + 1);
+    expect(await overflows()).toBe(false);
+
+    await page.mouse.move(200, 200);
+    await page.getByRole('button', { name: 'Display settings' }).click();
+    const fit = page.getByRole('radiogroup', { name: 'Fit' });
+    await expect(fit.getByRole('radio')).toHaveText(['Fit page', 'Fit width']);
+    await fit.getByRole('radio', { name: 'Fit width' }).click();
+    await expect(surface).toHaveAttribute('data-fit', 'width');
+    await expect.poll(overflows).toBe(true);
+
+    await fit.getByRole('radio', { name: 'Fit page' }).click();
+    await expect(surface).toHaveAttribute('data-fit', 'height');
+    await expect.poll(overflows).toBe(false);
+  });
+
   test('switching the reader theme recolors the chrome', async ({ page }) => {
     await loggedIn(page);
     await page.goto(`/read/f/${seed.comic.fileId}`);
@@ -119,13 +206,61 @@ test.describe('Web reader', () => {
     await expect(root).toHaveAttribute('data-reader-theme', /.+/);
     const before = await root.getAttribute('data-reader-theme');
 
-    // Open the Display sheet and pick a different theme swatch.
-    await page.getByRole('button', { name: 'Display' }).click();
+    // Comics chrome auto-hides when the pointer idles; moving it brings the
+    // top bar back. Then open the Display panel and pick another swatch.
+    await page.mouse.move(200, 200);
+    await page.getByRole('button', { name: 'Display settings' }).click();
     // Paper is a light theme; OLED a dark one — pick whichever differs.
     const target = before === 'paper' ? 'OLED theme' : 'Paper theme';
     await page.getByRole('button', { name: target }).click();
 
     await expect(root).not.toHaveAttribute('data-reader-theme', before ?? '');
+  });
+
+  test('a bookmark is saved server-side and survives a reload', async ({ page }) => {
+    await loggedIn(page);
+    const key = `page:file:${seed.comic.fileId}`;
+    // Start clean: drop any bookmarks an earlier run left behind.
+    const existing = await page.request.get(`/api/reader/bookmarks/${encodeURIComponent(key)}`);
+    for (const b of ((await existing.json()) as { bookmarks: { id: number }[] }).bookmarks) {
+      await page.request.delete(`/api/reader/bookmarks/${encodeURIComponent(key)}/${b.id}`);
+    }
+    // ...and open on page 1: the resume test above leaves the comic on page 2.
+    const reset = await page.request.put(`/api/reader/progress/${encodeURIComponent(key)}`, {
+      data: {
+        position: 0,
+        locator: { page: 0 },
+        seriesId: seed.comic.seriesId,
+        volumeId: seed.comic.volumeId,
+        libraryFileId: seed.comic.fileId,
+        contentType: 'comic',
+      },
+    });
+    expect(reset.ok()).toBe(true);
+
+    await page.goto(`/read/f/${seed.comic.fileId}`);
+    await expect(page.getByAltText('Page 1')).toBeVisible();
+    await page.mouse.move(200, 200);
+    await page.getByRole('button', { name: 'Bookmark this page' }).click();
+    await expect
+      .poll(async () => {
+        const r = await page.request.get(`/api/reader/bookmarks/${encodeURIComponent(key)}`);
+        return ((await r.json()) as { bookmarks: unknown[] }).bookmarks.length;
+      })
+      .toBe(1);
+
+    await page.reload();
+    await page.mouse.move(220, 220);
+    await expect(page.getByRole('button', { name: 'Remove bookmark' })).toBeVisible();
+
+    // Clean up so later tests start without a bookmark.
+    await page.getByRole('button', { name: 'Remove bookmark' }).click();
+    await expect
+      .poll(async () => {
+        const r = await page.request.get(`/api/reader/bookmarks/${encodeURIComponent(key)}`);
+        return ((await r.json()) as { bookmarks: unknown[] }).bookmarks.length;
+      })
+      .toBe(0);
   });
 
   test('reopening a finished readable restarts at the beginning with a toast', async ({
@@ -171,7 +306,7 @@ test.describe('Web reader', () => {
 
     await page.goto(`/read/f/${seed.comic.fileId}`);
     // Restart toast appears, and we're back on page 1.
-    await expect(page.getByText(/Finished last time/i)).toBeVisible();
+    await expect(page.getByText(/You finished this last time/i)).toBeVisible();
     await expect(page.getByAltText('Page 1')).toBeVisible();
 
     // The dashboard's Continue-reading rail lists IN-PROGRESS items only
@@ -196,11 +331,9 @@ test.describe('Web reader', () => {
     // library page). It surfaces the now-in-progress item; each card links
     // straight into the reader at the saved position.
     await page.goto('/dashboard');
-    const rail = page.getByText('Continue reading', { exact: false });
+    const rail = page.getByRole('region', { name: 'Continue reading' });
     await expect(rail).toBeVisible();
-    await expect(
-      page.locator(`a[href="/read/f/${seed.comic.fileId}"]`).first(),
-    ).toBeVisible();
+    await expect(page.locator(`a[href="/read/f/${seed.comic.fileId}"]`).first()).toBeVisible();
 
     void context;
   });

@@ -5,7 +5,7 @@ import { scoringWeightsSetting, adultFilterSetting } from '@/server/db/settings/
 import { createReplayRun, getInProgressReplayRun, listReplayRuns } from '@/server/db/replay-runs';
 import { enqueueJob } from '@/server/db/jobs';
 import { recordAuditEvent } from '@/server/audit/record';
-import { extractProxyIp, extractClientIp } from '@/server/auth/forward-auth/peer';
+import { extractPeerIp, extractClientIp } from '@/server/auth/forward-auth/peer';
 import { getSeries } from '@/server/db/series';
 
 export const dynamic = 'force-dynamic';
@@ -68,7 +68,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     target: { kind: 'replay_run', id: String(run.id) },
     metadata: auditMetadata,
     context: {
-      peerIp: extractProxyIp(req),
+      peerIp: extractPeerIp(req),
       clientIp: extractClientIp(req),
       userAgent: req.headers.get('user-agent'),
     },

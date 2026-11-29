@@ -3,9 +3,12 @@ import { getDb, closeDb } from './server/db/client';
 import { logger } from './server/logger';
 import { env } from './server/config/env';
 import { seedDefaultQualityProfile } from './server/db/quality-profiles';
+import { hashLegacySessionTokens } from './server/db/sessions';
+import { encryptPlaintextTotpSecrets } from './server/auth/totp-migrate';
 import { seedDefaultIndexers } from './server/db/indexers';
 import {
   startScheduler,
+  recoverInterruptedJobsAtStartup,
   tickEntry,
   metadataHydrateEntry,
   malHydrateEntry,
@@ -34,6 +37,8 @@ import {
   seriesReleaseSearchEntry,
   prowlarrSyncEntry,
   bookSeriesDetectEntry,
+  suwayomiLinkProposeEntry,
+  volumeBundleEntry,
   type SchedulerHandle,
 } from './server/jobs/scheduler';
 import { heartbeatSetting } from './server/health';
@@ -45,12 +50,19 @@ async function writeHeartbeat(): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  const bootedAt = new Date();
   env();
   const log = logger().child({ component: 'worker' });
   log.info('worker starting');
 
   migrate(getDb(), { migrationsFolder: './drizzle' });
   log.info('migrations applied');
+
+  const encryptedTotp = await encryptPlaintextTotpSecrets();
+  if (encryptedTotp > 0) log.info({ count: encryptedTotp }, 'encrypted stored two-factor secrets');
+
+  const hashedSessions = await hashLegacySessionTokens();
+  if (hashedSessions > 0) log.info({ count: hashedSessions }, 'hashed stored session tokens');
 
   await seedDefaultQualityProfile();
   log.info('default quality profile seeded');
@@ -63,7 +75,7 @@ async function main(): Promise<void> {
     writeHeartbeat().catch((err: unknown) => log.error({ err }, 'heartbeat write failed'));
   }, HEARTBEAT_INTERVAL_MS);
 
-  const schedulerHandle: SchedulerHandle = startScheduler([
+  const entries = [
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     tickEntry as any,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -120,7 +132,16 @@ async function main(): Promise<void> {
     prowlarrSyncEntry as any,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     bookSeriesDetectEntry as any,
-  ]);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    suwayomiLinkProposeEntry as any,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    volumeBundleEntry as any,
+  ];
+
+  // Jobs a previous process left in `running` would block their work forever.
+  await recoverInterruptedJobsAtStartup(entries, bootedAt);
+
+  const schedulerHandle: SchedulerHandle = startScheduler(entries);
 
   const shutdown = (signal: NodeJS.Signals): void => {
     log.info({ signal }, 'worker shutting down');

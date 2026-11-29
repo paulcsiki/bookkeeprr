@@ -50,7 +50,9 @@ describe('purgeCachedImage', () => {
   });
 
   it('is a no-op when no cache file exists', async () => {
-    await expect(purgeCachedImage('https://uploads.mangadex.org/none.jpg')).resolves.toBeUndefined();
+    await expect(
+      purgeCachedImage('https://uploads.mangadex.org/none.jpg'),
+    ).resolves.toBeUndefined();
   });
 
   it('ignores null / empty urls', async () => {

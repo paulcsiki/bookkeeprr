@@ -12,7 +12,10 @@
 import type { SeriesRow } from '@/server/db/schema';
 import type { BookSeriesRow } from '@/server/db/schema';
 import { searchSeriesVolumes, deriveSeriesFromEditions } from '@/server/integrations/googlebooks';
-import { googleBooksApiKeyOrNull, googleBooksApiKeySetting } from '@/server/db/settings/googlebooks';
+import {
+  googleBooksApiKeyOrNull,
+  googleBooksApiKeySetting,
+} from '@/server/db/settings/googlebooks';
 import {
   getEditionByIsbn,
   getWork,
@@ -28,6 +31,10 @@ export type DetectBookSeriesResult = {
   source: BookSeriesRow['source'];
   externalId: string | null;
   position: number | null;
+  /** Series-level artwork, when the provider exposes one (else first entry's cover). */
+  coverUrl: string | null;
+  /** Series-level description, when the provider exposes one. */
+  description: string | null;
   entries: Array<{
     position: number | null;
     title: string;
@@ -64,7 +71,8 @@ async function detectEbookViaOpenLibrary(
 
     const seriesEntry = work.series[0]!;
     const seriesKey = seriesEntry.series.key;
-    const position = seriesEntry.position != null ? (parseInt(seriesEntry.position, 10) || null) : null;
+    const position =
+      seriesEntry.position != null ? parseInt(seriesEntry.position, 10) || null : null;
 
     const olSeries = await getOLSeries(seriesKey);
     if (!olSeries?.name) return null;
@@ -87,6 +95,8 @@ async function detectEbookViaOpenLibrary(
       source: 'openlibrary',
       externalId: seriesKey,
       position,
+      coverUrl: entries.find((e) => e.coverUrl)?.coverUrl ?? null,
+      description: null,
       entries,
     };
   } catch (err) {
@@ -118,10 +128,12 @@ async function detectEbook(series: SeriesRow): Promise<DetectBookSeriesResult | 
   try {
     editions = await searchSeriesVolumes(candidateName, series.publisher, apiKey);
   } catch (err) {
-    logger().child({ component: 'book_series_detect' }).warn(
-      { seriesId: series.id, err: (err as Error).message },
-      'google books series volumes search failed; trying openlibrary fallback',
-    );
+    logger()
+      .child({ component: 'book_series_detect' })
+      .warn(
+        { seriesId: series.id, err: (err as Error).message },
+        'google books series volumes search failed; trying openlibrary fallback',
+      );
     // D. OL fallback when GB throws (e.g. 429).
     return await detectEbookViaOpenLibrary(series);
   }
@@ -145,6 +157,8 @@ async function detectEbook(series: SeriesRow): Promise<DetectBookSeriesResult | 
     source: 'googlebooks',
     externalId: derived.volumes[0]?.googleBooksVolumeId ?? null,
     position,
+    coverUrl: derived.seriesCoverUrl ?? derived.volumes[0]?.coverUrl ?? null,
+    description: derived.seriesDescription,
     entries,
   };
 }
@@ -201,10 +215,12 @@ async function detectAudiobook(series: SeriesRow): Promise<DetectBookSeriesResul
     const query = author ? `${title} ${author}` : title;
     hits = await searchAudiobooks(query);
   } catch (err) {
-    logger().child({ component: 'book_series_detect' }).warn(
-      { seriesId: series.id, err: (err as Error).message },
-      'iTunes audiobook search failed; skipping audiobook detection',
-    );
+    logger()
+      .child({ component: 'book_series_detect' })
+      .warn(
+        { seriesId: series.id, err: (err as Error).message },
+        'iTunes audiobook search failed; skipping audiobook detection',
+      );
     return null;
   }
 
@@ -233,6 +249,8 @@ async function detectAudiobook(series: SeriesRow): Promise<DetectBookSeriesResul
       source: 'itunes',
       externalId: String(hit.collectionId),
       position: null,
+      coverUrl: hit.coverUrl,
+      description: null,
       entries: [],
     };
   }
@@ -251,9 +269,7 @@ async function detectAudiobook(series: SeriesRow): Promise<DetectBookSeriesResul
  * when nothing could be determined or when the content type is unsupported.
  * Never throws — all integration errors return null.
  */
-export async function detectBookSeries(
-  series: SeriesRow,
-): Promise<DetectBookSeriesResult | null> {
+export async function detectBookSeries(series: SeriesRow): Promise<DetectBookSeriesResult | null> {
   try {
     if (series.contentType === 'ebook') {
       return await detectEbook(series);
@@ -264,10 +280,12 @@ export async function detectBookSeries(
     // Not a supported content type for series detection.
     return null;
   } catch (err) {
-    logger().child({ component: 'book_series_detect' }).warn(
-      { seriesId: series.id, err: (err as Error).message },
-      'detectBookSeries unexpected error; returning null',
-    );
+    logger()
+      .child({ component: 'book_series_detect' })
+      .warn(
+        { seriesId: series.id, err: (err as Error).message },
+        'detectBookSeries unexpected error; returning null',
+      );
     return null;
   }
 }

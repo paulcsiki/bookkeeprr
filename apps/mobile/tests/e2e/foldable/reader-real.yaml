@@ -1,0 +1,79 @@
+appId: com.bookkeeprr.app
+# Foldable comics reader: a two-page spread unfolded in landscape, one page folded.
+# The reader stays open (same title, no reload) across a fold and an unfold.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../tablet/subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- scrollUntilVisible:
+    element: { id: 'grid-card-2' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-2' }
+- extendedWaitUntil:
+    visible: { id: 'screen-series-overview' }
+    timeout: 15000
+- tapOn: { id: 'btn-volumes' }
+- scrollUntilVisible:
+    element: { id: 'vol-2' }
+    timeout: 10000
+    centerElement: true
+- tapOn: { id: 'vol-2' }
+- extendedWaitUntil:
+    visible: { id: 'ctx-read|volume-action-read' }
+    timeout: 10000
+- tapOn: { id: 'ctx-read|volume-action-read' }
+- extendedWaitUntil:
+    visible: { id: 'reader-comics' }
+    timeout: 20000
+- extendedWaitUntil:
+    visible: 'Page . of 3'
+    timeout: 20000
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: reader-unfolded-land
+
+# --- fold while reading ---
+- runFlow: { file: subflows/fold-portrait.yaml }
+- assertVisible: { id: 'reader-comics' }
+- assertNotVisible: { id: 'reader-error' }
+- extendedWaitUntil:
+    visible: 'Page . of 3'
+    timeout: 10000
+- takeScreenshot: reader-folded
+- runFlow: { file: subflows/unfold-landscape.yaml }
+- assertVisible: { id: 'reader-comics' }
+- assertNotVisible: { id: 'reader-error' }
+- extendedWaitUntil:
+    visible: 'Page . of 3'
+    timeout: 10000
+- takeScreenshot: reader-unfolded-after
+
+# --- the display panel stays open across a fold ---
+- runFlow:
+    when:
+      notVisible: { id: 'reader-chrome-top' }
+    commands:
+      - tapOn: { id: 'reader-tap-overlay' }
+- tapOn: { id: 'reader-settings-btn' }
+- extendedWaitUntil:
+    visible: { id: 'reader-pages-per-screen-double' }
+    timeout: 5000
+- runFlow: { file: subflows/fold-portrait.yaml }
+# The panel (a modal) stays open and becomes a bottom panel.
+- extendedWaitUntil:
+    visible: 'Display'
+    timeout: 5000
+- takeScreenshot: reader-folded-display-panel
+- runFlow: { file: subflows/unfold.yaml }
+- extendedWaitUntil:
+    visible: 'Display'
+    timeout: 5000
+- pressKey: back
+- assertVisible: { id: 'reader-comics' }

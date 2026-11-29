@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { closeDb, getDb } from '@/server/db/client';
-import { enqueueJob, claimNextJob, recordJobResult, activeJobKindsForSeries } from '@/server/db/jobs';
+import {
+  enqueueJob,
+  claimNextJob,
+  recordJobResult,
+  activeJobKindsForSeries,
+} from '@/server/db/jobs';
 
 let tmp: string;
 beforeEach(() => {

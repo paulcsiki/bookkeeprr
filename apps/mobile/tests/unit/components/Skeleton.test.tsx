@@ -9,7 +9,9 @@ it('renders the line variant with the requested width/height', async () => {
     </ThemeProvider>,
   );
   const el = getByTestId('skel');
-  const styles = Array.isArray(el.props.style) ? Object.assign({}, ...el.props.style) : el.props.style;
+  const styles = Array.isArray(el.props.style)
+    ? Object.assign({}, ...el.props.style)
+    : el.props.style;
   expect(styles.width).toBe(120);
   expect(styles.height).toBe(10);
 });
@@ -20,6 +22,8 @@ it('renders the cover variant (aspect 3/4)', async () => {
       <Skeleton testID="skel" variant="cover" />
     </ThemeProvider>,
   );
-  const styles = Array.isArray(getByTestId('skel').props.style) ? Object.assign({}, ...getByTestId('skel').props.style) : getByTestId('skel').props.style;
+  const styles = Array.isArray(getByTestId('skel').props.style)
+    ? Object.assign({}, ...getByTestId('skel').props.style)
+    : getByTestId('skel').props.style;
   expect(styles.aspectRatio).toBe(3 / 4);
 });

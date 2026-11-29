@@ -70,7 +70,8 @@ describe('getEditionByIsbn', () => {
     __setOpenLibraryFetcherForTests(async () => ({
       ok: true,
       status: 200,
-      text: async () => JSON.stringify({ key: '/books/OL1M', title: 'Orphan', publish_date: '2000' }),
+      text: async () =>
+        JSON.stringify({ key: '/books/OL1M', title: 'Orphan', publish_date: '2000' }),
     }));
     const ed = await getEditionByIsbn('9780000000001');
     expect(ed).not.toBeNull();

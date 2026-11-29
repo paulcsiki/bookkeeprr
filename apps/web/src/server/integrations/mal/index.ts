@@ -13,10 +13,4 @@ export {
   parseMalYear,
   collectMalTitles,
 } from './schemas';
-export type {
-  MalMangaHit,
-  MalMangaDetail,
-  MalTitles,
-  MalStatus,
-  MalMangaNodeT,
-} from './schemas';
+export type { MalMangaHit, MalMangaDetail, MalTitles, MalStatus, MalMangaNodeT } from './schemas';

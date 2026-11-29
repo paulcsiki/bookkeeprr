@@ -4,6 +4,7 @@ import { useTokens } from '@/theme/ThemeProvider';
 import { fonts } from '@/theme/typography';
 import { withAlpha } from '@/theme/color';
 import type { ContentType } from '@/api/schemas';
+import { TypePill } from './kit/TypePill';
 
 type PillKind = ContentType | 'primary' | 'neutral';
 type PillSize = 'xs' | 'sm' | 'md';
@@ -43,9 +44,13 @@ export function Pill({
     fg = t.textMuted;
     line = t.border;
   } else {
-    const color = { manga: t.manga, comic: t.comic, novel: t.novel, ebook: t.ebook, audio: t.audio }[
-      kind
-    ];
+    const color = {
+      manga: t.manga,
+      comic: t.comic,
+      novel: t.novel,
+      ebook: t.ebook,
+      audio: t.audio,
+    }[kind];
     // Solid card/surface background; type-colored text and border at 0.5 opacity.
     // Matches web ContentTypePill: bg=card, color=type-var, border-color=type-var/0.5.
     bg = t.surface;
@@ -83,7 +88,18 @@ export function Pill({
 }
 
 // Back-compat wrapper used across the library lists.
-export function ContentTypePill({ type, size = 'sm' }: { type: ContentType; size?: PillSize }) {
+// `variant="solid"` renders the redesign's filled `TypePill` (type accent fill,
+// dark ink, human label) - same as web ContentTypePill's `solid` variant.
+export function ContentTypePill({
+  type,
+  size = 'sm',
+  variant = 'outline',
+}: {
+  type: ContentType;
+  size?: PillSize;
+  variant?: 'outline' | 'solid';
+}) {
+  if (variant === 'solid') return <TypePill type={type} size={size === 'xs' ? 'xs' : 'sm'} />;
   return (
     <Pill kind={type} size={size}>
       {type}

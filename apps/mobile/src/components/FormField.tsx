@@ -23,7 +23,9 @@ export function FormField({ label, helper, error, trailing, children, style }: P
           {helper && !error ? (
             <Text style={[text.monoSm, { color: t.textMuted, marginTop: 2 }]}>{helper}</Text>
           ) : null}
-          {error ? <Text style={[text.monoSm, { color: t.errFg, marginTop: 2 }]}>{error}</Text> : null}
+          {error ? (
+            <Text style={[text.monoSm, { color: t.errFg, marginTop: 2 }]}>{error}</Text>
+          ) : null}
         </View>
         {trailing ?? null}
       </View>

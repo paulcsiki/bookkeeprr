@@ -137,6 +137,63 @@ export async function searchMangaTitles(title: string, limit = 10): Promise<stri
   return out;
 }
 
+/** A MangaDex title-search hit with what Discover shows and adds from. */
+export type MangaDexSearchHit = {
+  mangadexId: string;
+  title: string;
+  description: string | null;
+  status: string | null;
+  year: number | null;
+  coverUrl: string | null;
+  /** AniList / MyAnimeList ids from the manga's `links`, when MangaDex has them. */
+  anilistId: number | null;
+  malId: number | null;
+};
+
+function localizedMap(v: unknown): Record<string, string> {
+  return v != null && !Array.isArray(v) && typeof v === 'object'
+    ? (v as Record<string, string>)
+    : {};
+}
+
+function positiveInt(v: string | undefined): number | null {
+  if (v == null || !/^\d+$/.test(v)) return null;
+  const n = Number(v);
+  return n > 0 ? n : null;
+}
+
+/**
+ * MangaDex title search for Discover when MangaDex is the only manga provider:
+ * up to `limit` hits by relevance, with cover art, an English (or first)
+ * synopsis, and the AniList / MAL ids MangaDex links to.
+ */
+export async function searchMangaDex(title: string, limit = 20): Promise<MangaDexSearchHit[]> {
+  const raw = await mdGet<unknown>('/manga', {
+    title,
+    limit,
+    'order[relevance]': 'desc',
+    'includes[]': ['cover_art'],
+  });
+  const parsed = MdSearchResponse.parse(raw);
+  return parsed.data.map((m) => {
+    const a = m.attributes;
+    const t = a.title ?? {};
+    const desc = localizedMap(a.description);
+    const links = localizedMap(a.links);
+    const fileName = m.relationships?.find((r) => r.type === 'cover_art')?.attributes?.fileName;
+    return {
+      mangadexId: m.id,
+      title: t.en ?? t['ja-ro'] ?? t['en-us'] ?? Object.values(t)[0] ?? '',
+      description: desc.en ?? Object.values(desc)[0] ?? null,
+      status: a.status ?? null,
+      year: a.year ?? null,
+      coverUrl: fileName ? `https://uploads.mangadex.org/covers/${m.id}/${fileName}.512.jpg` : null,
+      anilistId: positiveInt(links.al),
+      malId: positiveInt(links.mal),
+    };
+  });
+}
+
 // MangaDex feed pages at 500 max and caps offset at 10000.
 const FEED_PAGE_SIZE = 500;
 const FEED_MAX_OFFSET = 10000;

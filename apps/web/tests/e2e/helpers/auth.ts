@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 
 /** `<handle>@example.com` for a bare handle; pass through anything already an email. */
 function asEmail(username: string): string {
@@ -22,17 +22,22 @@ export async function createFirstAdmin(
   args: { username: string; password: string },
 ): Promise<void> {
   await page.goto('/first-run');
-  // Step 0: the welcome screen — advance into the admin form.
-  await page.getByRole('button', { name: /Begin setup/i }).click();
-  // Step 1: ADMIN ACCOUNT — email + password + confirm.
+  // Step 1: Welcome - advance into the account step.
+  // The click is a silent no-op if it lands before React hydrates, so retry it
+  // until the next step's field shows up instead of waiting on a dead click.
+  await expect(async () => {
+    await page.getByRole('button', { name: /^Get started/i }).click({ timeout: 5_000 });
+    await expect(page.locator('#admin-email')).toBeVisible({ timeout: 3_000 });
+  }).toPass({ timeout: 45_000 });
+  // Step 2: Your account - email + password + confirm.
   await page.locator('#admin-email').fill(asEmail(args.username));
   await page.locator('#admin-password').fill(args.password);
   await page.locator('#admin-confirm').fill(args.password);
   wizardEmails.add(asEmail(args.username));
-  await page.getByRole('button', { name: /Create admin/i }).click();
-  // The wizard advances to step 2 (STORAGE); the URL stays /first-run. Wait for
-  // that step's eyebrow as the success signal.
-  await page.getByText(/STEP 2 · STORAGE/i).waitFor({ timeout: 15_000 });
+  await page.getByRole('button', { name: /^Continue/i }).click();
+  // The wizard advances to Storage; the URL stays /first-run. Wait for that
+  // step's heading as the success signal.
+  await page.getByRole('heading', { name: 'Where your files live' }).waitFor({ timeout: 15_000 });
 }
 
 async function attemptLogin(page: Page, identifier: string, password: string): Promise<boolean> {
@@ -44,8 +49,14 @@ async function attemptLogin(page: Page, identifier: string, password: string): P
   await page.locator('#username').fill(identifier);
   await page.locator('#password').fill(password);
   await page.getByRole('button', { name: /^Sign in$/i }).click();
+  // A temporary-password account stays on /login and is asked to choose a
+  // password inline; its session cookie is already set, so that counts as
+  // signed in (callers that need the new password drive that screen).
   try {
-    await page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 6_000 });
+    await Promise.any([
+      page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 6_000 }),
+      page.getByRole('heading', { name: 'Choose your password' }).waitFor({ timeout: 6_000 }),
+    ]);
     return true;
   } catch {
     return false;

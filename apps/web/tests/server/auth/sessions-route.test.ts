@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { seedDb, type SeedHandle } from '../../integration/helpers/seed';
 import { insertUser } from '@/server/db/users';
-import { createSession, getSessionByToken } from '@/server/db/sessions';
+import { createSession, getSessionByToken, hashSessionToken } from '@/server/db/sessions';
 import { hashPassword } from '@/server/auth/password';
 import { issueMobileToken } from '@/server/mobile/tokens';
+import { generateApiKey } from '@/server/db/api-keys';
+import { MessageResponse } from '@/server/openapi/schemas/common';
 import { GET } from '@/app/api/auth/sessions/route';
 import { DELETE } from '@/app/api/auth/sessions/[tokenPrefix]/route';
 import { expectShape } from '../../helpers/assert-spec';
@@ -83,7 +85,7 @@ describe('GET /api/auth/sessions', () => {
     const body = (await res.json()) as { sessions: Array<{ id: string; current: boolean }> };
     const currentSessions = body.sessions.filter((s) => s.current);
     expect(currentSessions).toHaveLength(1);
-    expect(currentSessions[0]!.id).toBe(tokens[0]!.slice(0, 12));
+    expect(currentSessions[0]!.id).toBe(hashSessionToken(tokens[0]!).slice(0, 12));
   });
 
   it('does not expose the full token — only the first 12 characters', async () => {
@@ -92,7 +94,7 @@ describe('GET /api/auth/sessions', () => {
     const body = (await res.json()) as { sessions: Array<{ id: string }> };
     expect(body.sessions[0]!.id).toHaveLength(12);
     // The id must be the prefix of the token, not the full token.
-    expect(body.sessions[0]!.id).toBe(tokens[0]!.slice(0, 12));
+    expect(body.sessions[0]!.id).toBe(hashSessionToken(tokens[0]!).slice(0, 12));
     expect(body.sessions[0]!.id.length).toBeLessThan(tokens[0]!.length);
   });
 
@@ -131,7 +133,7 @@ describe('DELETE /api/auth/sessions/:tokenPrefix', () => {
 
   it('revokes a non-current session by prefix', async () => {
     const { tokens } = await makeUserWithSessions('dave', 2);
-    const targetPrefix = tokens[1]!.slice(0, 12);
+    const targetPrefix = hashSessionToken(tokens[1]!).slice(0, 12);
     const res = await DELETE(
       deleteReq(`bookkeeprr_session=${tokens[0]}`),
       fakeParams(targetPrefix),
@@ -146,7 +148,7 @@ describe('DELETE /api/auth/sessions/:tokenPrefix', () => {
 
   it('returns 400 when the prefix matches the current session', async () => {
     const { tokens } = await makeUserWithSessions('eve', 2);
-    const currentPrefix = tokens[0]!.slice(0, 12);
+    const currentPrefix = hashSessionToken(tokens[0]!).slice(0, 12);
     const res = await DELETE(
       deleteReq(`bookkeeprr_session=${tokens[0]}`),
       fakeParams(currentPrefix),
@@ -167,7 +169,7 @@ describe('DELETE /api/auth/sessions/:tokenPrefix', () => {
     const { tokens: aliceTokens } = await makeUserWithSessions('alice3', 1);
     const { tokens: bobTokens } = await makeUserWithSessions('bob3', 1);
     // Alice tries to revoke Bob's session
-    const bobPrefix = bobTokens[0]!.slice(0, 12);
+    const bobPrefix = hashSessionToken(bobTokens[0]!).slice(0, 12);
     const res = await DELETE(
       deleteReq(`bookkeeprr_session=${aliceTokens[0]}`),
       fakeParams(bobPrefix),
@@ -176,10 +178,25 @@ describe('DELETE /api/auth/sessions/:tokenPrefix', () => {
     expect(await getSessionByToken(bobTokens[0]!)).not.toBeNull();
   });
 
+  it('refuses a personal API key with 403 and revokes nothing', async () => {
+    const { userId, tokens } = await makeUserWithSessions('key-user', 1);
+    const key = await generateApiKey(userId, 'leaked');
+    const res = await DELETE(
+      deleteReq(null, key.plaintext),
+      fakeParams(hashSessionToken(tokens[0]!).slice(0, 12)),
+    );
+    expect(res.status).toBe(403);
+    await expectShape(MessageResponse, res, 'DELETE /api/auth/sessions/{tokenPrefix} (403)');
+    expect(await getSessionByToken(tokens[0]!)).not.toBeNull();
+  });
+
   it('revokes a web session when authenticated with a mobile bearer token', async () => {
     const { userId, tokens } = await makeUserWithSessions('mobile-user3', 1);
     const issued = await issueMobileToken(userId, { label: 'iPad' });
-    const res = await DELETE(deleteReq(null, issued.token), fakeParams(tokens[0]!.slice(0, 12)));
+    const res = await DELETE(
+      deleteReq(null, issued.token),
+      fakeParams(hashSessionToken(tokens[0]!).slice(0, 12)),
+    );
     expect(res.status).toBe(200);
     expect(await getSessionByToken(tokens[0]!)).toBeNull();
   });

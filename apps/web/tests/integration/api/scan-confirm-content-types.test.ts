@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { seedDb, type SeedHandle } from '../helpers/seed';
+import { adminCookie } from '../../helpers/auth';
 import { insertScanMatch } from '@/server/db/scan-matches';
 import { getDb } from '@/server/db/client';
 import { series, volumes, libraryFiles } from '@/server/db/schema';
@@ -8,13 +9,15 @@ import { POST } from '@/app/api/scan/groups/[dirHash]/confirm/route';
 import { dirHash } from '@/lib/dir-hash';
 
 let h: SeedHandle;
+let admin: string;
 beforeEach(async () => {
   h = await seedDb({ skipDefaultSeries: true });
+  admin = await adminCookie();
 });
 afterEach(() => h.cleanup());
 
 function confirm(dir: string): Promise<Response> {
-  return POST(new Request('http://x/confirm', { method: 'POST' }), {
+  return POST(new Request('http://x/confirm', { method: 'POST', headers: { cookie: admin } }), {
     params: Promise.resolve({ dirHash: dirHash(dir) }),
   });
 }
@@ -128,7 +131,9 @@ describe('POST /api/scan/groups/[dirHash]/confirm — content types + volume lin
     await insertScanMatch({
       filePath: dir + '/Old Scan v01.cbz',
       proposedVolume: 1,
-      parserDebugJson: JSON.stringify({ aniListMatch: { anilistId: 555, titleRomaji: 'Old Scan' } }),
+      parserDebugJson: JSON.stringify({
+        aniListMatch: { anilistId: 555, titleRomaji: 'Old Scan' },
+      }),
     });
     const res = await confirm(dir);
     expect(res.status).toBe(200);
@@ -136,5 +141,39 @@ describe('POST /api/scan/groups/[dirHash]/confirm — content types + volume lin
     const s = (await getDb().select().from(series).where(eq(series.id, seriesId)))[0]!;
     expect(s.contentType).toBe('manga');
     expect(s.anilistId).toBe(555);
+  });
+
+  it('never creates a series when every file in the folder is already tracked', async () => {
+    const owner = await getDb()
+      .insert(series)
+      .values({
+        contentType: 'ebook',
+        status: 'finished',
+        rootPath: '/media/books/Dune',
+        qualityProfileId: 1,
+        titleEnglish: 'Dune',
+        monitoring: 'none',
+        granularity: 'volume',
+      })
+      .returning({ id: series.id });
+    const dir = '/media/books/Dune';
+    await getDb()
+      .insert(libraryFiles)
+      .values({ seriesId: owner[0]!.id, path: dir + '/Dune.epub', sizeBytes: 1 });
+    await insertScanMatch({
+      filePath: dir + '/Dune.epub',
+      proposedVolume: 1,
+      parserDebugJson: JSON.stringify({
+        proposal: { contentType: 'ebook', granularity: 'volume', titleEnglish: 'Dune' },
+      }),
+    });
+    const before = (await getDb().select().from(series)).length;
+
+    const res = await confirm(dir);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { seriesId: number; importedCount: number };
+    expect(body.seriesId).toBe(owner[0]!.id);
+    expect(body.importedCount).toBe(0);
+    expect((await getDb().select().from(series)).length).toBe(before);
   });
 });

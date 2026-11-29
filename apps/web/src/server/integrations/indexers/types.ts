@@ -1,6 +1,6 @@
 import type { ContentType } from '@/server/content-type';
 
-export type IndexerKind = 'nyaa' | 'filelist' | 'torznab' | 'manual' | 'mam';
+export type IndexerKind = 'nyaa' | 'filelist' | 'torznab' | 'manual' | 'mam' | 'suwayomi';
 
 export type NyaaCategory = '3_1' | '3_3';
 
@@ -62,7 +62,20 @@ export type MamConfig = {
   pollIntervalSeconds: number;
 };
 
-export type IndexerConfig = NyaaConfig | FilelistConfig | TorznabConfig | ManualConfig | MamConfig;
+// The single auto-created Suwayomi row (managed by the Suwayomi settings, not
+// the indexers UI). It is never used for free-text search: it only produces
+// chapter releases for series with a confirmed Suwayomi link. Same structural
+// shape as the others so generic IndexerConfig code keeps compiling.
+export type SuwayomiConfig = {
+  kind: 'suwayomi';
+  queryTemplate: '';
+  contentTypes: ContentType[];
+  categoryByContentType: Partial<Record<ContentType, never>>;
+  pollIntervalSeconds: number;
+};
+
+export type IndexerConfig =
+  NyaaConfig | FilelistConfig | TorznabConfig | ManualConfig | MamConfig | SuwayomiConfig;
 
 export type IndexerQuery = {
   q: string;

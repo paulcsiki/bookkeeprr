@@ -77,6 +77,9 @@ describe('AniList client', () => {
     expect(detail.totalVolumes).toBe(16);
     expect(detail.totalChapters).toBe(175);
     expect(detail.description).toMatch(/Denji/);
+    expect(detail.detailStatus).toBe('releasing');
+    expect(detail.genres).toEqual(['Action', 'Comedy', 'Supernatural']);
+    expect(detail.staff).toEqual([{ name: 'Tatsuki Fujimoto', role: 'Story & Art' }]);
   });
 
   it('trendingManga maps the response to SearchHit[]', async () => {

@@ -17,7 +17,7 @@ export interface RestartToastProps {
 }
 
 /**
- * "Finished last time — starting over" toast. Shown for one beat when an
+ * "Finished last time - starting over" toast. Shown for one beat when an
  * already-finished readable is reopened and reset to the beginning. Fades in
  * using Reanimated, mirrors the web RestartToast composition.
  */
@@ -33,6 +33,7 @@ export function RestartToast({ onDismiss, compact = false }: RestartToastProps) 
 
   return (
     <Animated.View
+      testID="reader-restart-toast"
       style={[
         {
           position: 'absolute',
@@ -62,7 +63,7 @@ export function RestartToast({ onDismiss, compact = false }: RestartToastProps) 
       >
         <RefreshCw size={15} color={palette.accent} strokeWidth={1.7} />
         <Text style={[text.label, { color: palette.ink }]}>
-          Finished last time — starting over.
+          Finished last time - starting over.
         </Text>
         {onDismiss && (
           <Pressable

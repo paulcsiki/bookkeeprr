@@ -57,14 +57,19 @@ export const MamConfig = z.object({
   queryTemplate: z.string(),
   contentTypes: z.array(IndexerContentType),
   categoryByContentType: z.partialRecord(IndexerContentType, z.number()),
-  mamId: z.string(),     // masked to '' on GET
+  mamId: z.string(), // masked to '' on GET
   proxyUrl: z.string(),
   searchIn: z.array(z.string()),
   pollIntervalSeconds: z.number(),
 });
 export type MamConfig = z.infer<typeof MamConfig>;
 
-export const IndexerConfig = z.discriminatedUnion('kind', [NyaaConfig, FilelistConfig, TorznabConfig, MamConfig]);
+export const IndexerConfig = z.discriminatedUnion('kind', [
+  NyaaConfig,
+  FilelistConfig,
+  TorznabConfig,
+  MamConfig,
+]);
 export type IndexerConfig = z.infer<typeof IndexerConfig>;
 
 // GET /api/indexers returns configJson as a JSON STRING (the route JSON.stringifies
@@ -76,6 +81,8 @@ export const IndexerView = z.object({
   baseUrl: z.string(),
   enabled: z.boolean(),
   configJson: z.string(),
+  /** Whether the kind's secret (API key, passkey, mam_id) is stored. */
+  secretStored: z.boolean().optional(),
   lastRssAt: z.string().nullable(),
   lastSearchAt: z.string().nullable(),
 });

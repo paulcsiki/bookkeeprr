@@ -1,13 +1,17 @@
 import { parseFilename } from '@/server/parser/filename';
 import type { ReleaseRow } from '@/server/db/schema';
-import type { QbtFile } from '@/server/integrations/qbittorrent';
+import type { PayloadFile } from '@/server/download-clients/types';
 import type { ContentType } from '@/server/content-type';
-import { isOuterArchive, unpackArchive } from './extract';
+import { rm } from 'node:fs/promises';
+import { holdsImportableFiles, isOuterArchive, unpackArchive } from './extract';
 
 export type Granularity = 'volume' | 'chapter';
 
+/** A payload file; `absPath` is set when it was extracted from an outer archive. */
+export type RoutedFile = PayloadFile & { absPath?: string };
+
 export type Routed = {
-  file: QbtFile;
+  file: RoutedFile;
   targetKind: 'volume' | 'chapter';
   targetNumber: number;
 };
@@ -20,6 +24,8 @@ export type SkippedFile = {
 export type RouteResult = {
   routed: Routed[];
   skipped: SkippedFile[];
+  /** Temp dirs holding extracted files; the caller removes them when done. */
+  tempDirs?: string[];
 };
 
 const ARCHIVE_EXT_RE = /\.(cbz|cbr|zip|rar|7z|epub|mobi|pdf|azw3|m4b|m4a|mp3|aac|flac|ogg)$/i;
@@ -40,7 +46,7 @@ function isArchive(name: string): boolean {
 export function routeFiles(
   release: ReleaseRow,
   granularity: Granularity,
-  files: QbtFile[],
+  files: RoutedFile[],
   contentType?: ContentType,
 ): RouteResult {
   // Audiobook short-circuit: every audio file routes to volume 1.
@@ -81,6 +87,11 @@ export function routeFiles(
   const routed: Routed[] = [];
   const skipped: SkippedFile[] = [];
 
+  // A chapter release always lands as chapter files, whatever the series
+  // granularity: a volume series keeps loose chapter files ("not yet in a
+  // volume") until volume bundling packs a complete volume.
+  const kind: Granularity = release.targetKind === 'chapter' ? 'chapter' : granularity;
+
   const single =
     release.targetLow !== null &&
     release.targetHigh !== null &&
@@ -93,8 +104,7 @@ export function routeFiles(
   // volumes/chapters. (Previously these were all skipped, so complete-series
   // packs imported nothing.)
   const openBatch =
-    release.targetKind === 'batch' &&
-    (release.targetLow === null || release.targetHigh === null);
+    release.targetKind === 'batch' && (release.targetLow === null || release.targetHigh === null);
 
   if (single) {
     const target = release.targetLow as number;
@@ -103,7 +113,7 @@ export function routeFiles(
         skipped.push({ sourceName: file.name, reason: 'unmatched' });
         continue;
       }
-      routed.push({ file, targetKind: granularity, targetNumber: target });
+      routed.push({ file, targetKind: kind, targetNumber: target });
     }
     return { routed, skipped };
   }
@@ -120,7 +130,7 @@ export function routeFiles(
       continue;
     }
     const parsed = parseFilename(basename(file.name));
-    if (granularity === 'volume') {
+    if (kind === 'volume') {
       if (parsed.volume === null || !inBounds(parsed.volume)) {
         skipped.push({ sourceName: file.name, reason: 'unmatched' });
         continue;
@@ -145,11 +155,12 @@ export function routeFiles(
 export async function routeFilesWithExtract(
   release: ReleaseRow,
   granularity: Granularity,
-  files: QbtFile[],
-  resolveAbsolutePath: (qbtFile: QbtFile) => string,
+  files: PayloadFile[],
+  resolveAbsolutePath: (file: PayloadFile) => string,
   contentType?: ContentType,
 ): Promise<RouteResult> {
-  const expanded: QbtFile[] = [];
+  const expanded: RoutedFile[] = [];
+  const tempDirs: string[] = [];
   for (const f of files) {
     if (!isOuterArchive(f.name)) {
       expanded.push(f);
@@ -157,10 +168,17 @@ export async function routeFilesWithExtract(
     }
     const unpacked = await unpackArchive(resolveAbsolutePath(f));
     if (!unpacked) {
-      // Extract failed — skip the archive but continue with other files.
+      // Extract failed - skip the archive but continue with other files.
       continue;
     }
+    if (!holdsImportableFiles(unpacked.files)) {
+      // Bare images: the archive is itself a comic archive, keep it whole.
+      await rm(unpacked.tempDir, { recursive: true, force: true }).catch(() => {});
+      expanded.push(f);
+      continue;
+    }
+    tempDirs.push(unpacked.tempDir);
     expanded.push(...unpacked.files);
   }
-  return routeFiles(release, granularity, expanded, contentType);
+  return { ...routeFiles(release, granularity, expanded, contentType), tempDirs };
 }

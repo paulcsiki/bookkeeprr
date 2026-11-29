@@ -4,10 +4,9 @@ import type { DiscoverResult } from '@/app/api/discover/search/route';
  * Pure mapping from a unified discover result to a `POST /api/series` request
  * body for the "quick-add" path (no per-type configuration step).
  *
- * The body uses `monitoring: 'future'` and the caller-supplied
- * `qualityProfileId`. `rootPath` is included only for the content types whose
- * `/api/series` body requires it (manga / comic / light_novel); ebook and
- * audiobook derive their root server-side and must NOT receive a `rootPath`.
+ * The body sends `monitoring: 'auto'` (the server resolves it, see {@link quickAddMonitoring} for the toast estimate) and the caller-supplied
+ * `qualityProfileId`. It never carries a `rootPath`: the server derives it from
+ * the content type's library directory (where imports place files).
  *
  * Throws a clear Error when the required provider identifier for the content
  * type is missing from the result (the dialog catches and surfaces this).
@@ -16,12 +15,23 @@ import type { DiscoverResult } from '@/app/api/discover/search/route';
  * content-type body when non-null; `null`/`undefined` means Library root and
  * the key is omitted entirely.
  */
+/**
+ * What quick add's `auto` monitoring will most likely resolve to, for the
+ * "Added" toast only: a finished or cancelled series has no new releases to
+ * wait for, so it monitors everything (`all`); a releasing or unknown series
+ * watches for new units only (`future`). The request itself sends `auto` and the
+ * server decides from the status and volume count it knows.
+ */
+export function quickAddMonitoring(result: Pick<DiscoverResult, 'status'>): 'all' | 'future' {
+  return result.status === 'finished' || result.status === 'cancelled' ? 'all' : 'future';
+}
+
 export function buildSeriesBody(
   result: DiscoverResult,
-  opts: { qualityProfileId: number; rootPath?: string; groupId?: number | null },
+  opts: { qualityProfileId: number; groupId?: number | null },
 ): Record<string, unknown> {
-  const { qualityProfileId, rootPath } = opts;
-  const monitoring = 'future' as const;
+  const { qualityProfileId } = opts;
+  const monitoring = 'auto';
   const group = opts.groupId != null ? { groupId: opts.groupId } : {};
 
   switch (result.contentType) {
@@ -33,21 +43,21 @@ export function buildSeriesBody(
       const anilistId =
         result.sources?.anilist ?? (result.malId == null ? parseIntOrNull(result.sourceId) : null);
       const malId = result.malId ?? result.sources?.mal ?? null;
-      if (anilistId == null && malId == null) {
-        throw new Error('Cannot quick-add manga: missing AniList or MyAnimeList id');
+      // A MangaDex-only result (no AniList / MAL link) is added by its MangaDex id.
+      const mangadexId = result.sources?.mangadex ?? null;
+      if (anilistId == null && malId == null && mangadexId == null) {
+        throw new Error('Cannot quick-add manga: missing AniList, MyAnimeList or MangaDex id');
       }
-      requireRootPath(rootPath, 'manga');
       return {
         contentType: 'manga',
         // Omit anilistId entirely for MAL-only adds so the server routes to
         // mal_hydrate instead of metadata_hydrate.
         ...(anilistId != null ? { anilistId } : {}),
         ...(malId != null ? { malId } : {}),
-        mangadexId: result.sources?.mangadex ?? null,
+        mangadexId,
         titleEnglish: result.title,
         coverUrl: result.coverUrl ?? null,
-        status: 'releasing',
-        rootPath,
+        status: result.status ?? 'releasing',
         qualityProfileId,
         monitoring,
         granularity: 'volume',
@@ -60,7 +70,6 @@ export function buildSeriesBody(
       if (comicvineId == null) {
         throw new Error('Cannot quick-add comic: missing ComicVine id');
       }
-      requireRootPath(rootPath, 'comic');
       return {
         contentType: 'comic',
         comicvineId,
@@ -68,7 +77,6 @@ export function buildSeriesBody(
         publisher: result.author ?? undefined,
         startYear: result.year ?? undefined,
         coverUrl: result.coverUrl ?? null,
-        rootPath,
         qualityProfileId,
         monitoring,
         ...group,
@@ -85,7 +93,6 @@ export function buildSeriesBody(
       if (anilistId == null && nuSlug == null) {
         throw new Error('Cannot quick-add light novel: missing AniList id or NovelUpdates slug');
       }
-      requireRootPath(rootPath, 'light_novel');
       return {
         contentType: 'light_novel',
         ...(anilistId != null ? { anilistId } : {}),
@@ -93,7 +100,6 @@ export function buildSeriesBody(
         titleEnglish: result.title,
         author: result.author ?? undefined,
         coverUrl: result.coverUrl ?? undefined,
-        rootPath,
         qualityProfileId,
         monitoring,
         ...group,
@@ -145,10 +151,4 @@ export function buildSeriesBody(
 function parseIntOrNull(s: string): number | null {
   const n = Number.parseInt(s, 10);
   return Number.isNaN(n) ? null : n;
-}
-
-function requireRootPath(rootPath: string | undefined, type: string): asserts rootPath is string {
-  if (!rootPath) {
-    throw new Error(`Cannot quick-add ${type}: rootPath is required`);
-  }
 }

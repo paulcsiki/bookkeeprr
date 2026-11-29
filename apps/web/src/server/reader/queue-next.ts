@@ -12,6 +12,26 @@ import type { ContentType } from '@/server/content-type';
 const QUEUED_POSITION = 0.0001;
 
 /**
+ * The smallest-numbered volume of `seriesId` after `currentVolumeId` that has a
+ * library file (an owned volume), or null when there is none.
+ */
+export async function findNextOwnedVolumeId(
+  seriesId: number,
+  currentVolumeId: number,
+): Promise<number | null> {
+  const current = await getVolume(currentVolumeId);
+  if (!current) return null;
+  const rows = await getDb()
+    .selectDistinct({ id: volumes.id, number: volumes.number })
+    .from(volumes)
+    .innerJoin(libraryFiles, eq(libraryFiles.volumeId, volumes.id))
+    .where(and(eq(volumes.seriesId, seriesId), gt(volumes.number, current.number)))
+    .orderBy(asc(volumes.number))
+    .limit(1);
+  return rows[0]?.id ?? null;
+}
+
+/**
  * When a volume is finished, queue the next owned volume of the same series into
  * the continue-reading widget — like a series auto-play "up next". No-op when
  * there is no later owned volume, or when the next volume already has progress
@@ -24,19 +44,9 @@ export async function queueNextInSeries(input: {
   contentType: ContentType;
   deviceId: string | null;
 }): Promise<void> {
-  const current = await getVolume(input.currentVolumeId);
-  if (!current) return;
-
-  // Smallest-numbered owned volume after the current one (must have a file).
-  const rows = await getDb()
-    .selectDistinct({ id: volumes.id })
-    .from(volumes)
-    .innerJoin(libraryFiles, eq(libraryFiles.volumeId, volumes.id))
-    .where(and(eq(volumes.seriesId, input.seriesId), gt(volumes.number, current.number)))
-    .orderBy(asc(volumes.number))
-    .limit(1);
-  const next = rows[0];
-  if (!next) return;
+  const nextId = await findNextOwnedVolumeId(input.seriesId, input.currentVolumeId);
+  if (nextId === null) return;
+  const next = { id: nextId };
 
   const resolved = await resolveReadable({ volumeId: next.id });
   if ('error' in resolved) return;
@@ -55,5 +65,6 @@ export async function queueNextInSeries(input: {
     locator: null,
     deviceId: input.deviceId,
     deviceName: null,
+    upNextPlaceholder: true,
   });
 }

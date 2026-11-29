@@ -6,10 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 const apiFetch = vi.fn();
 vi.mock('@/lib/api-fetch', () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }));
 
-import {
-  VolumesEmptyState,
-  ReleasesEmptyState,
-} from '@/app/(app)/library/[id]/tabs/TabEmptyState';
+import { VolumesEmptyState, ChaptersEmptyState } from '@/app/(app)/library/[id]/tabs/TabEmptyState';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -33,7 +30,7 @@ describe('VolumesEmptyState', () => {
       expect(screen.queryByText('No volumes yet')).toBeTruthy();
     });
     expect(
-      screen.queryByText('Volumes are created when you grab and import a release.'),
+      screen.queryByText('Volumes show up once metadata loads or you import a release.'),
     ).toBeTruthy();
   });
 
@@ -48,25 +45,34 @@ describe('VolumesEmptyState', () => {
   });
 });
 
-describe('ReleasesEmptyState', () => {
+describe('ChaptersEmptyState', () => {
   beforeEach(() => apiFetch.mockReset());
 
-  it('shows the actionable idle hint when no sync is running', async () => {
+  it('shows the idle hint when no sync is running', async () => {
     apiFetch.mockImplementation(async () => json({ running: false, kinds: [] }));
-    renderWithClient(<ReleasesEmptyState seriesId={1} />);
+    renderWithClient(<ChaptersEmptyState seriesId={1} totalChapters={12} />);
     await waitFor(() => {
-      expect(screen.queryByText('No releases yet')).toBeTruthy();
+      expect(screen.queryByText('No chapters yet')).toBeTruthy();
     });
-    expect(screen.queryByText('Run an Interactive search to find some.')).toBeTruthy();
+    expect(screen.queryByText(/0 of 12 chapters synced/)).toBeTruthy();
   });
 
   it('shows the syncing spinner when a chapter-sync job is running', async () => {
     apiFetch.mockImplementation(async () =>
       json({ running: true, kinds: ['novel_updates_chapter_sync'] }),
     );
-    renderWithClient(<ReleasesEmptyState seriesId={1} />);
+    renderWithClient(<ChaptersEmptyState seriesId={1} totalChapters={null} />);
     await waitFor(() => {
       expect(screen.queryByText('Syncing chapters…')).toBeTruthy();
     });
+  });
+});
+
+describe('VolumesEmptyState per content type', () => {
+  beforeEach(() => apiFetch.mockReset());
+  it('comics talk about issues', async () => {
+    apiFetch.mockImplementation(async () => json({ running: false, kinds: [] }));
+    renderWithClient(<VolumesEmptyState seriesId={1} contentType="comic" />);
+    await waitFor(() => expect(screen.queryByText('No issues yet')).toBeTruthy());
   });
 });

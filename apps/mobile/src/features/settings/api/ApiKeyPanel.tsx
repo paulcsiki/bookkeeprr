@@ -1,234 +1,297 @@
 import { useState } from 'react';
-import { View, Text, Pressable, ScrollView } from 'react-native';
-import { Eye, EyeOff } from 'lucide-react-native';
+import { Clipboard, Pressable, Text, View } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { Copy, Eye, EyeOff, KeyRound, Terminal } from 'lucide-react-native';
+import {
+  Badge,
+  Banner,
+  Button,
+  Card,
+  CodeBox,
+  Field,
+  Lead,
+  ListGroup,
+  ListRow,
+  toast,
+} from '@/components/kit';
 import { useTokens } from '@/theme/ThemeProvider';
-import { text, fonts } from '@/theme/typography';
-import { Button } from '@/components/Button';
-import { InlineAlert } from '@/components/InlineAlert';
+import { fonts, text } from '@/theme/typography';
+import { useAuth } from '@/auth/AuthContext';
 import { useApiKey, useMutateApiKey, useTestApiKey } from '@/api/hooks';
 import type { ApiKeyTestResult } from '@/api/schemas';
+import type { SettingsStackParamList } from '@/navigation/types';
+import { ConfirmSheet } from '@/features/settings/server/ConfirmSheet';
+import { agoLabel } from '@/features/settings/server/format';
+import { SettingsQueryState } from '@/features/settings/SettingsQueryState';
 import { useIsOnline, useOnlineGate } from '@/features/system/online';
-import { SettingsOfflineState } from '@/features/settings/SettingsOfflineState';
 
-/** Simple relative-time formatter (no external dep). */
-function relativeTime(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
-  const minutes = Math.floor(diff / 60_000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
+type Nav = NativeStackNavigationProp<SettingsStackParamList>;
+
+/** The key with all but its last four characters hidden. */
+function masked(key: string): string {
+  const prefix = key.startsWith('bkk_') ? 'bkk_' : '';
+  return `${prefix}${'•'.repeat(20)}${key.slice(-4)}`;
 }
 
+/**
+ * Settings > API access (admin): the one system key for scripts and
+ * Readarr-compatible apps, the way to try it, and a way over to your own keys.
+ * Regenerating and turning the key off confirm in sheets because every app that
+ * uses the key breaks the moment it changes.
+ */
 export function ApiKeyPanel() {
   const t = useTokens();
+  const nav = useNavigation<Nav>();
+  const { state } = useAuth();
   const q = useApiKey();
   const mutate = useMutateApiKey();
   const testKey = useTestApiKey();
   const online = useIsOnline();
-  const { gate, disabledProps } = useOnlineGate();
+  const { gate } = useOnlineGate();
 
   const [revealed, setRevealed] = useState(false);
-  const [disableConfirm, setDisableConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<'regen' | 'off' | null>(null);
   const [testResult, setTestResult] = useState<ApiKeyTestResult | null>(null);
 
-  const data = q.data;
+  // After a mutation the query cache is updated in onSuccess; use mutate.data
+  // while it is the fresher of the two.
+  const live = mutate.data ?? q.data;
+  const enabled = live?.enabled ?? false;
+  const key = live?.key ?? '';
+  const createdAt = live?.createdAt ?? null;
+  const serverUrl = state.status === 'authenticated' ? state.creds.serverUrl : '';
 
-  async function handleGenerate() {
-    setDisableConfirm(false);
-    await mutate.mutateAsync('generate');
-    setRevealed(false);
-  }
-
-  async function handleDisable() {
-    if (!disableConfirm) {
-      setDisableConfirm(true);
-      return;
+  async function generate() {
+    setConfirm(null);
+    setTestResult(null);
+    try {
+      await mutate.mutateAsync('generate');
+      setRevealed(true);
+      toast({ message: 'API key generated', tone: 'ok' });
+    } catch {
+      /* shown through mutate.isError */
     }
-    setDisableConfirm(false);
-    await mutate.mutateAsync('disable');
-    setRevealed(false);
   }
-
-  async function handleTest() {
-    const result = await testKey.mutateAsync();
-    setTestResult(result);
+  async function turnOff() {
+    setConfirm(null);
+    setTestResult(null);
+    try {
+      await mutate.mutateAsync('disable');
+      setRevealed(false);
+      toast({ message: 'API key turned off' });
+    } catch {
+      /* shown through mutate.isError */
+    }
   }
-
-  // After a mutation, the query cache is updated via onSuccess; use mutate.data if it
-  // was just updated, else fall back to query data.
-  const liveData = mutate.data ?? data;
-  const liveEnabled = liveData?.enabled ?? false;
-  const liveKey = liveData?.key ?? '';
-  const liveCreatedAt = liveData?.createdAt ?? null;
-
-  const maskedKey = liveKey ? '••••••••••••••••' : '';
-  const displayKey = revealed ? liveKey : maskedKey;
-
-  if (!online && data === undefined && mutate.data === undefined) return <SettingsOfflineState />;
+  async function runTest() {
+    try {
+      setTestResult(await testKey.mutateAsync(key));
+    } catch {
+      setTestResult({ ok: false, error: 'Could not reach the server.' });
+    }
+  }
 
   return (
-    <ScrollView contentContainerStyle={{ gap: 16, paddingBottom: 40 }}>
-      {/* Header note */}
-      <View
-        style={{
-          backgroundColor: t.surfaceMuted,
-          borderRadius: 10,
-          padding: 12,
-        }}
-      >
-        <Text style={[text.bodySm, { color: t.textMuted, lineHeight: 18 }]}>
-          Every <Text style={{ fontFamily: fonts.mono.regular }}>/api/*</Text> request must include{' '}
-          <Text style={{ fontFamily: fonts.mono.regular }}>X-Api-Key: {'<key>'}</Text>
-        </Text>
-      </View>
-
-      {/* Status badge */}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <Text style={[text.label, { color: t.textMuted }]}>Status</Text>
-        <View
-          testID="apikey-status"
-          style={{
-            backgroundColor: liveEnabled ? t.primary : t.surfaceMuted,
-            paddingHorizontal: 10,
-            paddingVertical: 4,
-            borderRadius: 6,
-          }}
+    <SettingsQueryState
+      testID="apikey"
+      online={online}
+      isLoading={q.isLoading}
+      isError={q.isError}
+      hasData={q.data !== undefined || mutate.data !== undefined}
+      onRetry={() => void q.refetch()}
+      errorTitle="Couldn't load the API key"
+      skeletonHeight={200}
+    >
+      <Lead>
+        One key for scripts and Readarr-compatible apps. Once a key exists, every API request must
+        send it as X-Api-Key. The web and mobile apps use your sign-in instead.
+      </Lead>
+      <View style={{ marginTop: 16, gap: 16 }}>
+        <Card
+          testID="apikey-card"
+          title="API key"
+          desc="Authenticates the Readarr-compatible API and any script that talks to bookkeeprr."
+          action={
+            <Badge testID="apikey-status" tone={enabled ? 'ok' : 'neutral'}>
+              {enabled ? 'Active' : 'Off'}
+            </Badge>
+          }
         >
-          <Text
-            style={[
-              text.monoSm,
-              {
-                color: liveEnabled ? t.primaryFg : t.textMuted,
-                fontFamily: fonts.mono.regular,
-                letterSpacing: 0.5,
-              },
-            ]}
-          >
-            {liveEnabled ? 'ENABLED' : 'OFF'}
-          </Text>
-        </View>
-      </View>
-
-      {/* Key display — only when enabled */}
-      {liveEnabled && liveKey ? (
-        <View style={{ gap: 8 }}>
-          <Text style={[text.label, { color: t.textMuted }]}>API key</Text>
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 8,
-              backgroundColor: t.surface,
-              borderRadius: 10,
-              borderWidth: 1,
-              borderColor: t.border,
-              paddingHorizontal: 12,
-              paddingVertical: 10,
-            }}
-          >
-            <Text
-              testID="apikey-value"
-              selectable
-              numberOfLines={1}
-              style={[
-                text.mono,
-                {
-                  flex: 1,
-                  color: t.text,
-                  fontFamily: fonts.mono.regular,
-                },
-              ]}
+          {enabled && key ? (
+            <>
+              <Field label="Key" {...(createdAt ? { hint: `Created ${agoLabel(createdAt)}` } : {})}>
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    height: 48,
+                    paddingLeft: 14,
+                    paddingRight: 2,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: t.border,
+                    backgroundColor: t.elevated,
+                  }}
+                >
+                  <Text
+                    testID="apikey-value"
+                    selectable
+                    numberOfLines={1}
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      fontFamily: fonts.mono.regular,
+                      fontSize: 13,
+                      color: t.text,
+                    }}
+                  >
+                    {revealed ? key : masked(key)}
+                  </Text>
+                  <Pressable
+                    testID="apikey-reveal"
+                    accessibilityRole="button"
+                    accessibilityLabel={revealed ? 'Hide key' : 'Show key'}
+                    onPress={() => setRevealed((r) => !r)}
+                    style={{
+                      width: 40,
+                      height: 40,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    {revealed ? (
+                      <EyeOff size={16} color={t.textMuted} />
+                    ) : (
+                      <Eye size={16} color={t.textMuted} />
+                    )}
+                  </Pressable>
+                  <Pressable
+                    testID="apikey-copy"
+                    accessibilityRole="button"
+                    accessibilityLabel="Copy key"
+                    onPress={() => {
+                      Clipboard.setString(key);
+                      toast({ message: 'API key copied' });
+                    }}
+                    style={{
+                      width: 40,
+                      height: 40,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Copy size={16} color={t.textMuted} />
+                  </Pressable>
+                </View>
+              </Field>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <Button
+                  testID="apikey-test"
+                  label="Test"
+                  variant="secondary"
+                  size="sm"
+                  style={{ flex: 1 }}
+                  loading={testKey.isPending}
+                  disabled={!online}
+                  onPress={gate(() => void runTest())}
+                />
+                <Button
+                  testID="apikey-generate"
+                  label="Regenerate"
+                  variant="secondary"
+                  size="sm"
+                  style={{ flex: 1 }}
+                  disabled={!online || mutate.isPending}
+                  onPress={() => setConfirm('regen')}
+                />
+                <Button
+                  testID="apikey-disable"
+                  label="Turn off"
+                  variant="secondary"
+                  size="sm"
+                  style={{ flex: 1 }}
+                  disabled={!online || mutate.isPending}
+                  onPress={() => setConfirm('off')}
+                />
+              </View>
+            </>
+          ) : (
+            <>
+              <Text style={[text.body, { fontSize: 14, color: t.textMuted }]}>
+                No key yet. Until you generate one, the API only accepts signed-in requests.
+              </Text>
+              <Button
+                testID="apikey-generate"
+                label="Generate key"
+                icon={KeyRound}
+                loading={mutate.isPending}
+                disabled={!online}
+                onPress={gate(() => void generate())}
+              />
+            </>
+          )}
+          {testResult ? (
+            <Banner
+              tone={testResult.ok ? 'ok' : 'err'}
+              title={testResult.ok ? 'Key is valid' : 'Key is invalid'}
+              testID="apikey-test-result"
             >
-              {displayKey}
-            </Text>
-            <Pressable
-              testID="apikey-reveal"
-              onPress={() => setRevealed((r) => !r)}
-              hitSlop={8}
-              accessibilityLabel={revealed ? 'Hide key' : 'Reveal key'}
-            >
-              {revealed ? (
-                <EyeOff size={16} color={t.textMuted} strokeWidth={1.75} />
-              ) : (
-                <Eye size={16} color={t.textMuted} strokeWidth={1.75} />
-              )}
-            </Pressable>
-          </View>
-          {liveCreatedAt ? (
-            <Text style={[text.monoSm, { color: t.textMuted }]}>
-              Generated {relativeTime(liveCreatedAt)}
-            </Text>
+              {testResult.note ??
+                testResult.error ??
+                (testResult.ok ? 'Authentication succeeded.' : 'Authentication failed.')}
+            </Banner>
           ) : null}
-        </View>
-      ) : null}
+          {mutate.isError ? (
+            <Banner tone="err" testID="apikey-mutate-error">
+              Could not update the API key. Please try again.
+            </Banner>
+          ) : null}
+        </Card>
 
-      {/* Actions */}
-      <View style={{ gap: 10 }}>
-        {!liveEnabled ? (
-          <Button
-            testID="apikey-generate"
-            label={mutate.isPending ? 'Generating…' : 'Generate key'}
-            onPress={gate(handleGenerate)}
-            disabled={mutate.isPending || disabledProps.disabled}
+        <Card title="Try it" action={<Terminal size={16} color={t.textMuted} />}>
+          <CodeBox
+            testID="apikey-curl"
+            wrap
+            copyLabel="Copy example"
+            value={`curl -H "X-Api-Key: $BOOKKEEPRR_KEY" \\\n  ${serverUrl}/api/readarr/v1/system/status`}
           />
-        ) : (
-          <Button
-            testID="apikey-generate"
-            label={mutate.isPending ? 'Rotating…' : 'Rotate key'}
-            variant="secondary"
-            onPress={gate(handleGenerate)}
-            disabled={mutate.isPending || disabledProps.disabled}
-          />
-        )}
+          <Text style={[text.rowSub, { color: t.textMuted }]}>
+            /api/health and /api/first-run never need a key.
+          </Text>
+        </Card>
 
-        {liveEnabled ? (
-          <Button
-            testID="apikey-disable"
-            label={
-              mutate.isPending
-                ? 'Disabling…'
-                : disableConfirm
-                  ? 'Tap again to confirm'
-                  : 'Disable'
-            }
-            variant={disableConfirm ? 'primary' : 'ghost'}
-            onPress={gate(handleDisable)}
-            disabled={mutate.isPending || disabledProps.disabled}
+        <ListGroup first>
+          <ListRow
+            testID="row-personal-keys"
+            icon={KeyRound}
+            label="Personal keys and AI agents"
+            sub="Keys that act as you live in your Account."
+            onPress={() => nav.navigate('MyApiKeys')}
           />
-        ) : null}
-
-        {liveEnabled ? (
-          <Button
-            testID="apikey-test"
-            label={testKey.isPending ? 'Testing…' : 'Test'}
-            variant="secondary"
-            onPress={gate(handleTest)}
-            disabled={testKey.isPending || disabledProps.disabled}
-          />
-        ) : null}
+        </ListGroup>
       </View>
 
-      {/* Test result */}
-      {testResult ? (
-        <InlineAlert
-          testID="apikey-test-result"
-          tone={testResult.ok ? 'info' : 'err'}
-          title={testResult.ok ? 'Key is valid' : 'Key is invalid'}
-          body={testResult.note ?? testResult.error ?? (testResult.ok ? 'Authentication succeeded.' : 'Authentication failed.')}
-        />
-      ) : null}
-
-      {/* Mutation error */}
-      {mutate.isError ? (
-        <InlineAlert
-          testID="apikey-mutate-error"
-          tone="err"
-          body="Could not update the API key. Please try again."
-        />
-      ) : null}
-    </ScrollView>
+      <ConfirmSheet
+        testID="apikey-regenerate-sheet"
+        open={confirm === 'regen'}
+        title="Regenerate the API key?"
+        sub="The current key stops working immediately. Update every app that uses it."
+        action="Regenerate"
+        busy={mutate.isPending}
+        onClose={() => setConfirm(null)}
+        onConfirm={() => void generate()}
+      />
+      <ConfirmSheet
+        testID="apikey-disable-sheet"
+        open={confirm === 'off'}
+        title="Turn off the API key?"
+        sub="Apps using the key lose access until you generate a new one."
+        action="Turn off"
+        busy={mutate.isPending}
+        onClose={() => setConfirm(null)}
+        onConfirm={() => void turnOff()}
+      />
+    </SettingsQueryState>
   );
 }

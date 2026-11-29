@@ -97,11 +97,23 @@ describe('progress PUT with deviceId', () => {
     };
 
     await KEY_PUT(
-      reqJson(url, cookie, { ...baseBody, position: 0.2, locator: null, deviceId: 'device-aaa', deviceName: 'iPhone' }),
+      reqJson(url, cookie, {
+        ...baseBody,
+        position: 0.2,
+        locator: null,
+        deviceId: 'device-aaa',
+        deviceName: 'iPhone',
+      }),
       keyCtx(key),
     );
     await KEY_PUT(
-      reqJson(url, cookie, { ...baseBody, position: 0.6, locator: null, deviceId: 'device-bbb', deviceName: 'iPad' }),
+      reqJson(url, cookie, {
+        ...baseBody,
+        position: 0.6,
+        locator: null,
+        deviceId: 'device-bbb',
+        deviceName: 'iPad',
+      }),
       keyCtx(key),
     );
 

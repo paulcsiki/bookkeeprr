@@ -43,7 +43,13 @@ describe('crossLinkHits', () => {
     const a = anilist({ anilistId: 1, titleEnglish: 'Vinland Saga', titleRomaji: 'Vinrando Saga' });
     const m = mal({
       malId: 100,
-      titles: { main: 'Vinrando Saga', en: 'Vinland Saga', ja: null, synonyms: [], all: ['Vinrando Saga', 'Vinland Saga'] },
+      titles: {
+        main: 'Vinrando Saga',
+        en: 'Vinland Saga',
+        ja: null,
+        synonyms: [],
+        all: ['Vinrando Saga', 'Vinland Saga'],
+      },
     });
     const out = crossLinkHits([a], [m]);
     expect(out).toHaveLength(1);
@@ -56,7 +62,13 @@ describe('crossLinkHits', () => {
     const a = anilist({ anilistId: 1, titleEnglish: 'Something', titleNative: '進撃の巨人' });
     const m = mal({
       malId: 100,
-      titles: { main: 'Shingeki no Kyojin', en: null, ja: '進撃の巨人', synonyms: [], all: ['Shingeki no Kyojin', '進撃の巨人'] },
+      titles: {
+        main: 'Shingeki no Kyojin',
+        en: null,
+        ja: '進撃の巨人',
+        synonyms: [],
+        all: ['Shingeki no Kyojin', '進撃の巨人'],
+      },
     });
     const out = crossLinkHits([a], [m]);
     expect(out).toHaveLength(1);
@@ -67,7 +79,13 @@ describe('crossLinkHits', () => {
     const a = anilist({ anilistId: 1, titleEnglish: 'Attack on Titan' });
     const m = mal({
       malId: 100,
-      titles: { main: 'Shingeki no Kyojin', en: null, ja: null, synonyms: ['Attack on Titan'], all: ['Shingeki no Kyojin', 'Attack on Titan'] },
+      titles: {
+        main: 'Shingeki no Kyojin',
+        en: null,
+        ja: null,
+        synonyms: ['Attack on Titan'],
+        all: ['Shingeki no Kyojin', 'Attack on Titan'],
+      },
     });
     const out = crossLinkHits([a], [m]);
     expect(out[0]!.malId).toBe(100);
@@ -92,7 +110,13 @@ describe('crossLinkHits', () => {
     });
     const m = mal({
       malId: 100,
-      titles: { main: 'Berserk', en: 'Berserk MAL EN', ja: null, synonyms: [], all: ['Berserk', 'Berserk MAL EN'] },
+      titles: {
+        main: 'Berserk',
+        en: 'Berserk MAL EN',
+        ja: null,
+        synonyms: [],
+        all: ['Berserk', 'Berserk MAL EN'],
+      },
       coverUrl: 'https://mal/cover.jpg',
       status: 'finished',
       year: 2000,
@@ -128,7 +152,13 @@ describe('crossLinkHits', () => {
   it('MAL-only hit: anilistId null, sources [mal], MAL display fields', () => {
     const m = mal({
       malId: 200,
-      titles: { main: 'MAL Romaji', en: 'MAL English', ja: 'MAL Native', synonyms: [], all: ['MAL Romaji', 'MAL English', 'MAL Native'] },
+      titles: {
+        main: 'MAL Romaji',
+        en: 'MAL English',
+        ja: 'MAL Native',
+        synonyms: [],
+        all: ['MAL Romaji', 'MAL English', 'MAL Native'],
+      },
       coverUrl: 'https://mal/c.jpg',
       status: 'finished',
       year: 2010,

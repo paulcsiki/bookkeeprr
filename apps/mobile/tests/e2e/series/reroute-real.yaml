@@ -1,0 +1,79 @@
+appId: com.bookkeeprr.app
+# Harness real-server flow: an admin moves a misfiled manga volume file to
+# the right volume number from the phone (Move file).
+# Seed: series 11 'Seed Misfiled': volume id 13 (#1) missing; volume id 14
+# (#2) owned by file 14, which is really volume 1. After the move volume 1
+# is owned and opens in the reader, and volume 2 shows missing.
+# Not re-runnable on the same DB: the move persists (reseed for a retry).
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- scrollUntilVisible:
+    element: { id: 'grid-card-11' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-11' }
+- extendedWaitUntil:
+    visible: { id: 'btn-volumes' }
+    timeout: 15000
+- tapOn: { id: 'btn-volumes' }
+- extendedWaitUntil:
+    visible: { id: 'vol-missing-13' }
+    timeout: 15000
+- assertNotVisible: { id: 'vol-missing-14' }
+- takeScreenshot: reroute-01-misfiled
+
+# Volume 2's sheet: Move file sits below Download. Centre the tile first: at
+# rest it can sit under the floating tab bar, and Maestro taps its centre.
+- scrollUntilVisible:
+    element: { id: 'vol-14' }
+    centerElement: true
+    timeout: 15000
+- tapOn: { id: 'vol-14' }
+- extendedWaitUntil:
+    visible: { id: 'volume-action-move' }
+    timeout: 10000
+- tapOn: { id: 'volume-action-move' }
+- extendedWaitUntil:
+    visible: { id: 'reroute-sheet' }
+    timeout: 10000
+- assertVisible: { id: 'reroute-dest-current' }
+- assertVisible: { id: 'reroute-kind' }
+- tapOn: { id: 'reroute-number' }
+- inputText: '1'
+# The number pad has no Return or Done key (Maestro's hideKeyboard fails on it);
+# the Move button sits above the keyboard, so it is tapped directly.
+- takeScreenshot: reroute-02-sheet
+- tapOn: { id: 'reroute-submit' }
+- extendedWaitUntil:
+    notVisible: { id: 'reroute-sheet' }
+    timeout: 20000
+
+# The source shows missing and the target owned.
+- extendedWaitUntil:
+    visible: { id: 'vol-missing-14' }
+    timeout: 20000
+- assertNotVisible: { id: 'vol-missing-13' }
+- takeScreenshot: reroute-03-moved
+
+# Read opens the moved file from its new place.
+- tapOn: { id: 'vol-13' }
+- extendedWaitUntil:
+    visible: { id: 'volume-action-read' }
+    timeout: 10000
+- tapOn: { id: 'volume-action-read' }
+- extendedWaitUntil:
+    visible: { id: 'reader-comics' }
+    timeout: 20000
+- extendedWaitUntil:
+    visible: 'Page . of 3'
+    timeout: 20000
+- assertNotVisible: { id: 'reader-error' }
+- takeScreenshot: reroute-04-read
+- tapOn: { id: 'reader-back' }

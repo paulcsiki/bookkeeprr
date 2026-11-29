@@ -1,0 +1,6 @@
+appId: com.bookkeeprr.app
+# Open the phone and hold it like a book: the inner screen in landscape (840x674 dp, two panes).
+---
+- runFlow: { file: unfold.yaml }
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }

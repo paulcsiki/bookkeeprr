@@ -4,7 +4,7 @@ import { prowlarrConnectionSetting } from '@/server/db/settings/prowlarr';
 import { requireAdmin } from '@/server/auth/require-admin';
 import { recordAuditEvent } from '@/server/audit/record';
 import { shallowDiff } from '@/server/audit/diff';
-import { extractProxyIp, extractClientIp } from '@/server/auth/forward-auth/peer';
+import { extractPeerIp, extractClientIp } from '@/server/auth/forward-auth/peer';
 
 export async function GET(): Promise<Response> {
   const stored = await prowlarrConnectionSetting.get();
@@ -43,7 +43,7 @@ export async function PUT(req: Request): Promise<Response> {
       ),
     },
     context: {
-      peerIp: extractProxyIp(req),
+      peerIp: extractPeerIp(req),
       clientIp: extractClientIp(req),
       userAgent: req.headers.get('user-agent'),
     },

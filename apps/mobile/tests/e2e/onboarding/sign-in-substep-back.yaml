@@ -1,0 +1,98 @@
+appId: com.bookkeeprr.app
+# Sign-in sub-steps (two-factor, choose a new password) against the mock
+# (tests/mocks/onboarding-fixtures.ts): Android hardware back returns to the
+# sign-in form; on iOS the edge swipe-back is off on those steps, so a swipe
+# from the left edge leaves the step on screen. Harness-only (not in the CI
+# FLOWS lists); run with --flows sign-in-substep-back.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+---
+- launchApp: { clearState: true }
+- assertVisible: { id: 'screen-welcome' }
+- tapOn: { id: 'btn-get-started' }
+- tapOn: { id: 'input-server-url' }
+- inputText: 'https://srv'
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: { id: 'screen-sign-in' }
+    timeout: 15000
+
+# ── Two-factor step ──
+- tapOn: { id: 'input-email' }
+- inputText: 'totp@example.com'
+- pressKey: Enter
+- inputText: 'hunter22'
+- pressKey: Enter
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 4000
+          optional: true
+      - tapOn: { point: '32%,63%' }
+- extendedWaitUntil:
+    visible: { id: 'screen-two-factor' }
+    timeout: 15000
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      # The first back may only close the keyboard.
+      - back
+      - waitForAnimationToEnd: { timeout: 2000 }
+      - runFlow:
+          when:
+            visible: { id: 'screen-two-factor' }
+          commands:
+            - back
+      - extendedWaitUntil:
+          visible: { id: 'screen-sign-in' }
+          timeout: 10000
+      - assertNotVisible: { id: 'screen-two-factor' }
+      - takeScreenshot: substep-back-01-android-2fa-back
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      # (hideKeyboard can't dismiss the one-time-code field; the edge swipe
+      # runs above the keyboard anyway.)
+      - swipe:
+          start: '1%,50%'
+          end: '85%,50%'
+          duration: 400
+      - waitForAnimationToEnd: { timeout: 3000 }
+      - assertVisible: { id: 'screen-two-factor' }
+      - takeScreenshot: substep-back-01-ios-2fa-swipe
+      # The in-app back control still returns to sign-in.
+      - tapOn: { id: 'back-button', optional: true }
+
+# ── New password step (Android: from the sign-in form again) ──
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn: { id: 'input-email' }
+      - eraseText: 40
+      - inputText: 'temp@example.com'
+      - tapOn: { id: 'input-password' }
+      - eraseText: 20
+      - inputText: 'temporary1'
+      - pressKey: Enter
+      - extendedWaitUntil:
+          visible: { id: 'screen-new-password' }
+          timeout: 15000
+      # The first back may only close the keyboard.
+      - back
+      - waitForAnimationToEnd: { timeout: 2000 }
+      - runFlow:
+          when:
+            visible: { id: 'screen-new-password' }
+          commands:
+            - back
+      - extendedWaitUntil:
+          visible: { id: 'screen-sign-in' }
+          timeout: 10000
+      - assertNotVisible: { id: 'screen-new-password' }
+      - takeScreenshot: substep-back-02-android-new-password-back

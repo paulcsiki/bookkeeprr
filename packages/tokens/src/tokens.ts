@@ -27,6 +27,13 @@ export const colors = {
   border: 'hsl(240 5% 16%)',
   input: 'hsl(240 5% 18%)',
 
+  // elevation scale - constant across accent themes (tokens.css
+  // --color-sunken / --color-elevated / --color-elevated-2 / --color-hover).
+  sunken: 'hsl(240 6% 5%)',
+  elevated: 'hsl(240 8% 7%)',
+  elevated2: 'hsl(240 8% 11%)',
+  hover: 'hsl(240 6% 9%)',
+
   // primary — themable; default violet
   primary: 'hsl(263 70% 60%)',
   primaryForeground: 'hsl(0 0% 100%)',
@@ -42,9 +49,44 @@ export const colors = {
   // status
   ok: 'oklch(0.74 0.14 152)',
   warn: 'oklch(0.8 0.15 78)',
+  /** Dark ink for text on a solid `warn` fill. */
+  warnForeground: 'oklch(0.25 0.06 78)',
   err: 'oklch(0.66 0.2 24)',
   info: 'oklch(0.74 0.12 235)',
+  /** Dark ink for text on a solid status (`ok` / `info` / `err`) or content-type fill. */
+  statusForeground: 'oklch(0.2 0.02 260)',
+
+  // leaderboard medals - constant across themes and modes. CSS source:
+  // apps/web/src/app/globals.css (--color-rank-gold / -silver / -bronze).
+  rankGold: 'oklch(0.82 0.15 85)',
+  rankSilver: 'oklch(0.78 0.02 250)',
+  rankBronze: 'oklch(0.66 0.11 50)',
 } as const;
+
+/**
+ * Light-mode neutral overrides - JS mirror of the `[data-mode='light']` block
+ * in apps/web/src/app/globals.css. Only neutrals and the elevation scale flip;
+ * the accent, content-type and status colours stay constant across modes.
+ */
+export const lightColors = {
+  background: 'hsl(240 24% 97%)',
+  foreground: 'hsl(240 10% 8%)',
+  card: 'hsl(0 0% 100%)',
+  popover: 'hsl(0 0% 100%)',
+  popoverForeground: 'hsl(240 10% 8%)',
+  muted: 'hsl(240 8% 92%)',
+  mutedForeground: 'hsl(240 6% 32%)',
+  secondary: 'hsl(240 6% 92%)',
+  secondaryForeground: 'hsl(240 10% 12%)',
+  accent: 'hsl(240 6% 90%)',
+  accentForeground: 'hsl(240 10% 12%)',
+  border: 'hsl(240 6% 86%)',
+  input: 'hsl(240 6% 84%)',
+  sunken: 'hsl(240 16% 95%)',
+  elevated: 'hsl(240 20% 98%)',
+  elevated2: 'hsl(240 10% 92%)',
+  hover: 'hsl(240 10% 94%)',
+} as const satisfies Partial<Record<keyof typeof colors, string>>;
 
 export type ColorToken = keyof typeof colors;
 

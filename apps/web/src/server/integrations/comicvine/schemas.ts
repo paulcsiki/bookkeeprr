@@ -34,6 +34,7 @@ export const IssueResult = z.object({
   issue_number: z.string(),
   name: z.string().nullable().optional(),
   cover_date: z.string().nullable().optional(),
+  store_date: z.string().nullable().optional(),
   image: z
     .object({
       icon_url: z.string().optional(),
@@ -64,6 +65,8 @@ export type ComicIssue = {
   issueNumberSort: number;
   name: string | null;
   coverDate: string | null;
+  /** On-sale date; preferred over the (often months-ahead) cover date. */
+  storeDate?: string | null;
   coverUrl: string | null;
 };
 
@@ -89,7 +92,10 @@ export function mapVolume(raw: z.infer<typeof VolumeResult>): ComicSearchHit {
 }
 
 function normalizeTitle(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 }
 
 /**

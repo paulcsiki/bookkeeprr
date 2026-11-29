@@ -40,13 +40,33 @@ export function CrashScreen({ error, onRestart, onSendReport }: Props) {
       >
         <AlertOctagon size={26} color={t.err} strokeWidth={2} />
       </View>
-      <Text style={{ fontFamily: fonts.mono.regular, fontSize: 10, letterSpacing: 1.5, textTransform: 'uppercase', color: t.textMuted, textAlign: 'center' }}>
+      <Text
+        style={{
+          fontFamily: fonts.mono.regular,
+          fontSize: 10,
+          letterSpacing: 1.5,
+          textTransform: 'uppercase',
+          color: t.textMuted,
+          textAlign: 'center',
+        }}
+      >
         Crash
       </Text>
       <Text style={[text.displayMd, { color: t.text, textAlign: 'center' }]}>
         Something went wrong
       </Text>
-      <Text style={[text.bodySm, { color: t.textMuted, textAlign: 'center', maxWidth: 320, alignSelf: 'center', lineHeight: 19 }]}>
+      <Text
+        style={[
+          text.bodySm,
+          {
+            color: t.textMuted,
+            textAlign: 'center',
+            maxWidth: 320,
+            alignSelf: 'center',
+            lineHeight: 19,
+          },
+        ]}
+      >
         {error.message || 'An unexpected error occurred. Restart the app and try again.'}
       </Text>
 
@@ -69,14 +89,21 @@ export function CrashScreen({ error, onRestart, onSendReport }: Props) {
           }}
           contentContainerStyle={{ padding: 10 }}
         >
-          <Text style={{ fontFamily: fonts.mono.regular, fontSize: 10, color: t.textMuted }}>{error.stack}</Text>
+          <Text style={{ fontFamily: fonts.mono.regular, fontSize: 10, color: t.textMuted }}>
+            {error.stack}
+          </Text>
         </ScrollView>
       ) : null}
 
       <View style={{ flexDirection: 'row', gap: 10, marginTop: 8, alignSelf: 'center' }}>
         <Button testID="btn-crash-restart" label="Restart app" onPress={onRestart} />
         {onSendReport ? (
-          <Button testID="btn-crash-report" label="Send report" variant="secondary" onPress={onSendReport} />
+          <Button
+            testID="btn-crash-report"
+            label="Send report"
+            variant="secondary"
+            onPress={onSendReport}
+          />
         ) : null}
       </View>
     </View>

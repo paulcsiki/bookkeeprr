@@ -24,6 +24,7 @@ jest.mock('@/auth/token-store', () => ({
 import { AuthProvider } from '@/auth/AuthContext';
 import { AudioReader } from '@/features/reader/AudioReader';
 import { buildQueue } from '@/features/reader/lib/track-player-setup';
+import { setNowPlaying, useNowPlaying } from '@/state/nowPlayingStore';
 
 // Capture the commits the reader makes so we can assert progress writes without
 // a network round-trip.
@@ -194,5 +195,85 @@ describe('AudioReader', () => {
     await renderReader();
     await flushAuth();
     expect(commit).not.toHaveBeenCalled();
+  });
+});
+
+describe('AudioReader end of book, now playing, sleep', () => {
+  type Handler = { events: string[]; handler: (e: { type: string }) => void };
+  const handlers = () =>
+    ((globalThis as { __rntpHandlers?: Handler[] }).__rntpHandlers ?? []).filter((h) =>
+      h.events.includes('playback-queue-ended'),
+    );
+
+  beforeEach(() => {
+    (globalThis as { __rntpHandlers?: Handler[] }).__rntpHandlers = [];
+    setNowPlaying(null);
+    (TrackPlayer.reset as jest.Mock).mockClear();
+  });
+
+  // Regression (bug: Finished never showed for audiobooks): the last track
+  // ending must commit 1 and report the end.
+  it('finishes the book when the queue ends', async () => {
+    const onFinished = jest.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await render(
+      <ThemeProvider>
+        <AuthProvider>
+          <QueryClientProvider client={qc}>
+            <ReaderThemeProvider initialThemeKey="dark">
+              <AudioReader manifest={manifest} onBack={jest.fn()} onFinished={onFinished} />
+            </ReaderThemeProvider>
+          </QueryClientProvider>
+        </AuthProvider>
+      </ThemeProvider>,
+    );
+    await flushAuth();
+    await act(async () => {
+      handlers().at(-1)?.handler({ type: 'playback-queue-ended' });
+    });
+    expect(commit).toHaveBeenLastCalledWith(1, { sec: 3000 });
+    expect(onFinished).toHaveBeenCalledTimes(1);
+  });
+
+  it('publishes the book to the mini player and keeps its queue when reopened', async () => {
+    await renderReader();
+    await flushAuth();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(useNowPlaying.getState().current?.readableKey).toBe('audio:vol:5');
+    expect(useNowPlaying.getState().playerOpen).toBe(true);
+    expect(TrackPlayer.reset).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reset the native queue when the playing book is reopened', async () => {
+    setNowPlaying({
+      readableKey: 'audio:vol:5',
+      volumeId: 5,
+      seriesId: 1,
+      contentType: 'audiobook',
+      title: 'The Hobbit',
+      coverUrl: null,
+      timeline: [1800, 1200],
+      trackIds: ['track-9', 'track-10'],
+      chapters: [],
+      totalSec: 3000,
+      skipBack: 15,
+    });
+    await renderReader();
+    await flushAuth();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(TrackPlayer.reset).not.toHaveBeenCalled();
+  });
+
+  it('arms the sleep timer from the Playback sheet', async () => {
+    await renderReader();
+    await flushAuth();
+    await fireEvent.press(screen.getByTestId('reader-settings-btn'));
+    await fireEvent.press(screen.getByTestId('reader-sleep-15'));
+    expect(within(screen.getByTestId('reader-audio-sleep-btn')).getByText('15m')).toBeTruthy();
   });
 });

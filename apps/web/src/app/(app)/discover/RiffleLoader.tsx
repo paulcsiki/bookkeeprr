@@ -132,7 +132,11 @@ export function RiffleLoader({
           <div className="flex flex-col items-center" style={{ gap: Math.round(unit * 0.1) }}>
             <div
               className="font-display text-foreground"
-              style={{ fontSize: Math.round(unit * 0.2), fontWeight: 600, letterSpacing: '-0.01em' }}
+              style={{
+                fontSize: Math.round(unit * 0.2),
+                fontWeight: 600,
+                letterSpacing: '-0.01em',
+              }}
             >
               Searching every source
             </div>

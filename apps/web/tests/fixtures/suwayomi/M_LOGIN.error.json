@@ -1,0 +1,16 @@
+{
+  "errors": [
+    {
+      "message": "Exception while fetching data (/login) : Incorrect username or password.",
+      "locations": [
+        {
+          "line": 3,
+          "column": 5
+        }
+      ],
+      "path": [
+        "login"
+      ]
+    }
+  ]
+}

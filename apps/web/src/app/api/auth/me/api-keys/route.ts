@@ -1,18 +1,27 @@
 import { NextResponse } from 'next/server';
 import { ApiKeyCreateBody as PostBody } from '@/server/openapi/schemas/auth';
-import { authenticateRequest } from '@/server/auth/session-middleware';
+import { authenticateRequest, ownCredentialRefusal } from '@/server/auth/session-middleware';
 import { generateApiKey, listApiKeysForUser } from '@/server/db/api-keys';
 import { recordAuditEvent } from '@/server/audit/record';
 import { auditActor, auditContext } from '@/server/audit/request';
+import { denyIfAgent } from '@/server/mcp/deny-agent';
 
 export const dynamic = 'force-dynamic';
 
 async function resolveUserId(
   req: Request,
+  opts: { ownCredentialOnly?: boolean } = {},
 ): Promise<{ userId: number } | NextResponse> {
   const result = await authenticateRequest(req as Parameters<typeof authenticateRequest>[0]);
   if (result.kind !== 'authenticated' || result.actor === 'system') {
     return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
+  }
+  if (opts.ownCredentialOnly === true) {
+    const refused = ownCredentialRefusal(
+      result,
+      'API keys can only be created while signed in, not with an API key or agent.',
+    );
+    if (refused !== null) return refused;
   }
   return { userId: result.actor.userId };
 }
@@ -26,7 +35,10 @@ export async function GET(req: Request): Promise<NextResponse> {
 }
 
 export async function POST(req: Request): Promise<NextResponse> {
-  const auth = await resolveUserId(req);
+  const denied = denyIfAgent();
+  if (denied !== null) return denied;
+  // A personal API key must not mint siblings (a leaked key would outlive its revocation).
+  const auth = await resolveUserId(req, { ownCredentialOnly: true });
   if (auth instanceof NextResponse) return auth;
 
   let raw: unknown;

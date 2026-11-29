@@ -1,0 +1,49 @@
+appId: com.bookkeeprr.app
+# Foldable Settings, a pushed chain across an unfold. On the cover screen the
+# user opens Account, then Two-factor; unfolding keeps both in the pane, so the
+# pane has a Back to Account (the stack used to collapse to Two-factor alone).
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../tablet/subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'settings-split' }
+    timeout: 15000
+
+# --- fold, then push Account and Two-factor on the cover screen ---
+- runFlow: { file: subflows/fold-portrait.yaml }
+- assertNotVisible: { id: 'settings-split' }
+- tapOn: { id: 'settings-profile-card' }
+- extendedWaitUntil:
+    visible: { id: 'screen-mob-account' }
+    timeout: 10000
+- scrollUntilVisible:
+    element: { id: 'row-mob-totp' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'row-mob-totp' }
+- extendedWaitUntil:
+    visible: { id: 'screen-mob-totp' }
+    timeout: 10000
+- takeScreenshot: settings-chain-folded
+
+# --- unfold: Two-factor in the pane, Back goes to Account ---
+- runFlow: { file: subflows/unfold-landscape.yaml }
+- extendedWaitUntil:
+    visible: { id: 'settings-split' }
+    timeout: 15000
+- assertVisible: { id: 'screen-mob-totp' }
+- assertVisible: { id: 'back-button' }
+- takeScreenshot: settings-chain-unfolded
+- tapOn: { id: 'back-button' }
+- extendedWaitUntil:
+    visible: { id: 'screen-mob-account' }
+    timeout: 10000

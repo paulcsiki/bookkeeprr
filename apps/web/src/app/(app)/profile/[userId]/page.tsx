@@ -5,6 +5,7 @@ import { ChevronLeft } from 'lucide-react';
 import { getSessionByToken } from '@/server/db/sessions';
 import { getUser } from '@/server/db/users';
 import { loadProfileData } from './data';
+import { ProfileBreadcrumbLabel } from './ProfileBreadcrumbLabel';
 import {
   ProfileHeader,
   CurrentlyReading,
@@ -13,7 +14,6 @@ import {
   ProfileTrend,
   ProfileHeatmap,
   FinishedShelf,
-  MemberStrip,
 } from './ProfileSections';
 
 export const dynamic = 'force-dynamic';
@@ -36,13 +36,16 @@ export default async function ProfilePage({
 
   const userId = Number(rawId);
   if (!Number.isInteger(userId) || userId <= 0) notFound();
+  // Profiles are private: you only ever see your own.
+  if (userId !== viewer.id) redirect(`/profile/${viewer.id}`);
 
-  const data = await loadProfileData(userId, viewer.id);
+  const data = await loadProfileData(viewer.id, viewer.id);
   if (data === null) notFound();
 
   return (
     <div className="mx-auto flex max-w-[1380px] flex-col gap-[22px] pb-8">
-      {/* top bar: back to dashboard + member switcher */}
+      <ProfileBreadcrumbLabel userId={viewer.id} name={data.member.name || data.member.email} />
+      {/* top bar: back to dashboard */}
       <div className="flex flex-wrap items-center gap-4">
         <Link
           href="/dashboard"
@@ -50,18 +53,13 @@ export default async function ProfilePage({
         >
           <ChevronLeft className="size-[15px]" aria-hidden /> Dashboard
         </Link>
-        <MemberStrip members={data.members} currentId={data.member.id} />
       </div>
 
       <ProfileHeader data={data} />
 
       <div className="grid items-start gap-[22px] lg:grid-cols-[1.5fr_1fr]">
         <div className="flex flex-col gap-[22px]">
-          <CurrentlyReading
-            items={data.continueItems}
-            name={data.member.name}
-            isYou={data.isYou}
-          />
+          <CurrentlyReading items={data.continueItems} name={data.member.name} isYou={data.isYou} />
           <ActivityTimeline items={data.activity} />
         </div>
         <div className="flex flex-col gap-[22px]">

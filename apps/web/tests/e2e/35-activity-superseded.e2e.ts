@@ -6,7 +6,7 @@
  * Activity page it must:
  *   - render with the neutral solid "Superseded" badge,
  *   - appear under the Done (history) filter — DONE = completed + superseded,
- *   - expose the dismiss control (Trash icon: "Remove from qBittorrent and
+ *   - expose the dismiss control (Trash icon: "Remove from the torrent client and
  *     clear from activity"),
  *   - NOT appear under the Active filter (queued/downloading/importing only).
  *
@@ -71,7 +71,7 @@ test.describe('Activity — superseded downloads', () => {
     await expect(page.getByRole('heading', { name: /^Activity$/i })).toBeVisible();
 
     // Default filter is All — the seeded row is visible with its release title.
-    const row = page.getByRole('row').filter({ hasText: seed.releaseTitle });
+    const row = page.getByTestId('activity-row').filter({ hasText: seed.releaseTitle });
     await expect(row).toBeVisible();
 
     // The status badge: solid (secondary, not destructive) "Superseded" with the
@@ -83,19 +83,23 @@ test.describe('Activity — superseded downloads', () => {
     // Superseded is a terminal state, so the dismiss (clear) control is offered.
     // The button is icon-only; target its native-tooltip title attribute.
     await expect(
-      row.locator('button[title="Remove from qBittorrent and clear from activity"]'),
+      row.locator('button[title="Remove from the torrent client and clear from activity"]'),
     ).toBeVisible();
 
     // Done filter (history) — DONE = completed + superseded, so the row stays.
-    await page.getByRole('button', { name: 'Done', exact: true }).click();
-    await expect(page.getByRole('row').filter({ hasText: seed.releaseTitle })).toBeVisible();
+    await page.getByRole('tab', { name: /^Done/ }).click();
+    await expect(
+      page.getByTestId('activity-row').filter({ hasText: seed.releaseTitle }),
+    ).toBeVisible();
 
     // Active filter — queued/downloading/importing only; superseded must vanish.
-    await page.getByRole('button', { name: 'Active', exact: true }).click();
+    await page.getByRole('tab', { name: /^Active/ }).click();
     await expect(page.getByText(seed.releaseTitle)).toHaveCount(0);
 
     // Sanity: the row wasn't dismissed, just filtered — All brings it back.
-    await page.getByRole('button', { name: 'All', exact: true }).click();
-    await expect(page.getByRole('row').filter({ hasText: seed.releaseTitle })).toBeVisible();
+    await page.getByRole('tab', { name: /^All/ }).click();
+    await expect(
+      page.getByTestId('activity-row').filter({ hasText: seed.releaseTitle }),
+    ).toBeVisible();
   });
 });

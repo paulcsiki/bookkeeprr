@@ -81,8 +81,7 @@ describe('searchMangaMal', () => {
     __setMalFetcherForTests(async () => ({
       ok: true,
       status: 200,
-      text: async () =>
-        searchBody({ ...SEARCH_NODE, main_picture: { medium: 'http://x/m.jpg' } }),
+      text: async () => searchBody({ ...SEARCH_NODE, main_picture: { medium: 'http://x/m.jpg' } }),
     }));
 
     const hits = await searchMangaMal('q');
@@ -112,8 +111,7 @@ describe('searchMangaMal', () => {
     __setMalFetcherForTests(async () => ({
       ok: true,
       status: 200,
-      text: async () =>
-        searchBody({ ...SEARCH_NODE, num_volumes: 0, num_chapters: undefined }),
+      text: async () => searchBody({ ...SEARCH_NODE, num_volumes: 0, num_chapters: undefined }),
     }));
 
     const hits = await searchMangaMal('q');
@@ -274,6 +272,36 @@ describe('getMangaMal', () => {
     expect(detail!.synopsis).toBe('A ninja story.');
     expect(detail!.status).toBe('finished');
     expect(detail!.year).toBe(1999);
+  });
+
+  it('maps genres and authors, and requests them via fields', async () => {
+    await malClientIdSetting.set('cid');
+    let capturedUrl = '';
+    __setMalFetcherForTests(async (url) => {
+      capturedUrl = url;
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            ...SEARCH_NODE,
+            genres: [
+              { id: 1, name: 'Action' },
+              { id: 2, name: 'Adventure' },
+            ],
+            authors: [
+              {
+                node: { id: 9, first_name: 'Masashi', last_name: 'Kishimoto' },
+                role: 'Story & Art',
+              },
+            ],
+          }),
+      };
+    });
+    const detail = await getMangaMal(11);
+    expect(decodeURIComponent(capturedUrl)).toContain('genres,authors{first_name,last_name}');
+    expect(detail!.genres).toEqual(['Action', 'Adventure']);
+    expect(detail!.authors).toEqual([{ name: 'Masashi Kishimoto', role: 'Story & Art' }]);
   });
 
   it('requests the by-id endpoint with the fields param', async () => {

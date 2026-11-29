@@ -1,0 +1,32 @@
+appId: com.bookkeeprr.app
+# Device check, run by hand against a plain-http home server with real covers
+# set on the seeded series: 4-6 an allowlisted CDN (https), 7 a Google Books
+# cover as Google hands it out (http://books.google.com/...), 8 a same-origin
+# /api/img cover (auth-gated: loads only with the bearer). The screenshots
+# are the evidence: every card shows art, not the tinted placeholder.
+---
+- runFlow: { file: subflows/sign-in.yaml }
+- scrollUntilVisible:
+    element: { id: 'grid-card-4' }
+    centerElement: true
+    timeout: 20000
+- extendedWaitUntil:
+    visible: { id: 'never-present' }
+    timeout: 5000
+    optional: true
+- takeScreenshot: covers-01-grid
+- scrollUntilVisible:
+    element: { id: 'grid-card-8' }
+    centerElement: true
+    timeout: 20000
+- extendedWaitUntil:
+    visible: { id: 'never-present' }
+    timeout: 5000
+    optional: true
+- takeScreenshot: covers-02-grid
+- tapOn: { id: 'grid-card-7' }
+- extendedWaitUntil:
+    visible: { id: 'never-present' }
+    timeout: 5000
+    optional: true
+- takeScreenshot: covers-03-google-books-detail

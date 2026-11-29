@@ -1,5 +1,6 @@
 'use client';
 
+import { count } from '@bookkeeprr/logic';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
@@ -12,11 +13,28 @@ import { Button } from '@/components/ui/button';
 import { Cover } from '@/components/Cover';
 import { apiFetch } from '@/lib/api-fetch';
 import type { ContentType } from '@/server/content-type';
-import type { DiscoverResult } from '@/app/api/discover/search/route';
+import type {
+  DiscoverProviderError,
+  DiscoverResult,
+  NotConfiguredProvider,
+} from '@/app/api/discover/search/route';
 import type { OpenAddDialogOptions } from './AddDialogProvider';
 import { ConfigureSheet } from './ConfigureSheet';
 import { useAddInfra, resultKey } from './useAddInfra';
+import { SuwayomiThumb } from '@/components/suwayomi/SuwayomiThumb';
+import { SuwayomiAddFlow } from '@/components/suwayomi/SuwayomiAddFlow';
+import { useDiscoverFilter } from '@/components/discover/useDiscoverFilter';
+import { ProviderPicker } from '@/components/discover/ProviderPicker';
+import {
+  SuwayomiSourcePicker,
+  radixPopperOpen,
+  sourcePanelOpen,
+} from '@/components/discover/SuwayomiSourcePicker';
 import { RiffleLoader } from '@/app/(app)/discover/RiffleLoader';
+import { RetryErrorLine } from '@/app/(app)/discover/RetryErrorLine';
+import { providerLabel } from '@/app/(app)/discover/ProviderErrorNotice';
+import { NotConfiguredHint } from '@/app/(app)/discover/NotConfiguredHint';
+import type { SuwayomiDiscoverSource } from '@/components/discover/api';
 import { GroupPicker } from '@/components/library/groups/GroupPicker';
 import { useLibraryGroups } from '@/components/library/groups/useLibraryGroups';
 
@@ -31,6 +49,8 @@ type SearchResponse = {
   results: DiscoverResult[];
   tookMs: number;
   errors?: Record<string, string>;
+  providerErrors?: DiscoverProviderError[];
+  notConfigured?: NotConfiguredProvider[];
 };
 
 const ZERO_COUNTS: Record<ContentType, number> = {
@@ -71,6 +91,45 @@ function sourceIds(r: DiscoverResult): string {
   return parts.join(' · ');
 }
 
+/** A failed-source key from `errors` as the user knows it (`suwayomi:<id>` -> its name). */
+function errorSourceLabel(key: string, sources: SuwayomiDiscoverSource[]): string {
+  if (!key.startsWith('suwayomi:')) return key;
+  const id = key.slice('suwayomi:'.length);
+  return sources.find((s) => s.id === id)?.displayName ?? 'a Suwayomi source';
+}
+
+/**
+ * Names of the sources that failed for this search. Reads `providerErrors`
+ * (every failed provider, including MyAnimeList, NovelUpdates and Apple Books,
+ * which the legacy `errors` map omits); Suwayomi sources are named from the
+ * `errors` keys, which carry the source id.
+ */
+function failedSourceNames(
+  data: SearchResponse | undefined,
+  sources: SuwayomiDiscoverSource[],
+): string[] {
+  if (!data) return [];
+  const names: string[] = [];
+  const errorKeys = Object.keys(data.errors ?? {});
+  if (data.providerErrors) {
+    for (const e of data.providerErrors) {
+      if (e.provider !== 'suwayomi') names.push(providerLabel(e.provider));
+    }
+    for (const k of errorKeys) {
+      if (k.startsWith('suwayomi:')) names.push(errorSourceLabel(k, sources));
+    }
+    // A Suwayomi failure without a per-source key still deserves a name.
+    if (
+      data.providerErrors.some((e) => e.provider === 'suwayomi') &&
+      !errorKeys.some((k) => k.startsWith('suwayomi:'))
+    )
+      names.push(providerLabel('suwayomi'));
+  } else {
+    for (const k of errorKeys) names.push(errorSourceLabel(k, sources));
+  }
+  return [...new Set(names)];
+}
+
 function metaLine(r: DiscoverResult): string {
   const parts: string[] = [];
   if (r.author) parts.push(r.author);
@@ -93,10 +152,26 @@ export function AddDialog({ open, onOpenChange, initialOpts }: Props): React.JSX
   // "Add into" library group — null means Library root. Applies to both the
   // quick-add path and the Add & configure sheet; resets when the dialog closes.
   const [groupId, setGroupId] = useState<number | null>(null);
+  // The Suwayomi result whose match + configure flow is open (admin only).
+  const [suwayomiTarget, setSuwayomiTarget] = useState<DiscoverResult | null>(null);
 
   // Shared add infrastructure (quick-add, configure sheet, in-library tracking).
-  const { addingKey, sheetTarget, setSheetTarget, isInLib, openConfigure, quickAdd } =
-    useAddInfra();
+  const {
+    addingKey,
+    sheetTarget,
+    setSheetTarget,
+    sheetResult,
+    isInLib,
+    isAdded,
+    seriesIdFor,
+    markAdded,
+    openConfigure,
+    quickAdd,
+  } = useAddInfra({ onNavigate: () => onOpenChange(false) });
+
+  const filter = useDiscoverFilter(activeType, 'bookkeeprr.add');
+  const { provider, hydrated } = filter;
+  const sourceId = provider === 'suwayomi' ? filter.sourceId : null;
 
   const { groups, loading: groupsLoading, refresh: refreshGroups } = useLibraryGroups();
 
@@ -115,6 +190,7 @@ export function AddDialog({ open, onOpenChange, initialOpts }: Props): React.JSX
       setHighlight(0);
       setSplitMenuOpen(false);
       setGroupId(null);
+      setSuwayomiTarget(null);
     } else {
       setQuery('');
       setDebouncedQuery('');
@@ -123,6 +199,7 @@ export function AddDialog({ open, onOpenChange, initialOpts }: Props): React.JSX
       setSheetTarget(null);
       setSplitMenuOpen(false);
       setGroupId(null);
+      setSuwayomiTarget(null);
     }
   }, [open]); // intentionally omit initialOpts — we only seed when open transitions
 
@@ -138,17 +215,42 @@ export function AddDialog({ open, onOpenChange, initialOpts }: Props): React.JSX
     return () => clearTimeout(id);
   }, [query]);
 
-  const enabled = open && debouncedQuery.length >= 3;
+  const enabled = open && hydrated && debouncedQuery.length >= 3;
 
   // Always fetch the full (all-types) result set — the query does NOT depend on
   // the active type filter. This keeps every chip's count accurate and clickable
   // so you can switch directly between filters; narrowing server-side would zero
   // out the other chips (zero-count chips are disabled), trapping the selection.
   const searchQuery = useQuery<SearchResponse>({
-    queryKey: ['add-dialog-search', debouncedQuery],
+    queryKey: ['add-dialog-search', debouncedQuery, provider, sourceId],
     enabled,
     queryFn: async () => {
       const qs = new URLSearchParams({ q: debouncedQuery });
+      if (provider !== 'all') qs.set('provider', provider);
+      if (sourceId) qs.set('sourceId', sourceId);
+      const r = await apiFetch(`/api/discover/search?${qs.toString()}`);
+      if (!r.ok) {
+        const body = (await r.json().catch(() => null)) as {
+          error?: string;
+          message?: string;
+        } | null;
+        throw new Error(body?.error ?? body?.message ?? `HTTP ${r.status}`);
+      }
+      return (await r.json()) as SearchResponse;
+    },
+    staleTime: 30_000,
+  });
+
+  // The all-types response keeps only the top rows per content type. Choosing a
+  // single-type chip therefore re-queries that type (uncapped path) so the chip
+  // lists everything the provider returned, not just the top slice.
+  const typedQuery = useQuery<SearchResponse>({
+    queryKey: ['add-dialog-search', debouncedQuery, provider, sourceId, activeType],
+    enabled: enabled && activeType !== 'all',
+    queryFn: async () => {
+      const qs = new URLSearchParams({ q: debouncedQuery, contentType: activeType });
+      if (provider !== 'all') qs.set('provider', provider);
+      if (sourceId) qs.set('sourceId', sourceId);
       const r = await apiFetch(`/api/discover/search?${qs.toString()}`);
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return (await r.json()) as SearchResponse;
@@ -160,16 +262,21 @@ export function AddDialog({ open, onOpenChange, initialOpts }: Props): React.JSX
   const counts = useMemo(() => {
     const c: Record<ContentType, number> = { ...ZERO_COUNTS };
     for (const r of results) c[r.contentType] = (c[r.contentType] ?? 0) + 1;
+    if (activeType !== 'all' && typedQuery.data) {
+      c[activeType] = Math.max(c[activeType], typedQuery.data.results.length);
+    }
     return c;
-  }, [results]);
+  }, [results, activeType, typedQuery.data]);
 
   // Filter the displayed rows by the active chip client-side (the request always
   // returns every type), so changing filters is instant and never disables the
   // other chips.
-  const shown = useMemo(
-    () => (activeType === 'all' ? results : results.filter((r) => r.contentType === activeType)),
-    [results, activeType],
-  );
+  const shown = useMemo(() => {
+    if (activeType === 'all') return results;
+    const capped = results.filter((r) => r.contentType === activeType);
+    const full = typedQuery.data?.results.filter((r) => r.contentType === activeType);
+    return full && full.length > capped.length ? full : capped;
+  }, [results, activeType, typedQuery.data]);
 
   // Keep highlight in range as results change.
   useEffect(() => {
@@ -178,6 +285,7 @@ export function AddDialog({ open, onOpenChange, initialOpts }: Props): React.JSX
 
   const showEmpty = debouncedQuery.length < 3;
   const srcLabel = sourceLabel(shown);
+  const failedSources = failedSourceNames(searchQuery.data, filter.options.suwayomiSources);
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
@@ -191,7 +299,8 @@ export function AddDialog({ open, onOpenChange, initialOpts }: Props): React.JSX
           }}
           onEscapeKeyDown={(e) => {
             // A split-button menu is open — Escape should close just the menu.
-            if (splitMenuOpen) e.preventDefault();
+            // The Suwayomi source popover (and its language select) close themselves on Escape.
+            if (splitMenuOpen || radixPopperOpen() || sourcePanelOpen()) e.preventDefault();
           }}
           className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[min(680px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95"
         >
@@ -204,7 +313,21 @@ export function AddDialog({ open, onOpenChange, initialOpts }: Props): React.JSX
             <ConfigureSheet
               target={sheetTarget}
               groupId={groupId}
+              onAdded={(id) => {
+                if (sheetResult) markAdded(sheetResult, id);
+              }}
               onClose={() => setSheetTarget(null)}
+              onNavigate={() => onOpenChange(false)}
+            />
+          ) : null}
+
+          {suwayomiTarget != null ? (
+            <SuwayomiAddFlow
+              result={suwayomiTarget}
+              groupId={groupId}
+              initialContentType={activeType === 'comic' ? 'comic' : 'manga'}
+              onAdded={(id) => markAdded(suwayomiTarget, id)}
+              onClose={() => setSuwayomiTarget(null)}
             />
           ) : null}
 
@@ -243,10 +366,28 @@ export function AddDialog({ open, onOpenChange, initialOpts }: Props): React.JSX
               />
               {enabled && searchQuery.data ? (
                 <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                  {shown.length} results · {searchQuery.data.tookMs}ms
+                  {count(shown.length, 'result')} · {searchQuery.data.tookMs}ms
                 </span>
               ) : null}
             </div>
+          </div>
+
+          {/* Provider (and Suwayomi source) filter */}
+          <div className="flex flex-wrap items-center gap-2 px-5 pt-3">
+            <ProviderPicker
+              value={provider}
+              onChange={filter.setProvider}
+              providers={filter.options.providers}
+              contentType={activeType}
+            />
+            {provider === 'suwayomi' ? (
+              <SuwayomiSourcePicker
+                value={filter.sourceId}
+                onChange={filter.setSourceId}
+                sources={filter.options.suwayomiSources}
+                error={filter.options.suwayomiError}
+              />
+            ) : null}
           </div>
 
           {/* Type tabs, then the source label on its own row beneath them. */}
@@ -266,8 +407,8 @@ export function AddDialog({ open, onOpenChange, initialOpts }: Props): React.JSX
             ) : null}
           </div>
 
-          {/* Provider outage notice — non-blocking, shown when errors is non-empty */}
-          {searchQuery.data?.errors && Object.keys(searchQuery.data.errors).length > 0 ? (
+          {/* Provider outage notice — non-blocking, shown when any source failed */}
+          {failedSources.length > 0 ? (
             <div className="mx-5 mb-1 flex items-center gap-2 rounded-lg border border-border bg-muted px-3 py-1.5">
               <span
                 aria-hidden
@@ -275,11 +416,15 @@ export function AddDialog({ open, onOpenChange, initialOpts }: Props): React.JSX
                 style={{ backgroundColor: 'var(--color-warn)' }}
               />
               <span className="font-mono text-[11px] text-muted-foreground">
-                Some sources unavailable:{' '}
-                {Object.keys(searchQuery.data.errors).join(', ')}
+                Some sources unavailable: {failedSources.join(', ')}
               </span>
             </div>
           ) : null}
+
+          <NotConfiguredHint
+            items={searchQuery.data?.notConfigured}
+            className="mx-5 mb-1 space-y-0.5"
+          />
 
           {/* Results */}
           <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-2">
@@ -294,6 +439,14 @@ export function AddDialog({ open, onOpenChange, initialOpts }: Props): React.JSX
                     Type at least 3 characters to search every connected source.
                   </p>
                 </div>
+              </div>
+            ) : searchQuery.isError ? (
+              <div className="py-4">
+                <RetryErrorLine
+                  message={searchQuery.error.message}
+                  onRetry={() => void searchQuery.refetch()}
+                  retrying={searchQuery.isFetching}
+                />
               </div>
             ) : searchQuery.isLoading ? (
               <div className="flex min-h-[220px] flex-col items-center justify-center gap-4">
@@ -319,14 +472,17 @@ export function AddDialog({ open, onOpenChange, initialOpts }: Props): React.JSX
                     result={r}
                     active={i === highlight}
                     inLib={isInLib(r)}
+                    added={isAdded(r)}
                     adding={addingKey === resultKey(r)}
                     onHover={() => setHighlight(i)}
                     onAdd={() => void quickAdd(r, { groupId })}
                     onConfigure={() => openConfigure(r)}
+                    onSuwayomiAdd={() => setSuwayomiTarget(r)}
                     onMenuOpenChange={setSplitMenuOpen}
                     onView={() => {
                       onOpenChange(false);
-                      router.push('/library');
+                      const id = seriesIdFor(r);
+                      router.push(id != null ? '/library/' + id : '/library');
                     }}
                   />
                 ))}
@@ -367,25 +523,31 @@ function ResultRow({
   result,
   active,
   inLib,
+  added,
   adding,
   onHover,
   onAdd,
   onConfigure,
+  onSuwayomiAdd,
   onMenuOpenChange,
   onView,
 }: {
   result: DiscoverResult;
   active: boolean;
   inLib: boolean;
+  /** Added from this dialog (unlike `inLib`, never a title guess). */
+  added: boolean;
   adding: boolean;
   onHover: () => void;
   onAdd: () => void;
   onConfigure: () => void;
+  onSuwayomiAdd: () => void;
   onMenuOpenChange: (open: boolean) => void;
   onView: () => void;
 }): React.JSX.Element {
   const meta = metaLine(result);
   const ids = sourceIds(result);
+  const isSuwayomi = result.source === 'suwayomi' && result.suwayomi != null;
   return (
     <li
       onMouseEnter={onHover}
@@ -396,13 +558,22 @@ function ResultRow({
     >
       {/* Cover */}
       <div className="relative h-[72px] w-[52px] shrink-0 overflow-hidden rounded-md bg-muted">
-        <Cover
-          className="absolute inset-0"
-          src={result.coverUrl}
-          contentType={result.contentType}
-          title={result.title}
-          alt=""
-        />
+        {isSuwayomi ? (
+          <SuwayomiThumb
+            className="absolute inset-0"
+            url={result.coverUrl ?? null}
+            title={result.title}
+            contentType={result.contentType}
+          />
+        ) : (
+          <Cover
+            className="absolute inset-0"
+            src={result.coverUrl}
+            contentType={result.contentType}
+            title={result.title}
+            alt=""
+          />
+        )}
       </div>
 
       {/* Body */}
@@ -434,7 +605,9 @@ function ResultRow({
 
       {/* Actions */}
       <div className="shrink-0">
-        {inLib ? (
+        {/* A Suwayomi row's in-library flag is a title guess: keep Add (the match
+            step decides between adding and linking) until it is added here. */}
+        {(isSuwayomi ? added : inLib) ? (
           <button
             type="button"
             onClick={onView}
@@ -442,6 +615,10 @@ function ResultRow({
           >
             View
           </button>
+        ) : isSuwayomi ? (
+          <Button size="sm" onClick={onSuwayomiAdd}>
+            Add
+          </Button>
         ) : (
           <SplitAddButton
             adding={adding}

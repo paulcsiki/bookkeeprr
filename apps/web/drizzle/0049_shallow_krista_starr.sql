@@ -1,0 +1,1 @@
+ALTER TABLE `downloads` ADD `detached_at` integer;

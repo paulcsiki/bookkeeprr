@@ -39,9 +39,15 @@ env:
 # the library's browse-mode collapse emits book-series-row-1 above the
 # standalone series grid. The live API calls (GET /api/book-series and
 # GET /api/book-series/1) need a beat to resolve.
-- extendedWaitUntil:
-    visible: { id: 'book-series-row-1' }
-    timeout: 15000
+# Android screens are shorter and an "Update available" banner can push the
+# row down: dismiss the banner and scroll the row into view.
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- scrollUntilVisible:
+    element: { id: 'book-series-row-1' }
+    centerElement: true
+    timeout: 20000
 - assertVisible: { id: 'book-series-row-1' }
 
 # ── Step 2: tap the row → BookSeriesDetail screen. ──
@@ -66,9 +72,12 @@ env:
 # because series 1 is a member of book_series 1. The member-map queries
 # (GET /api/book-series + GET /api/book-series/1) run on mount — give them
 # time to settle before asserting the row.
-- extendedWaitUntil:
-    visible: { id: 'part-of-series-row' }
-    timeout: 15000
+# The card sits in the Overview below the hero; scroll it into view (Android
+# screens are shorter).
+- scrollUntilVisible:
+    element: { id: 'part-of-series-row' }
+    centerElement: true
+    timeout: 20000
 - assertVisible: { id: 'part-of-series-row' }
 
 # ── Step 5: tap part-of-series-row → back to BookSeriesDetail. ──
@@ -87,3 +96,14 @@ env:
     element: { id: 'missing-book-add' }
     centerElement: true
 - assertVisible: { id: 'missing-book-add' }
+
+# ── Step 7: tapping the missing book's Add opens Discover search, filtered
+# to the collection's type (ebook) and pre-filled with the book's title.
+- tapOn: { id: 'missing-book-add' }
+- extendedWaitUntil:
+    visible: { id: 'screen-search' }
+    timeout: 15000
+- assertVisible: { id: 'search-type-ebook', selected: true }
+- assertVisible: '.*Seed Missing Book.*'
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: book-series-missing-search

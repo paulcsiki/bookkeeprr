@@ -1,0 +1,18 @@
+appId: com.bookkeeprr.app
+# Device check, run by hand: a powered-off home server typed without a scheme
+# (BK_BARE, e.g. 192.168.1.250:8787 with nothing at that address, or a port
+# nothing listens on). The address screen says "Can't reach that server" and
+# stays on https (no http retry, no unencrypted note).
+---
+- launchApp: { clearState: true }
+- tapOn: { id: 'btn-get-started' }
+- tapOn: { id: 'input-server-url' }
+- inputText: '${BK_BARE}'
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: { id: 'err-msg' }
+    timeout: 60000
+- assertVisible: ".*Can't reach that server.*"
+- assertNotVisible: { id: 'unencrypted-note' }
+- assertNotVisible: { id: 'screen-sign-in' }
+- takeScreenshot: bare-unreachable-01

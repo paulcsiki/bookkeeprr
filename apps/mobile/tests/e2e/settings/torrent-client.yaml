@@ -1,0 +1,46 @@
+# Settings > Download clients: the torrent client is qBittorrent or rTorrent.
+# AUTHORED ONLY (device-run optional). Admin-gated, so it relies on the
+# AUTOAUTH admin session from the connected onboarding flow; the in-app fetch
+# mock serves the settings, the connection test and the path test.
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- launchApp: { clearState: true }
+- runFlow: { file: ../onboarding/connected.yaml }
+- tapOn: { id: 'btn-go-library' }
+- tapOn: { id: 'tab-settings' }
+- scrollUntilVisible:
+    element: { id: 'row-qbittorrent' }
+    centerElement: true
+- tapOn: { id: 'row-qbittorrent' }
+- assertVisible: { id: 'screen-qbittorrent' }
+- extendedWaitUntil:
+    visible: { id: 'tc-card' }
+    timeout: 10000
+# qBittorrent is active; the connection test answers with the client version.
+- assertVisible: { id: 'qbt-host' }
+- scrollUntilVisible:
+    element: { id: 'tc-test' }
+    centerElement: true
+- tapOn: { id: 'tc-test' }
+- extendedWaitUntil:
+    visible: { id: 'tc-test-ok' }
+    timeout: 10000
+# Choosing rTorrent swaps the fields and raises the save bar.
+- scrollUntilVisible:
+    element: { id: 'tc-kind-rtorrent' }
+    direction: UP
+    centerElement: true
+- tapOn: { id: 'tc-kind-rtorrent' }
+- assertVisible: { id: 'rt-url' }
+- assertNotVisible: { id: 'qbt-host' }
+- assertVisible: { id: 'save-bar' }
+- tapOn: { id: 'save-bar-discard' }
+- assertVisible: { id: 'qbt-host' }
+# Path mappings: the seeded mapping is listed.
+- scrollUntilVisible:
+    element: { id: 'tc-map-0' }
+    centerElement: true
+- assertVisible: { id: 'tc-map-0' }

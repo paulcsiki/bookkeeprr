@@ -1,0 +1,89 @@
+appId: com.bookkeeprr.app
+# Tablet dashboards on a REAL tablet-size device (harness --tablet) against the
+# seeded real server: Home (paired widget rows), Calendar (month grid beside
+# the agenda), Discover, and Activity (sections, queue list / detail split),
+# each in landscape and again after rotating to portrait (no remount: the
+# same screen stays open).
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+
+# --- Home ---
+- tapOn: { id: 'tab-home' }
+- extendedWaitUntil:
+    visible: { id: 'screen-home' }
+    timeout: 15000
+- extendedWaitUntil:
+    visible: { id: 'home-continue-empty|home-continue-resume' }
+    timeout: 20000
+- assertVisible: { id: 'home-customize' }
+# Pages never draw their own Activity button or avatar on tablets.
+- assertNotVisible: { id: 'home-activity-button' }
+- assertNotVisible: { id: 'home-avatar-btn' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: dash-land-home
+- setOrientation: PORTRAIT
+- waitForAnimationToEnd: { timeout: 5000 }
+- assertVisible: { id: 'screen-home' }
+- takeScreenshot: dash-port-home
+
+# --- Calendar ---
+- scrollUntilVisible:
+    element: { id: 'home-calendar' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'home-calendar' }
+- extendedWaitUntil:
+    visible: { id: 'cal-grid' }
+    timeout: 15000
+- assertVisible: { id: 'cal-prev' }
+- assertVisible: { id: 'cal-next' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: dash-port-calendar
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- assertVisible: { id: 'cal-grid' }
+- tapOn: { id: 'cal-next' }
+- assertVisible: { id: 'cal-title' }
+- takeScreenshot: dash-land-calendar
+- tapOn: { id: 'tab-home' }
+- tapOn: { id: 'tab-home' }
+
+# --- Activity ---
+- tapOn: { id: 'shell-activity-button' }
+- extendedWaitUntil:
+    visible: { id: 'screen-activity' }
+    timeout: 15000
+- assertVisible: { id: 'activity-views' }
+# The seed has one download in the queue (series 7 volume 3 at 40%).
+- extendedWaitUntil:
+    visible: { id: 'activity-split' }
+    timeout: 15000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: dash-land-activity
+- setOrientation: PORTRAIT
+- waitForAnimationToEnd: { timeout: 5000 }
+- assertVisible: { id: 'screen-activity' }
+- takeScreenshot: dash-port-activity
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+
+# --- Discover ---
+- tapOn: { id: 'tab-discover' }
+- extendedWaitUntil:
+    visible: { id: 'screen-discover' }
+    timeout: 15000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: dash-land-discover
+- setOrientation: PORTRAIT
+- waitForAnimationToEnd: { timeout: 5000 }
+- assertVisible: { id: 'screen-discover' }
+- takeScreenshot: dash-port-discover

@@ -1,0 +1,65 @@
+appId: com.bookkeeprr.app
+# Harness-only (needs E2E_SEED_BULK=<n>, run via --flows). Android phone
+# selection mode on the large Library: select three cards at the start, fling
+# to the end of the list and all the way back (every cell is recycled), and the
+# first three are still ticked with the bar still saying 3 selected.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+onFlowStart:
+  - setOrientation: PORTRAIT
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil:
+    visible: { id: 'screen-library-grid' }
+    timeout: 30000
+- extendedWaitUntil:
+    visible: { id: 'grid-card-.*' }
+    timeout: 60000
+# Title sort so cards read "Alpha Bulk 0001..." from the top.
+- tapOn: { id: 'btn-filter' }
+- extendedWaitUntil:
+    visible: { id: 'filter-sort-title:asc' }
+    timeout: 10000
+- tapOn: { id: 'filter-sort-title:asc' }
+- scrollUntilVisible:
+    element: { id: 'btn-filter-apply' }
+    centerElement: true
+- tapOn: { id: 'btn-filter-apply' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- assertVisible: '.*Alpha Bulk 0001.*'
+- takeScreenshot: bulk-sel-00-sorted
+
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - longPressOn: '.*Alpha Bulk 0001.*'
+      - extendedWaitUntil:
+          visible: { id: 'selection-bar' }
+          timeout: 10000
+      - assertVisible: { id: 'selection-bar-count', text: '1 selected' }
+      - tapOn: '.*Alpha Bulk 0002.*'
+      - tapOn: '.*Alpha Bulk 0003.*'
+      - assertVisible: { id: 'selection-bar-count', text: '3 selected' }
+      - takeScreenshot: bulk-sel-01-start-selected
+      - assertVisible: { id: 'selection-bar-count', text: '3 selected' }
+      - repeat:
+          times: 36
+          commands:
+            - swipe: { start: '50%,82%', end: '50%,18%', duration: 120 }
+      - repeat:
+          times: 40
+          commands:
+            - swipe: { start: '50%,18%', end: '50%,82%', duration: 120 }
+      - waitForAnimationToEnd: { timeout: 3000 }
+      - assertVisible: '.*Alpha Bulk 0001.*'
+      - assertVisible: { id: 'grid-card-.*', selected: true }
+      - assertVisible: { id: 'selection-bar-count', text: '3 selected' }
+      - takeScreenshot: bulk-trip-02-start-revisited
+      - tapOn: { id: 'selection-bar-close' }

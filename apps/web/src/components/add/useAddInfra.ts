@@ -1,12 +1,15 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { addedDescription } from '@/components/add/add-toast-copy';
+import { pickDefaultProfile } from '@/components/add/default-profile';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api-fetch';
-import type { ContentType } from '@/server/content-type';
 import type { DiscoverResult } from '@/app/api/discover/search/route';
-import { buildSeriesBody } from './quick-add';
+import { buildSeriesBody, quickAddMonitoring } from './quick-add';
+import { useAddTargetBookSeriesId } from './add-target';
 import { toSheetHit, type AddSheetTarget } from './result-adapter';
 import {
   needsAudiobookResolve,
@@ -15,47 +18,6 @@ import {
 } from './audiobook-resolve';
 
 type QualityProfile = { id: number; name: string; isDefault?: boolean };
-type RootFolder = { id: number; path: string };
-
-// Content type → the rootfolder subdir its path lives under, mirroring the
-// server's contentTypeSubdir(). manga/comic share `comics`; novel/ebook share
-// `books`; audiobook uses `audiobooks`.
-const SUBDIR: Record<ContentType, string> = {
-  manga: 'comics',
-  comic: 'comics',
-  light_novel: 'books',
-  ebook: 'books',
-  audiobook: 'audiobooks',
-};
-
-// Mirror of the server's sanitizeForFs for quick-add path previews. Keep
-// conservative — the server is the source of truth, this only needs to produce
-// a non-empty, FS-safe segment that the /api/series rootPath validator accepts.
-function sanitizeForFs(s: string): string {
-  return s.replace(/[/\\:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim() || 'Untitled';
-}
-
-function pickDefaultProfile(profiles: QualityProfile[] | undefined): QualityProfile | null {
-  if (!profiles || profiles.length === 0) return null;
-  return profiles.find((p) => p.isDefault) ?? profiles[0]!;
-}
-
-/**
- * Resolves the on-disk root path for a manga/comic/light_novel quick-add. The
- * media root is discovered via GET /api/readarr/v1/rootfolder; we match the
- * folder whose path ends with this type's subdir and append the sanitized
- * title. ebook/audiobook derive their root server-side and never need this.
- */
-function resolveRootPath(folders: RootFolder[] | undefined, result: DiscoverResult): string | null {
-  const subdir = SUBDIR[result.contentType];
-  const base = folders?.find(
-    (f) =>
-      f.path.replace(/\/+$/, '').endsWith(`/${subdir}`) ||
-      f.path.replace(/\/+$/, '').endsWith(subdir),
-  );
-  const baseRoot = base?.path.replace(/\/+$/, '') ?? `/media/${subdir}`;
-  return `${baseRoot}/${sanitizeForFs(result.title)}`;
-}
 
 export function resultKey(r: DiscoverResult): string {
   return `${r.contentType}::${r.sourceId}`;
@@ -63,24 +25,43 @@ export function resultKey(r: DiscoverResult): string {
 
 /**
  * Shared "add to library" infrastructure used by both the global AddDialog and
- * the Discover detail modal. Owns the quality-profile + rootfolder queries, the
+ * the Discover detail modal. Owns the quality-profile query, the
  * quick-add POST path (via `buildSeriesBody`), the per-type configure-sheet
  * target (via `toSheetHit`), and optimistic in-library tracking. Centralising
  * this keeps a single source of truth for the add flow across both surfaces.
+ *
+ * `onNavigate` runs before a toast's "View series" navigates, so the hosting
+ * modal can close itself instead of staying open over the series page.
  */
-export function useAddInfra(): {
+export function useAddInfra(opts?: { onNavigate?: () => void }): {
   addedKeys: Set<string>;
   addingKey: string | null;
   sheetTarget: AddSheetTarget | null;
   setSheetTarget: (t: AddSheetTarget | null) => void;
+  /** The result the configure sheet was last opened for. */
+  sheetResult: DiscoverResult | null;
   isInLib: (r: DiscoverResult) => boolean;
+  /** True only once this result was added here (ignores the server's title-based `inLib`). */
+  isAdded: (r: DiscoverResult) => boolean;
+  markAdded: (r: DiscoverResult, seriesId?: number) => void;
+  /** The library series id for a result: from the server, or from an add made here. */
+  seriesIdFor: (r: DiscoverResult) => number | null;
   openConfigure: (r: DiscoverResult) => void | Promise<void>;
   quickAdd: (r: DiscoverResult, opts?: { groupId?: number | null }) => Promise<void>;
 } {
   const [addedKeys, setAddedKeys] = useState<Set<string>>(new Set());
+  const router = useRouter();
+  const onNavigate = useRef(opts?.onNavigate);
+  useEffect(() => {
+    onNavigate.current = opts?.onNavigate;
+  });
+  const [addedIds, setAddedIds] = useState<Record<string, number>>({});
   const [addingKey, setAddingKey] = useState<string | null>(null);
   const [sheetTarget, setSheetTarget] = useState<AddSheetTarget | null>(null);
+  const [sheetResult, setSheetResult] = useState<DiscoverResult | null>(null);
 
+  const targetEbookSeriesId = useAddTargetBookSeriesId('ebook');
+  const targetAudiobookSeriesId = useAddTargetBookSeriesId('audiobook');
   const profilesQuery = useQuery<QualityProfile[]>({
     queryKey: ['quality-profiles'],
     queryFn: async () => {
@@ -90,22 +71,36 @@ export function useAddInfra(): {
     },
   });
 
-  const rootFoldersQuery = useQuery<RootFolder[]>({
-    queryKey: ['readarr-rootfolders'],
-    queryFn: async () => {
-      const r = await apiFetch('/api/readarr/v1/rootfolder');
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return (await r.json()) as RootFolder[];
-    },
-    staleTime: 5 * 60_000,
-  });
-
   const isInLib = useCallback(
     (r: DiscoverResult): boolean => r.inLib || addedKeys.has(resultKey(r)),
     [addedKeys],
   );
+  const seriesIdFor = useCallback(
+    (r: DiscoverResult): number | null => addedIds[resultKey(r)] ?? r.inLibSeriesId ?? null,
+    [addedIds],
+  );
+  const viewAction = useCallback(
+    (id: number) => ({
+      label: 'View series',
+      onClick: () => {
+        onNavigate.current?.();
+        router.push('/library/' + id);
+      },
+    }),
+    [router],
+  );
+  const isAdded = useCallback(
+    (r: DiscoverResult): boolean => addedKeys.has(resultKey(r)),
+    [addedKeys],
+  );
+  const markAdded = useCallback((r: DiscoverResult, seriesId?: number): void => {
+    const key = resultKey(r);
+    setAddedKeys((s) => new Set(s).add(key));
+    if (seriesId != null) setAddedIds((m) => ({ ...m, [key]: seriesId }));
+  }, []);
 
   const openConfigure = useCallback(async (r: DiscoverResult) => {
+    setSheetResult(r);
     // NYT/LibriVox audiobook tiles have no ASIN — resolve an Audible identity
     // first, then open the configure sheet seeded with the real ASIN. Other
     // tiles (and audnex audiobooks) open the sheet directly.
@@ -135,10 +130,6 @@ export function useAddInfra(): {
         return;
       }
 
-      const needsRoot =
-        r.contentType === 'manga' || r.contentType === 'comic' || r.contentType === 'light_novel';
-      const rootPath = needsRoot ? resolveRootPath(rootFoldersQuery.data, r) ?? undefined : undefined;
-
       setAddingKey(key);
       try {
         // NYT/LibriVox audiobook tiles carry no ASIN — resolve an Audible
@@ -151,34 +142,65 @@ export function useAddInfra(): {
           const resolved = await resolveAudiobook(r).catch(() => null);
           if (resolved != null) toAdd = applyResolvedAudiobook(r, resolved);
         }
-        const body = buildSeriesBody(toAdd, {
+        const built = buildSeriesBody(toAdd, {
           qualityProfileId: profile.id,
-          rootPath,
           groupId: opts?.groupId ?? null,
         });
+        // The missing-book flow of a collection page: the title joins it.
+        const joinId =
+          toAdd.contentType === 'ebook'
+            ? targetEbookSeriesId
+            : toAdd.contentType === 'audiobook'
+              ? targetAudiobookSeriesId
+              : null;
+        const body = joinId != null ? { ...built, bookSeriesId: joinId } : built;
         const resp = await apiFetch('/api/series', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(body),
         });
-        const respBody = (await resp.json().catch(() => ({}))) as { error?: string };
+        const respBody = (await resp.json().catch(() => ({}))) as { error?: string; id?: number };
         if (resp.status === 409) {
           setAddedKeys((s) => new Set(s).add(key));
-          toast.info(`${r.title} is already in your library`);
+          // Prefer the id the server names (it matched on provider ids); fall
+          // back to the title-based in-library match.
+          const existing =
+            (typeof respBody.id === 'number' ? respBody.id : null) ?? r.inLibSeriesId ?? null;
+          toast.info(
+            `${r.title} is already in your library`,
+            existing != null ? { action: viewAction(existing) } : undefined,
+          );
           return;
         }
         if (!resp.ok) {
           throw new Error(respBody.error ?? `HTTP ${resp.status}`);
         }
         setAddedKeys((s) => new Set(s).add(key));
-        toast.success(`Added ${r.title}`);
+        if (typeof respBody.id === 'number') {
+          const newId = respBody.id;
+          setAddedIds((m) => ({ ...m, [key]: newId }));
+          toast.success('Added "' + r.title + '"', {
+            description: addedDescription(r.contentType, quickAddMonitoring(r)),
+            action: viewAction(newId),
+          });
+        } else {
+          toast.success('Added "' + r.title + '"');
+        }
       } catch (err) {
         toast.error(err instanceof Error ? err.message : String(err));
       } finally {
         setAddingKey(null);
       }
     },
-    [isInLib, addingKey, profilesQuery.data, rootFoldersQuery.data, openConfigure],
+    [
+      isInLib,
+      addingKey,
+      profilesQuery.data,
+      openConfigure,
+      viewAction,
+      targetEbookSeriesId,
+      targetAudiobookSeriesId,
+    ],
   );
 
   return useMemo(
@@ -187,10 +209,25 @@ export function useAddInfra(): {
       addingKey,
       sheetTarget,
       setSheetTarget,
+      sheetResult,
       isInLib,
+      isAdded,
+      markAdded,
+      seriesIdFor,
       openConfigure,
       quickAdd,
     }),
-    [addedKeys, addingKey, sheetTarget, isInLib, openConfigure, quickAdd],
+    [
+      addedKeys,
+      addingKey,
+      sheetTarget,
+      sheetResult,
+      isInLib,
+      isAdded,
+      markAdded,
+      seriesIdFor,
+      openConfigure,
+      quickAdd,
+    ],
   );
 }

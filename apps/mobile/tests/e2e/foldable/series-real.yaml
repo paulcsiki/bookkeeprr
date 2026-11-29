@@ -1,0 +1,47 @@
+appId: com.bookkeeprr.app
+# Foldable series detail. Unfolded landscape: identity on the left half, tabs on
+# the right, split at the fold. Folded: the phone series page. The same series and
+# the open tab are kept across a fold and an unfold.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../tablet/subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- scrollUntilVisible:
+    element: { id: 'grid-card-7' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-7' }
+- extendedWaitUntil:
+    visible: { id: 'series-split' }
+    timeout: 15000
+- assertVisible: { id: 'series-split-left' }
+- assertVisible: { id: 'series-split-right' }
+- assertVisible: { id: 'series-tabs' }
+- takeScreenshot: series-unfolded-land
+
+# --- fold: same series, one column ---
+- runFlow: { file: subflows/fold-portrait.yaml }
+- assertNotVisible: { id: 'series-split' }
+- extendedWaitUntil:
+    visible: { id: 'screen-series-overview' }
+    timeout: 10000
+- assertVisible: { id: 'tab-bar' }
+- assertVisible: { id: 'btn-primary-action' }
+- takeScreenshot: series-folded
+# Volumes tab while folded, then unfold: the tab is kept.
+- tapOn: { id: 'btn-volumes' }
+- scrollUntilVisible:
+    element: 'Not on disk 1'
+    timeout: 20000
+- takeScreenshot: series-folded-volumes
+- runFlow: { file: subflows/unfold-landscape.yaml }
+- assertVisible: { id: 'series-split' }
+- assertVisible: 'Not on disk 1'
+- takeScreenshot: series-unfolded-volumes

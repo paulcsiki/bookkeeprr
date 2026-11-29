@@ -1,534 +1,936 @@
 import { useState } from 'react';
-import {
-  View,
-  Text,
-  ScrollView,
-  Pressable,
-  RefreshControl,
-  Modal,
-} from 'react-native';
+import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RouteProp } from '@react-navigation/native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Defs, LinearGradient, Stop, Rect } from 'react-native-svg';
-import { ChevronLeft, RefreshCw, BookPlus, Unlink, CloudOff } from 'lucide-react-native';
-import { ScreenContainer } from '@/components/ScreenContainer';
-import { EmptyState } from '@/components/EmptyState';
-import { Cover } from '@/components/Cover';
-import { IconButton } from '@/components/IconButton';
-import { BottomSheet } from '@/components/BottomSheet';
-import { Button } from '@/components/Button';
-import { InlineAlert } from '@/components/InlineAlert';
+import { useQueries } from '@tanstack/react-query';
+import { BookOpen, CloudOff, Play, Plus, RefreshCw } from 'lucide-react-native';
+import {
+  BarIconButton,
+  Cover,
+  EmptyState,
+  PushBar,
+  Section,
+  AdaptiveSheet,
+  Skeleton,
+  TypePill,
+  toast,
+  useBottomClearance,
+} from '@/components/kit';
 import { useTokens } from '@/theme/ThemeProvider';
-import { fonts, text } from '@/theme/typography';
+import { fonts } from '@/theme/typography';
 import { hueFromString } from '@/theme/color';
-import { useBookSeries, useRefreshBookSeries, useRemoveFromBookSeries } from '@/api/hooks/useBookSeries';
+import { useAuth } from '@/auth/AuthContext';
+import { createApiClient } from '@/api/client';
+import { SeriesDetail } from '@/api/schemas';
 import type { BookSeriesEntry } from '@/api/schemas/book-series';
+import {
+  useBookSeries,
+  useRefreshBookSeries,
+  useRemoveFromBookSeries,
+} from '@/api/hooks/useBookSeries';
+import { useContinueReading } from '@/api/hooks/useContinueReading';
 import { useLayout } from '@/responsive/useLayout';
+import { fluidColumns } from '@/features/library/tablet/model';
 import { DETAIL_HERO_MAX_WIDTH } from '@/responsive/breakpoints';
+import { useIsAdmin, SolidBadge } from '@/features/series/parts';
+import { readerParamsFor, sortedVolumes, volumeState } from '@/features/series/model';
 import type { LibraryStackParamList } from '@/navigation/types';
+import { useOpenSearch } from '@/navigation/shellActions';
+import { useCollectionAdmin } from '@/features/collections/CollectionActions';
+import { bookNoun } from '@/features/collections/model';
+import { useOnlineGate } from '@/features/system/online';
 
-// ─── Remove-from-series confirmation sheet ───────────────────────────────────
+type Nav = NativeStackNavigationProp<LibraryStackParamList>;
 
-interface RemoveSheetProps {
-  visible: boolean;
-  book: BookSeriesEntry | null;
-  bookSeriesId: number;
-  onClose: () => void;
+/** A book in reading order and what we know about it locally. */
+type BookView = BookSeriesEntry & {
+  /** in library + files on disk / in library, nothing on disk / not in library */
+  state: 'disk' | 'library' | 'absent';
+  read: boolean;
+  pct: number | null;
+  detail: SeriesDetail | null;
+};
+
+function byPosition(a: BookSeriesEntry, b: BookSeriesEntry): number {
+  if (a.position === null && b.position === null) return 0;
+  if (a.position === null) return 1;
+  if (b.position === null) return -1;
+  return a.position - b.position;
 }
 
-function RemoveSheet({ visible, book, bookSeriesId, onClose }: RemoveSheetProps) {
-  const t = useTokens();
-  const remove = useRemoveFromBookSeries();
-  const [error, setError] = useState<string | null>(null);
-
-  function onConfirm() {
-    if (!book?.seriesId) return;
-    setError(null);
-    remove.mutate(
-      { bookSeriesId, seriesId: book.seriesId },
-      {
-        onSuccess: () => onClose(),
-        onError: () => setError("Couldn't remove from series — check the server."),
-      },
-    );
-  }
-
-  if (!book) return null;
-
-  return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={{ flex: 1, justifyContent: 'flex-end' }}>
-        <Pressable
-          accessibilityLabel="Dismiss"
-          onPress={onClose}
-          style={{
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            backgroundColor: t.scrim,
-          }}
-        />
-        <BottomSheet testID="remove-from-series-sheet" onDismiss={onClose}>
-          <View style={{ paddingHorizontal: 18, paddingBottom: 4 }}>
-            <Text
-              style={{
-                fontFamily: fonts.display.semibold,
-                fontSize: 17,
-                letterSpacing: -0.34,
-                color: t.text,
-                marginBottom: 6,
-              }}
-            >
-              Remove from series?
-            </Text>
-            <Text
-              numberOfLines={2}
-              style={{
-                fontFamily: fonts.mono.regular,
-                fontSize: 10,
-                letterSpacing: 0.5,
-                color: t.textMuted,
-                marginBottom: 14,
-              }}
-            >
-              {book.title.toUpperCase()}
-            </Text>
-            {error !== null ? (
-              <InlineAlert tone="err" body={error} testID="remove-error" />
-            ) : null}
-          </View>
-          <View style={{ paddingHorizontal: 18, paddingTop: 10, gap: 10 }}>
-            <Button
-              testID="remove-confirm"
-              label={remove.isPending ? 'Removing…' : 'Remove'}
-              onPress={onConfirm}
-              disabled={remove.isPending}
-              style={{ paddingVertical: 0, height: 48, borderRadius: 13 }}
-            />
-          </View>
-        </BottomSheet>
-      </View>
-    </Modal>
-  );
-}
-
-// ─── Book row ────────────────────────────────────────────────────────────────
-
-interface BookRowProps {
-  book: BookSeriesEntry;
-  onNavigateToSeries: (seriesId: number) => void;
-  onOpenAddSeries: () => void;
-  onRemove: (book: BookSeriesEntry) => void;
-}
-
-function BookRow({ book, onNavigateToSeries, onOpenAddSeries, onRemove }: BookRowProps) {
-  const t = useTokens();
-  const isOwned = book.owned && book.seriesId !== null;
-
-  return (
-    <View
-      style={{
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-        paddingVertical: 12,
-        borderBottomWidth: 1,
-        borderBottomColor: t.border,
-      }}
-    >
-      {/* Position badge */}
-      <Text
-        style={{
-          fontFamily: fonts.mono.regular,
-          fontSize: 11,
-          letterSpacing: 0.4,
-          color: t.textMuted,
-          width: 28,
-          textAlign: 'center',
-        }}
-      >
-        {book.position !== null ? String(book.position) : '—'}
-      </Text>
-
-      {/* Cover thumbnail */}
-      <View style={{ width: 36 }}>
-        <Cover
-          uri={book.coverUrl}
-          hue={hueFromString(book.title)}
-          size="sm"
-          ratio={2 / 3}
-        />
-      </View>
-
-      {/* Title */}
-      <Text numberOfLines={2} style={[text.label, { color: t.text, flex: 1 }]}>
-        {book.title}
-      </Text>
-
-      {/* Owned: navigate to series; Missing: Add button */}
-      {isOwned ? (
-        <Pressable
-          testID={`owned-book-${book.seriesId}`}
-          accessibilityRole="button"
-          accessibilityLabel={`Open ${book.title}`}
-          onPress={() => onNavigateToSeries(book.seriesId!)}
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 4,
-            paddingHorizontal: 10,
-            paddingVertical: 6,
-            borderRadius: 8,
-            backgroundColor: t.surfaceMuted,
-            borderWidth: 1,
-            borderColor: t.border,
-          }}
-        >
-          <Text style={{ fontFamily: fonts.sans.medium, fontSize: 12, color: t.primary }}>
-            View
-          </Text>
-        </Pressable>
-      ) : (
-        <Pressable
-          testID="missing-book-add"
-          accessibilityRole="button"
-          accessibilityLabel={`Add ${book.title}`}
-          onPress={onOpenAddSeries}
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 4,
-            paddingHorizontal: 10,
-            paddingVertical: 6,
-            borderRadius: 8,
-            backgroundColor: t.primary,
-          }}
-        >
-          <BookPlus size={12} color={t.primaryFg} strokeWidth={2} />
-          <Text style={{ fontFamily: fonts.sans.medium, fontSize: 12, color: t.primaryFg }}>
-            Add
-          </Text>
-        </Pressable>
-      )}
-
-      {/* Remove from series (owned books only) */}
-      {isOwned ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Remove ${book.title} from series`}
-          onPress={() => onRemove(book)}
-          style={{
-            width: 30,
-            height: 30,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <Unlink size={14} color={t.textMuted} strokeWidth={1.75} />
-        </Pressable>
-      ) : null}
-    </View>
-  );
-}
-
-// ─── BookSeriesDetail screen ─────────────────────────────────────────────────
-
+/**
+ * Collection (book series) screen, per the approved series-detail design:
+ * stacked covers, "X of N on disk", Continue / Start book N, and the books in
+ * reading order in three states (on disk, in your library, not in your
+ * library). Long-press a book in your library to remove it from the
+ * collection.
+ */
 export default function BookSeriesDetail() {
   const route = useRoute<RouteProp<LibraryStackParamList, 'BookSeriesDetail'>>();
   const id = Number(route.params.bookSeriesId);
-  const navigation = useNavigation<NativeStackNavigationProp<LibraryStackParamList>>();
+  const navigation = useNavigation<Nav>();
+  const openSearch = useOpenSearch();
   const t = useTokens();
-  const { isTablet } = useLayout();
-
+  // iOS: scroll the last row clear of the floating glass tab bar.
+  const bottomClearance = useBottomClearance(48);
+  const bottomClearance96 = useBottomClearance(96);
+  const { isTablet, twoPane } = useLayout();
+  const [gridW, setGridW] = useState(0);
+  const admin = useIsAdmin();
+  const { state, signOut } = useAuth();
   const q = useBookSeries(id);
   const refresh = useRefreshBookSeries();
-
+  const { gate } = useOnlineGate();
+  const { data: continueData } = useContinueReading();
   const [removeBook, setRemoveBook] = useState<BookSeriesEntry | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const adminUi = useCollectionAdmin(admin ? q.data : undefined);
+
+  // Each member series' detail (shared cache with the series screen) tells us
+  // whether it has files on disk and how far it has been read.
+  const memberIds = (q.data?.books ?? []).flatMap((b) => (b.seriesId != null ? [b.seriesId] : []));
+  const members = useQueries({
+    queries: memberIds.map((sid) => ({
+      enabled: state.status === 'authenticated',
+      queryKey: ['series', sid],
+      queryFn: async () => {
+        if (state.status !== 'authenticated') throw new Error('unauthenticated');
+        const client = createApiClient(state.creds, { onAuthFail: () => signOut() });
+        return SeriesDetail.parse(await client.get(`/api/series/${sid}`));
+      },
+    })),
+  });
+
+  const back = () => navigation.goBack();
 
   if (q.isLoading) {
     return (
-      <ScreenContainer testID="book-series-detail-screen">
-        <View style={{ flexDirection: 'row', paddingTop: 4 }}>
-          <IconButton accessibilityLabel="Back" onPress={() => navigation.goBack()}>
-            <ChevronLeft size={22} color={t.text} strokeWidth={2} />
-          </IconButton>
+      <View testID="book-series-detail-screen" style={{ flex: 1, backgroundColor: t.bg }}>
+        <PushBar backLabel="Library" onBack={back} title="" scrolled={false} />
+        <View style={{ paddingHorizontal: 20, paddingTop: 8, flexDirection: 'row', gap: 16 }}>
+          <Skeleton width={118} height={150} />
+          <View style={{ flex: 1, justifyContent: 'flex-end', gap: 8 }}>
+            <Skeleton width={120} height={12} />
+            <Skeleton height={24} />
+          </View>
         </View>
-        <View style={{ flex: 1 }} />
-      </ScreenContainer>
+      </View>
     );
   }
 
   if (!q.data) {
     return (
-      <ScreenContainer testID="book-series-detail-screen">
-        <View style={{ flexDirection: 'row', paddingTop: 4 }}>
-          <IconButton accessibilityLabel="Back" onPress={() => navigation.goBack()}>
-            <ChevronLeft size={22} color={t.text} strokeWidth={2} />
-          </IconButton>
-        </View>
+      <View testID="book-series-detail-screen" style={{ flex: 1, backgroundColor: t.bg }}>
+        <PushBar backLabel="Library" onBack={back} title="" scrolled={false} />
         <View style={{ flex: 1, justifyContent: 'center' }}>
           <EmptyState
+            layout="screen"
             variant="err"
             icon={CloudOff}
-            title="Couldn't load this series"
-            body="We couldn't reach the server. Check your connection and try again."
+            title="Couldn’t load this collection"
+            body="We couldn’t reach the server. Check your connection and try again."
             actionLabel="Try again"
             onAction={() => void q.refetch()}
           />
         </View>
-      </ScreenContainer>
+      </View>
     );
   }
 
   const bs = q.data;
-
-  // Sort books by position (null positions go to the end).
-  const sortedBooks = [...bs.books].sort((a, b) => {
-    if (a.position === null && b.position === null) return 0;
-    if (a.position === null) return 1;
-    if (b.position === null) return -1;
-    return a.position - b.position;
+  const detailById = new Map<number, SeriesDetail>();
+  members.forEach((m, i) => {
+    const sid = memberIds[i];
+    if (m.data && sid != null) detailById.set(sid, m.data);
   });
+  const progress = continueData?.items ?? [];
+  const books: BookView[] = [...bs.books].sort(byPosition).map((b) => {
+    const d = b.seriesId != null ? (detailById.get(b.seriesId) ?? null) : null;
+    const onDisk = d ? d.downloaded > 0 || (d.files?.count ?? 0) > 0 : b.owned;
+    const p = progress.find(
+      (i) => b.seriesId != null && i.seriesId === b.seriesId && !i.finished && i.position > 0,
+    );
+    return {
+      ...b,
+      state: b.seriesId == null ? 'absent' : onDisk ? 'disk' : 'library',
+      read:
+        d != null &&
+        d.volumesList.length > 0 &&
+        d.volumesList.every((v) => volumeState(v) !== 'owned' || v.read === 'finished') &&
+        d.volumesList.some((v) => v.read === 'finished'),
+      pct: p ? Math.round(p.position * 100) : null,
+      detail: d,
+    };
+  });
+  const total = Math.max(bs.totalBooks ?? 0, books.length);
+  const onDisk = books.filter((b) => b.state === 'disk').length;
+  const inProgress = books.filter((b) => b.pct != null).length;
+  const covers = [
+    bs.coverUrl ?? books.find((b) => b.coverUrl)?.coverUrl ?? null,
+    ...books.filter((b) => b.coverUrl).map((b) => b.coverUrl),
+  ].slice(0, 3);
 
-  const ownedCount = bs.books.filter((b) => b.owned).length;
-  const totalBooks = bs.totalBooks ?? bs.books.length;
+  // Continue the book in progress, else start the first unread book on disk.
+  const reading = books.find((b) => b.pct != null);
+  const next = reading ?? books.find((b) => b.state === 'disk' && !b.read);
+  const nextIndex = next ? books.indexOf(next) + 1 : 0;
+  const openNext = () => {
+    if (!next?.seriesId) return;
+    // Cover / title / type let the reader's loading screen show the blurred cover.
+    const meta = {
+      coverUrl: next.coverUrl ?? null,
+      title: next.title,
+      contentType: next.detail?.contentType,
+    };
+    const p = progress.find((i) => i.seriesId === next.seriesId && !i.finished);
+    if (p) {
+      const k = p.readableKey;
+      navigation.navigate(
+        'Reader',
+        k.startsWith('audio:vol:')
+          ? { volumeId: k.slice('audio:vol:'.length), ...meta }
+          : { fileId: k.slice('page:file:'.length), ...meta },
+      );
+      return;
+    }
+    const d = next.detail;
+    const first = d
+      ? sortedVolumes(d.volumesList).find((v) => readerParamsFor(d.contentType, v) != null)
+      : undefined;
+    if (d && first)
+      navigation.navigate('Reader', { ...readerParamsFor(d.contentType, first)!, ...meta });
+    else navigation.navigate('SeriesOverview', { seriesId: String(next.seriesId) });
+  };
 
-  // Hero cover: use the series cover, or fall back to the first owned book's cover.
-  const heroCoverUri =
-    bs.coverUrl ??
-    (bs.books.find((b) => b.owned && b.coverUrl)?.coverUrl ?? null);
-
-  function onPullRefresh() {
+  const onPullRefresh = () => {
     setRefreshing(true);
     q.refetch().finally(() => setRefreshing(false));
-  }
+  };
 
-  function onRefreshSeries() {
-    refresh.mutate({ bookSeriesId: id });
-  }
+  // Tablet: a fluid books grid (tiles at least 130 wide, 16 apart) from the measured pane.
+  const gridCols = fluidColumns(gridW, 130, 16);
+  const tileW =
+    twoPane && gridW > 0 ? Math.floor((gridW - 16 * (gridCols - 1)) / gridCols) : undefined;
+  const audio = bs.contentType === 'audiobook';
+  const type = audio ? 'audio' : 'ebook';
+  const eyebrow = `Collection · ${total} ${bookNoun(bs.contentType, total)}`;
+  // A missing book opens Discover search for it. An admin's add joins this
+  // collection directly (the server's `bookSeriesId`, admin only); anyone
+  // else's add relies on collection detection matching it here.
+  const findMissing = (title: string) => {
+    if (admin) {
+      openSearch({
+        scope: 'discover',
+        type,
+        q: title,
+        collection: { id: bs.id, name: bs.name, contentType: type },
+      });
+      toast({ message: `${audio ? 'Audiobooks' : 'Books'} you add there join ${bs.name}.` });
+      return;
+    }
+    openSearch({ scope: 'discover', type, q: title });
+    toast({ message: `Once it’s added and matched, it joins ${bs.name}.` });
+  };
 
   return (
     <View testID="book-series-detail-screen" style={{ flex: 1, backgroundColor: t.bg }}>
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 32 }}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onPullRefresh}
-            tintColor={t.textMuted}
-          />
+      <PushBar
+        backLabel="Library"
+        onBack={back}
+        title={bs.name}
+        scrolled
+        actions={
+          admin ? (
+            <>
+              <BarIconButton
+                testID="btn-refresh-series"
+                icon={RefreshCw}
+                label="Refresh collection"
+                onPress={gate(() =>
+                  refresh.mutate(
+                    { bookSeriesId: id },
+                    {
+                      onSuccess: () => toast({ message: 'Collection refresh queued' }),
+                      onError: () =>
+                        toast({ message: 'Couldn’t refresh the collection', tone: 'err' }),
+                    },
+                  ),
+                )}
+              />
+              {twoPane ? null : adminUi.moreButton('bar')}
+            </>
+          ) : null
         }
-      >
-        {/* Hero.
-            Phone: full-bleed `flush` hero with overlaid back/refresh chrome and
-            a gradient fade — the title block pulls up over it.
-            Tablet: the full-bleed hero balloons to fill the wide pane, so instead
-            render a normal header row (back + refresh) above a constrained,
-            left-aligned poster capped at DETAIL_HERO_MAX_WIDTH. */}
-        {isTablet ? (
-          <>
-            <SafeAreaView edges={['top']}>
-              <View
-                style={{
-                  flexDirection: 'row',
-                  justifyContent: 'space-between',
-                  paddingHorizontal: 14,
-                  paddingTop: 6,
-                }}
-              >
-                <IconButton accessibilityLabel="Back" onPress={() => navigation.goBack()}>
-                  <ChevronLeft size={20} color={t.text} strokeWidth={2} />
-                </IconButton>
-                <IconButton
-                  accessibilityLabel="Refresh series"
-                  testID="btn-refresh-series"
-                  onPress={onRefreshSeries}
-                  disabled={refresh.isPending}
-                >
-                  <RefreshCw size={16} color={t.text} strokeWidth={2} />
-                </IconButton>
-              </View>
-            </SafeAreaView>
-            <View
-              testID="bs-hero"
-              style={{ maxWidth: DETAIL_HERO_MAX_WIDTH, alignSelf: 'flex-start', width: '100%', paddingHorizontal: 18, paddingTop: 8 }}
-            >
-              <Cover uri={heroCoverUri} hue={hueFromString(bs.name)} ratio={3 / 4} />
-            </View>
-          </>
-        ) : (
-          <View testID="bs-hero">
-          <Cover uri={heroCoverUri} hue={hueFromString(bs.name)} ratio={3 / 4} flush>
-            <Svg style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }} width="100%" height="60%">
-              <Defs>
-                <LinearGradient id="bshero" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0" stopColor={t.bg} stopOpacity={0} />
-                  <Stop offset="1" stopColor={t.bg} stopOpacity={1} />
-                </LinearGradient>
-              </Defs>
-              <Rect x="0" y="0" width="100%" height="100%" fill="url(#bshero)" />
-            </Svg>
-            <SafeAreaView
-              edges={['top']}
-              style={{ position: 'absolute', top: 0, left: 14, right: 14 }}
+      />
+      {twoPane ? (
+        // Two panes: the collection's identity beside the books in reading order.
+        <View testID="bs-split" style={{ flex: 1, alignItems: 'center' }}>
+          <View style={{ flex: 1, flexDirection: 'row', width: '100%', maxWidth: 1180 }}>
+            <ScrollView
+              testID="bs-identity-scroll"
+              style={{ width: 364 }}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{
+                paddingHorizontal: 32,
+                paddingTop: 8,
+                paddingBottom: bottomClearance,
+              }}
             >
               <View
+                testID="bs-hero"
                 style={{
-                  flexDirection: 'row',
-                  justifyContent: 'space-between',
-                  paddingTop: 6,
+                  paddingHorizontal: twoPane ? 0 : 20,
+                  ...(isTablet && !twoPane
+                    ? { maxWidth: DETAIL_HERO_MAX_WIDTH * 2, alignSelf: 'flex-start' as const }
+                    : {}),
                 }}
               >
-                <IconButton onDark accessibilityLabel="Back" onPress={() => navigation.goBack()}>
-                  <ChevronLeft size={18} color={t.coverTitle} strokeWidth={2} />
-                </IconButton>
-                <IconButton
-                  onDark
-                  accessibilityLabel="Refresh series"
-                  testID="btn-refresh-series"
-                  onPress={onRefreshSeries}
-                  disabled={refresh.isPending}
+                <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 16 }}>
+                  <View style={{ width: 132, height: 194 }}>
+                    {[2, 1, 0].map((i) => (
+                      <View
+                        key={i}
+                        style={{
+                          position: 'absolute',
+                          left: i * 7,
+                          top: 14 - i * 7,
+                          width: 118,
+                          opacity: 1 - i * 0.25,
+                        }}
+                      >
+                        <Cover
+                          uri={covers[i] ?? null}
+                          hue={hueFromString(`${bs.name}${i}`)}
+                          title={i === 0 ? bs.name : undefined}
+                          type={type}
+                          radius={12}
+                        />
+                      </View>
+                    ))}
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0, paddingBottom: 4 }}>
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <TypePill type={type} size="xs" />
+                      <Text
+                        style={{
+                          fontFamily: fonts.mono.regular,
+                          fontSize: 11,
+                          letterSpacing: 1.3,
+                          textTransform: 'uppercase',
+                          color: t.textMuted,
+                        }}
+                      >
+                        {eyebrow}
+                      </Text>
+                    </View>
+                    <Text
+                      accessibilityRole="header"
+                      numberOfLines={3}
+                      style={{
+                        marginTop: 8,
+                        fontFamily: fonts.display.semibold,
+                        fontSize: 24,
+                        lineHeight: 27,
+                        letterSpacing: -0.48,
+                        color: t.text,
+                      }}
+                    >
+                      {bs.name}
+                    </Text>
+                  </View>
+                </View>
+                {bs.description ? (
+                  <Text
+                    numberOfLines={3}
+                    style={{
+                      marginTop: 16,
+                      fontFamily: fonts.sans.regular,
+                      fontSize: 14.5,
+                      lineHeight: 22,
+                      color: t.text,
+                    }}
+                  >
+                    {bs.description}
+                  </Text>
+                ) : null}
+                <Text
+                  testID="bs-ondisk"
+                  style={{
+                    marginTop: 12,
+                    fontFamily: fonts.mono.regular,
+                    fontSize: 12,
+                    color: t.textMuted,
+                  }}
                 >
-                  <RefreshCw size={15} color={t.coverTitle} strokeWidth={2} />
-                </IconButton>
+                  {`${onDisk} of ${total} on disk${inProgress > 0 ? ` · ${inProgress} in progress` : ''}`}
+                </Text>
+                <View
+                  style={{
+                    marginTop: 8,
+                    height: 8,
+                    flexDirection: 'row',
+                    gap: 2,
+                    borderRadius: 4,
+                    overflow: 'hidden',
+                  }}
+                >
+                  {Array.from({ length: total }, (_, i) => {
+                    const b = books[i];
+                    return (
+                      <View
+                        key={i}
+                        style={{
+                          flex: 1,
+                          backgroundColor: b?.read
+                            ? t.primary
+                            : b?.state === 'disk'
+                              ? t.textMuted
+                              : t.elevated2,
+                        }}
+                      />
+                    );
+                  })}
+                </View>
+                {next ? (
+                  <Pressable
+                    testID="bs-continue"
+                    accessibilityRole="button"
+                    onPress={openNext}
+                    style={({ pressed }) => ({
+                      marginTop: 16,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 14,
+                      padding: 12,
+                      paddingRight: 16,
+                      borderRadius: 16,
+                      backgroundColor: t.primary,
+                      opacity: pressed ? 0.92 : 1,
+                    })}
+                  >
+                    <View
+                      style={{
+                        width: 44,
+                        height: 44,
+                        borderRadius: 12,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: t.scrim,
+                      }}
+                    >
+                      <BookOpen size={20} color={t.primaryFg} />
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text
+                        style={{
+                          fontFamily: fonts.sans.semibold,
+                          fontSize: 16,
+                          color: t.primaryFg,
+                        }}
+                      >
+                        {`${reading ? 'Continue' : 'Start'} book ${next.position ?? nextIndex}`}
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          fontFamily: fonts.mono.regular,
+                          fontSize: 12,
+                          color: t.primaryFg,
+                          opacity: 0.85,
+                        }}
+                      >
+                        {[reading?.pct != null ? `${reading.pct}%` : null, next.title]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </Text>
+                    </View>
+                    <Play size={20} color={t.primaryFg} fill={t.primaryFg} />
+                  </Pressable>
+                ) : null}
+                {admin ? adminUi.moreButton('pane') : null}
               </View>
-            </SafeAreaView>
-          </Cover>
+            </ScrollView>
+            <ScrollView
+              testID="bs-books-scroll"
+              style={{ flex: 1 }}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ paddingBottom: bottomClearance96 }}
+              refreshControl={
+                <RefreshControl
+                  refreshing={refreshing}
+                  onRefresh={onPullRefresh}
+                  tintColor={t.primary}
+                />
+              }
+            >
+              <View style={{ paddingHorizontal: twoPane ? 32 : 20 }}>
+                <Section title="Books · in reading order">
+                  {books.length === 0 ? (
+                    <Text
+                      style={{
+                        paddingVertical: 32,
+                        textAlign: 'center',
+                        fontFamily: fonts.sans.regular,
+                        fontSize: 14,
+                        color: t.textMuted,
+                      }}
+                    >
+                      No books in this collection yet.
+                    </Text>
+                  ) : (
+                    <View
+                      onLayout={twoPane ? (e) => setGridW(e.nativeEvent.layout.width) : undefined}
+                      style={{
+                        flexDirection: 'row',
+                        flexWrap: 'wrap',
+                        columnGap: twoPane ? 16 : 12,
+                        rowGap: 16,
+                      }}
+                    >
+                      {books.map((b, idx) => (
+                        <BookTile
+                          key={b.externalRef ?? `${b.title}-${idx}`}
+                          b={b}
+                          type={type}
+                          width={tileW}
+                          onOpen={() =>
+                            b.seriesId != null
+                              ? navigation.navigate('SeriesOverview', {
+                                  seriesId: String(b.seriesId),
+                                })
+                              : findMissing(b.title)
+                          }
+                          onLongPress={
+                            admin && b.seriesId != null ? () => setRemoveBook(b) : undefined
+                          }
+                        />
+                      ))}
+                    </View>
+                  )}
+                </Section>
+              </View>
+            </ScrollView>
           </View>
-        )}
-
-        {/* Title block. On phone it pulls up over the hero fade; on tablet the
-            poster is constrained so the title sits naturally below it. */}
-        <View style={{ marginTop: isTablet ? 18 : -96, paddingHorizontal: 18 }}>
-          <Text
-            style={{
-              fontFamily: fonts.display.semibold,
-              fontSize: 34,
-              letterSpacing: -1,
-              lineHeight: 36,
-              color: t.text,
-            }}
-          >
-            {bs.name}
-          </Text>
-          <Text
-            style={{
-              fontFamily: fonts.mono.regular,
-              fontSize: 11,
-              letterSpacing: 0.4,
-              color: t.textMuted,
-              marginTop: 8,
-            }}
-          >
-            {bs.contentType === 'ebook' ? 'EBOOK SERIES' : 'AUDIOBOOK SERIES'}
-          </Text>
         </View>
-
-        {/* Stats strip: N books · M owned */}
-        <View
-          style={{
-            marginHorizontal: 18,
-            marginTop: 18,
-            paddingVertical: 14,
-            borderTopWidth: 1,
-            borderBottomWidth: 1,
-            borderColor: t.border,
-            flexDirection: 'row',
-          }}
+      ) : (
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingTop: 8, paddingBottom: bottomClearance }}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onPullRefresh}
+              tintColor={t.primary}
+            />
+          }
         >
-          {[
-            { k: 'BOOKS', v: String(totalBooks) },
-            { k: 'OWNED', v: String(ownedCount) },
-            { k: 'MISSING', v: String(Math.max(0, totalBooks - ownedCount)) },
-            { k: 'MEMBERS', v: String(bs.memberCount) },
-          ].map((stat) => (
-            <View key={stat.k} style={{ flex: 1 }}>
+          <View
+            testID="bs-hero"
+            style={{
+              paddingHorizontal: twoPane ? 0 : 20,
+              ...(isTablet && !twoPane
+                ? { maxWidth: DETAIL_HERO_MAX_WIDTH * 2, alignSelf: 'flex-start' as const }
+                : {}),
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 16 }}>
+              <View style={{ width: 132, height: 194 }}>
+                {[2, 1, 0].map((i) => (
+                  <View
+                    key={i}
+                    style={{
+                      position: 'absolute',
+                      left: i * 7,
+                      top: 14 - i * 7,
+                      width: 118,
+                      opacity: 1 - i * 0.25,
+                    }}
+                  >
+                    <Cover
+                      uri={covers[i] ?? null}
+                      hue={hueFromString(`${bs.name}${i}`)}
+                      title={i === 0 ? bs.name : undefined}
+                      type={type}
+                      radius={12}
+                    />
+                  </View>
+                ))}
+              </View>
+              <View style={{ flex: 1, minWidth: 0, paddingBottom: 4 }}>
+                <View
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
+                >
+                  <TypePill type={type} size="xs" />
+                  <Text
+                    style={{
+                      fontFamily: fonts.mono.regular,
+                      fontSize: 11,
+                      letterSpacing: 1.3,
+                      textTransform: 'uppercase',
+                      color: t.textMuted,
+                    }}
+                  >
+                    {eyebrow}
+                  </Text>
+                </View>
+                <Text
+                  accessibilityRole="header"
+                  numberOfLines={3}
+                  style={{
+                    marginTop: 8,
+                    fontFamily: fonts.display.semibold,
+                    fontSize: 24,
+                    lineHeight: 27,
+                    letterSpacing: -0.48,
+                    color: t.text,
+                  }}
+                >
+                  {bs.name}
+                </Text>
+              </View>
+            </View>
+            {bs.description ? (
               <Text
+                numberOfLines={3}
                 style={{
-                  fontFamily: fonts.mono.regular,
-                  fontSize: 9,
-                  letterSpacing: 1.2,
-                  color: t.textMuted,
-                }}
-              >
-                {stat.k}
-              </Text>
-              <Text
-                testID={`bs-stat-${stat.k}`}
-                style={{
-                  fontFamily: fonts.display.semibold,
-                  fontSize: 19,
-                  letterSpacing: -0.4,
-                  marginTop: 3,
+                  marginTop: 16,
+                  fontFamily: fonts.sans.regular,
+                  fontSize: 14.5,
+                  lineHeight: 22,
                   color: t.text,
                 }}
               >
-                {stat.v}
+                {bs.description}
               </Text>
+            ) : null}
+            <Text
+              testID="bs-ondisk"
+              style={{
+                marginTop: 12,
+                fontFamily: fonts.mono.regular,
+                fontSize: 12,
+                color: t.textMuted,
+              }}
+            >
+              {`${onDisk} of ${total} on disk${inProgress > 0 ? ` · ${inProgress} in progress` : ''}`}
+            </Text>
+            <View
+              style={{
+                marginTop: 8,
+                height: 8,
+                flexDirection: 'row',
+                gap: 2,
+                borderRadius: 4,
+                overflow: 'hidden',
+              }}
+            >
+              {Array.from({ length: total }, (_, i) => {
+                const b = books[i];
+                return (
+                  <View
+                    key={i}
+                    style={{
+                      flex: 1,
+                      backgroundColor: b?.read
+                        ? t.primary
+                        : b?.state === 'disk'
+                          ? t.textMuted
+                          : t.elevated2,
+                    }}
+                  />
+                );
+              })}
             </View>
-          ))}
-        </View>
+            {next ? (
+              <Pressable
+                testID="bs-continue"
+                accessibilityRole="button"
+                onPress={openNext}
+                style={({ pressed }) => ({
+                  marginTop: 16,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 14,
+                  padding: 12,
+                  paddingRight: 16,
+                  borderRadius: 16,
+                  backgroundColor: t.primary,
+                  opacity: pressed ? 0.92 : 1,
+                })}
+              >
+                <View
+                  style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: 12,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: t.scrim,
+                  }}
+                >
+                  <BookOpen size={20} color={t.primaryFg} />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text
+                    style={{ fontFamily: fonts.sans.semibold, fontSize: 16, color: t.primaryFg }}
+                  >
+                    {`${reading ? 'Continue' : 'Start'} book ${next.position ?? nextIndex}`}
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      fontFamily: fonts.mono.regular,
+                      fontSize: 12,
+                      color: t.primaryFg,
+                      opacity: 0.85,
+                    }}
+                  >
+                    {[reading?.pct != null ? `${reading.pct}%` : null, next.title]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Text>
+                </View>
+                <Play size={20} color={t.primaryFg} fill={t.primaryFg} />
+              </Pressable>
+            ) : null}
+          </View>
 
-        {/* Description */}
-        {bs.description ? (
-          <Text
-            style={[
-              text.body,
-              { color: t.textMuted, paddingHorizontal: 18, paddingTop: 18, lineHeight: 22 },
-            ]}
-          >
-            {bs.description}
-          </Text>
-        ) : null}
+          <View style={{ paddingHorizontal: twoPane ? 32 : 20 }}>
+            <Section title="Books · in reading order">
+              {books.length === 0 ? (
+                <Text
+                  style={{
+                    paddingVertical: 32,
+                    textAlign: 'center',
+                    fontFamily: fonts.sans.regular,
+                    fontSize: 14,
+                    color: t.textMuted,
+                  }}
+                >
+                  No books in this collection yet.
+                </Text>
+              ) : (
+                <View
+                  onLayout={twoPane ? (e) => setGridW(e.nativeEvent.layout.width) : undefined}
+                  style={{
+                    flexDirection: 'row',
+                    flexWrap: 'wrap',
+                    columnGap: twoPane ? 16 : 12,
+                    rowGap: 16,
+                  }}
+                >
+                  {books.map((b, idx) => (
+                    <BookTile
+                      key={b.externalRef ?? `${b.title}-${idx}`}
+                      b={b}
+                      type={type}
+                      width={tileW}
+                      onOpen={() =>
+                        b.seriesId != null
+                          ? navigation.navigate('SeriesOverview', { seriesId: String(b.seriesId) })
+                          : findMissing(b.title)
+                      }
+                      onLongPress={admin && b.seriesId != null ? () => setRemoveBook(b) : undefined}
+                    />
+                  ))}
+                </View>
+              )}
+            </Section>
+          </View>
+        </ScrollView>
+      )}
 
-        {/* Books list */}
-        <View style={{ paddingHorizontal: 18, paddingTop: 18 }}>
-          <Text
-            style={{
-              fontFamily: fonts.mono.regular,
-              fontSize: 10.5,
-              letterSpacing: 1.2,
-              color: t.textMuted,
-              marginBottom: 4,
-            }}
-          >
-            {`BOOKS · ${totalBooks}`}
-          </Text>
-          {sortedBooks.length === 0 ? (
-            <View style={{ paddingVertical: 32, alignItems: 'center' }}>
-              <Text style={[text.bodySm, { color: t.textMuted }]}>
-                No books in this series yet.
-              </Text>
-            </View>
-          ) : (
-            sortedBooks.map((book, idx) => (
-              <BookRow
-                key={book.externalRef ?? `${book.title}-${idx}`}
-                book={book}
-                onNavigateToSeries={(seriesId) =>
-                  navigation.navigate('SeriesOverview', { seriesId: String(seriesId) })
-                }
-                onOpenAddSeries={() => navigation.navigate('AddSeries')}
-                onRemove={(b) => setRemoveBook(b)}
-              />
-            ))
-          )}
-        </View>
-      </ScrollView>
-
-      {/* Remove-from-series confirmation sheet */}
+      {adminUi.overlays}
       <RemoveSheet
-        visible={removeBook !== null}
         book={removeBook}
         bookSeriesId={id}
+        name={bs.name}
         onClose={() => setRemoveBook(null)}
       />
     </View>
+  );
+}
+
+function BookTile({
+  b,
+  type,
+  width,
+  onOpen,
+  onLongPress,
+}: {
+  b: BookView;
+  type: 'ebook' | 'audio';
+  /** Tile width in px (tablet fluid grid); default is the phone's 30.5%. */
+  width?: number | undefined;
+  onOpen: () => void;
+  onLongPress: (() => void) | undefined;
+}) {
+  const t = useTokens();
+  const testID = b.seriesId != null ? `owned-book-${b.seriesId}` : 'missing-book-add';
+  const label =
+    b.state === 'disk'
+      ? `Open ${b.title}`
+      : b.state === 'library'
+        ? `${b.title}, in your library, not on disk`
+        : `Add ${b.title}`;
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onOpen}
+      onLongPress={onLongPress}
+      delayLongPress={350}
+      style={({ pressed }) => ({ width: width ?? '30.5%', opacity: pressed ? 0.8 : 1 })}
+    >
+      <View>
+        {b.state === 'disk' ? (
+          <Cover uri={b.coverUrl} hue={hueFromString(b.title)} title={b.title} type={type} />
+        ) : (
+          <View
+            style={{
+              aspectRatio: 2 / 3,
+              borderRadius: 8,
+              borderWidth: 1,
+              borderStyle: 'dashed',
+              borderColor: t.border,
+              backgroundColor: t.elevated,
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 8,
+            }}
+          >
+            <Text
+              style={{
+                textAlign: 'center',
+                fontFamily: fonts.sans.regular,
+                fontSize: 11.5,
+                color: t.textMuted,
+              }}
+            >
+              {b.state === 'library' ? 'In your library' : 'Not in your library'}
+            </Text>
+            {b.state === 'absent' ? (
+              <View style={{ marginTop: 8 }}>
+                <SolidBadge bg={t.primary} fg={t.primaryFg} icon={Plus}>
+                  Add
+                </SolidBadge>
+              </View>
+            ) : (
+              <Text
+                style={{
+                  marginTop: 4,
+                  fontFamily: fonts.sans.regular,
+                  fontSize: 11,
+                  color: t.textMuted,
+                }}
+              >
+                Nothing on disk
+              </Text>
+            )}
+          </View>
+        )}
+        {b.position != null ? (
+          <View style={{ position: 'absolute', left: 6, top: 6 }}>
+            <SolidBadge bg={t.elevated2} fg={t.text}>{`#${b.position}`}</SolidBadge>
+          </View>
+        ) : null}
+        {b.pct != null ? (
+          <View style={{ position: 'absolute', left: 6, bottom: 8 }}>
+            <SolidBadge bg={t.primary} fg={t.primaryFg}>{`${b.pct}%`}</SolidBadge>
+          </View>
+        ) : b.read ? (
+          <View style={{ position: 'absolute', left: 6, bottom: 8 }}>
+            <SolidBadge bg={t.ok} fg={t.statusFg}>
+              {type === 'audio' ? 'Listened' : 'Read'}
+            </SolidBadge>
+          </View>
+        ) : null}
+      </View>
+      <Text
+        numberOfLines={1}
+        style={{ marginTop: 6, fontFamily: fonts.sans.medium, fontSize: 13, color: t.text }}
+      >
+        {b.title}
+      </Text>
+    </Pressable>
+  );
+}
+
+function RemoveSheet({
+  book,
+  bookSeriesId,
+  name,
+  onClose,
+}: {
+  book: BookSeriesEntry | null;
+  bookSeriesId: number;
+  name: string;
+  onClose: () => void;
+}) {
+  const t = useTokens();
+  const { isTablet } = useLayout();
+  const remove = useRemoveFromBookSeries();
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <AdaptiveSheet
+      open={book !== null}
+      onClose={onClose}
+      label="Remove from collection"
+      title="Remove from collection?"
+      sub={book ? `${book.title} leaves ${name}. The book stays in your library.` : ''}
+      testID="remove-from-series-sheet"
+    >
+      <View style={{ paddingHorizontal: isTablet ? 0 : 20, paddingBottom: 8 }}>
+        {error ? (
+          <Text
+            testID="remove-error"
+            style={{ marginBottom: 8, fontFamily: fonts.sans.regular, fontSize: 13, color: t.err }}
+          >
+            {error}
+          </Text>
+        ) : null}
+        <Pressable
+          testID="remove-confirm"
+          accessibilityRole="button"
+          disabled={remove.isPending}
+          onPress={() => {
+            if (!book?.seriesId) return;
+            setError(null);
+            remove.mutate(
+              { bookSeriesId, seriesId: book.seriesId },
+              {
+                onSuccess: () => {
+                  onClose();
+                  toast({ message: 'Removed from the collection' });
+                },
+                onError: () =>
+                  setError('Couldn’t remove it from the collection. Check the server.'),
+              },
+            );
+          }}
+          style={{
+            height: 52,
+            borderRadius: 16,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: t.err,
+            opacity: remove.isPending ? 0.5 : 1,
+          }}
+        >
+          <Text style={{ fontFamily: fonts.sans.semibold, fontSize: 16, color: t.statusFg }}>
+            {remove.isPending ? 'Removing' : 'Remove'}
+          </Text>
+        </Pressable>
+      </View>
+    </AdaptiveSheet>
   );
 }

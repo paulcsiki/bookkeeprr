@@ -29,7 +29,5 @@ export function RangeControl({ value }: { value: StatsPeriod }): React.JSX.Eleme
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   };
 
-  return (
-    <Segmented options={OPTIONS} value={value} onChange={onChange} aria-label="Stats range" />
-  );
+  return <Segmented options={OPTIONS} value={value} onChange={onChange} aria-label="Stats range" />;
 }

@@ -44,10 +44,7 @@ export function TopLoadbar({ visible = false, width = 320 }: Props) {
       }}
     >
       <Animated.View
-        style={[
-          { width: width * 0.4, height: 3, backgroundColor: t.primary },
-          animated,
-        ]}
+        style={[{ width: width * 0.4, height: 3, backgroundColor: t.primary }, animated]}
       />
     </View>
   );

@@ -6,15 +6,17 @@ import { ReadarrCommandRecord, ReadarrErrorResponse } from '@/server/openapi/sch
 import { insertSeries } from '@/server/db/series';
 import { POST as postCommand, GET as getCommandList } from '@/app/api/readarr/v1/command/route';
 import { GET as getCommandById } from '@/app/api/readarr/v1/command/[id]/route';
+import { SYSTEM_HEADERS, setReadarrSystemKey } from './system-key';
 
 let h: SeedHandle;
 beforeEach(async () => {
   h = await seedDb({ skipDefaultSeries: true });
+  await setReadarrSystemKey();
 });
 afterEach(() => h.cleanup());
 
 describe('POST /api/readarr/v1/command', () => {
-  it('AuthorSearch with a valid authorId enqueues missing_search', async () => {
+  it('AuthorSearch with a valid authorId enqueues series_release_search', async () => {
     const sid = await insertSeries({
       contentType: 'ebook',
       openlibraryId: 'OLfoo',
@@ -26,7 +28,7 @@ describe('POST /api/readarr/v1/command', () => {
     const r = await postCommand(
       new Request('http://x', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: JSON.stringify({ name: 'AuthorSearch', authorId: sid }),
       }),
     );
@@ -34,7 +36,7 @@ describe('POST /api/readarr/v1/command', () => {
     await expectShape(ReadarrCommandRecord, r, 'POST /api/readarr/v1/command 201');
     const body = (await r.json()) as { id: number; status: string; message: string };
     expect(body.status).toBe('queued');
-    expect(body.message).toBe('missing_search');
+    expect(body.message).toBe('series_release_search');
     expect(body.id).toBeGreaterThan(0);
   });
 
@@ -50,7 +52,7 @@ describe('POST /api/readarr/v1/command', () => {
     const r = await postCommand(
       new Request('http://x', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: JSON.stringify({ name: 'RefreshAuthor', authorId: sid }),
       }),
     );
@@ -63,7 +65,7 @@ describe('POST /api/readarr/v1/command', () => {
     const r = await postCommand(
       new Request('http://x', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: JSON.stringify({ name: 'RescanFolders' }),
       }),
     );
@@ -76,7 +78,7 @@ describe('POST /api/readarr/v1/command', () => {
     const r = await postCommand(
       new Request('http://x', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: JSON.stringify({ name: 'NoSuchThing' }),
       }),
     );
@@ -89,7 +91,7 @@ describe('POST /api/readarr/v1/command', () => {
     const r = await postCommand(
       new Request('http://x', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: JSON.stringify({ name: 'RefreshAuthor' }),
       }),
     );
@@ -112,7 +114,7 @@ describe('GET /api/readarr/v1/command/{id}', () => {
     const post = await postCommand(
       new Request('http://x', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: JSON.stringify({ name: 'AuthorSearch', authorId: sid }),
       }),
     );
@@ -124,7 +126,7 @@ describe('GET /api/readarr/v1/command/{id}', () => {
     await expectShape(ReadarrCommandRecord, r, 'GET /api/readarr/v1/command/{id} 200');
     const body = (await r.json()) as { id: number; status: string; name: string };
     expect(body.id).toBe(id);
-    expect(body.name).toBe('missing_search');
+    expect(body.name).toBe('series_release_search');
     expect(body.status).toBe('queued');
   });
 
@@ -158,7 +160,7 @@ describe('GET /api/readarr/v1/command', () => {
     await postCommand(
       new Request('http://x', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: JSON.stringify({ name: 'AuthorSearch', authorId: sid }),
       }),
     );
@@ -167,7 +169,7 @@ describe('GET /api/readarr/v1/command', () => {
     await expectShape(z.array(ReadarrCommandRecord), r, 'GET /api/readarr/v1/command');
     const body = (await r.json()) as Array<{ name: string; status: string }>;
     expect(body.length).toBeGreaterThanOrEqual(1);
-    const ours = body.find((c) => c.name === 'missing_search');
+    const ours = body.find((c) => c.name === 'series_release_search');
     expect(ours).toBeDefined();
   });
 });

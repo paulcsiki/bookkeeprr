@@ -1,0 +1,111 @@
+appId: com.bookkeeprr.app
+# Harness real-server flow: a member (non-admin) account. Signs in with the
+# native form, opens a series and checks the member actions: Search releases
+# is offered, the admin-only actions are not, and the future-monitoring banner
+# has no "Monitor all".
+# Sign-in mirrors ../onboarding/connected-real-server.yaml (the harness's
+# real-server marker) with the member's credentials.
+# Seed: member@example.com / member-password-1234 (role user); series 7 'Seed
+# Manga' and series 10 'Seed Future' (monitoring future, 2 earlier volumes
+# missing) from apps/web/scripts/e2e-seed-readables.ts.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- launchApp: { clearState: true }
+- assertVisible: { id: 'screen-welcome' }
+- tapOn: { id: 'btn-get-started' }
+- assertVisible: { id: 'screen-server-url' }
+- tapOn: { id: 'input-server-url' }
+- inputText: '${BOOKKEEPRR_E2E_SERVER_URL}'
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: { id: 'screen-sign-in' }
+    timeout: 20000
+- tapOn: { id: 'input-email' }
+- inputText: 'member@example.com'
+- pressKey: Enter
+- inputText: 'member-password-1234'
+- pressKey: Enter
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 4000
+          optional: true
+      - tapOn: { point: '32%,63%' }
+- extendedWaitUntil:
+    visible: { id: 'screen-connected' }
+    timeout: 20000
+- tapOn: { id: 'btn-go-library' }
+- extendedWaitUntil:
+    visible: { id: 'screen-library-grid' }
+    timeout: 15000
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+
+# Series menu: Search releases yes, admin-only actions no.
+- scrollUntilVisible:
+    element: { id: 'grid-card-7' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-7' }
+- extendedWaitUntil:
+    visible: { id: 'btn-series-more' }
+    timeout: 15000
+- tapOn: { id: 'btn-series-more' }
+- extendedWaitUntil:
+    visible: '.*Search releases.*'
+    timeout: 10000
+- assertNotVisible: 'Add a download manually'
+- assertNotVisible: 'Organize files'
+- assertNotVisible: 'Refresh metadata'
+- assertNotVisible: 'Series settings'
+- assertNotVisible: 'Delete series'
+- takeScreenshot: member-01-series-menu
+- tapOn: '.*Search releases.*'
+- extendedWaitUntil:
+    visible: { id: 'releases-sheet' }
+    timeout: 15000
+- takeScreenshot: member-02-releases-sheet
+# Kit sheets: sheet-close on iOS, the system back on Android.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'sheet-close' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- extendedWaitUntil:
+    notVisible: { id: 'releases-sheet' }
+    timeout: 10000
+
+# Future banner without the admin's Monitor all.
+- tapOn: { id: 'back-button' }
+- extendedWaitUntil:
+    visible: { id: 'screen-library-grid' }
+    timeout: 15000
+# 'Seed Future' sits above 'Seed Manga' and the grid kept its scroll: scroll
+# up, or the card hides under the header and the tap lands on the filters.
+- scrollUntilVisible:
+    element: { id: 'grid-card-10' }
+    direction: UP
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-10' }
+- extendedWaitUntil:
+    visible: { id: 'btn-volumes' }
+    timeout: 15000
+- tapOn: { id: 'btn-volumes' }
+- extendedWaitUntil:
+    visible: { id: 'future-banner' }
+    timeout: 15000
+- assertNotVisible: { id: 'btn-monitor-all' }
+- takeScreenshot: member-03-future-banner

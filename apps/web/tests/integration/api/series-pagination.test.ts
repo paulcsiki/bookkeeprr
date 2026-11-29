@@ -66,7 +66,13 @@ describe('GET /api/series — pagination', () => {
     const res = await GET(new NextRequest('http://localhost/api/series?limit=50'));
     await expectShape(SeriesListResponse, res, 'GET /api/series');
     const body = (await res.json()) as {
-      rows: { id: number; title: string; monitored: boolean; volumes: number; downloaded: number }[];
+      rows: {
+        id: number;
+        title: string;
+        monitored: boolean;
+        volumes: number;
+        downloaded: number;
+      }[];
     };
     const row = body.rows.find((r) => r.id === seriesId)!;
     expect(row.title).toBe('Summary Probe');

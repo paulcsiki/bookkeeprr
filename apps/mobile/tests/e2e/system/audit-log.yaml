@@ -7,12 +7,21 @@ env:
 # Android and flakes iOS (see library-list.yaml / calendar.yaml).
 - runFlow: { file: ../onboarding/connected.yaml }
 - tapOn: { id: 'btn-go-library' }
-- tapOn: { text: 'Settings' }
+- tapOn: { id: 'tab-settings' }
 - scrollUntilVisible:
     element: { id: 'row-audit' }
     centerElement: true
 - tapOn: { id: 'row-audit' }
 - assertVisible: { id: 'screen-audit' }
 - assertVisible: { id: 'audit-row-1' }
+- assertVisible: { id: 'audit-search' }
+# A row expands in place to the full actor, target, time and change.
+- tapOn: { id: 'audit-row-1' }
+- assertVisible: { id: 'audit-detail-1' }
 - tapOn: { id: 'audit-filter-logins' }
 - assertVisible: { id: 'audit-row-3' }
+# Errors runs on the server before paging (the mock's errors are the failed
+# sign-in, row 7, and a delete, row 4), so the filter shows its own matches.
+- tapOn: { id: 'audit-filter-errors' }
+- assertVisible: { id: 'audit-row-7' }
+- assertNotVisible: { id: 'audit-row-1' }

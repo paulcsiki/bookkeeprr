@@ -1,0 +1,240 @@
+appId: com.bookkeeprr.app
+# Harness real-server flow: the personal Settings pages as a MEMBER on a live
+# server (seed: member@example.com / member-password-1234). Covers the member
+# hub (admin rows absent), Account (details save with the keyboard up, password
+# change and back, the phone stays signed in), Devices, API keys (create, copy,
+# revoke), Appearance (Match system + an accent) and About.
+# Sign-in mirrors ../onboarding/connected-real-server.yaml with the member's
+# credentials; the password is changed and restored inside the flow so a retry
+# starts from the seeded password again.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- launchApp: { clearState: true }
+- assertVisible: { id: 'screen-welcome' }
+- tapOn: { id: 'btn-get-started' }
+- assertVisible: { id: 'screen-server-url' }
+- tapOn: { id: 'input-server-url' }
+- inputText: '${BOOKKEEPRR_E2E_SERVER_URL}'
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: { id: 'screen-sign-in' }
+    timeout: 20000
+- tapOn: { id: 'input-email' }
+- inputText: 'member@example.com'
+- pressKey: Enter
+- inputText: 'member-password-1234'
+- pressKey: Enter
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 4000
+          optional: true
+      - tapOn: { point: '32%,63%' }
+- extendedWaitUntil:
+    visible: { id: 'screen-connected' }
+    timeout: 20000
+- tapOn: { id: 'btn-go-library' }
+- extendedWaitUntil:
+    visible: { id: 'screen-library-grid' }
+    timeout: 15000
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+
+# ---- Hub as a member: personal rows only, no admin rows.
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 10000
+- assertVisible: { id: 'settings-profile-card' }
+- assertVisible: { id: 'row-devices' }
+- assertVisible: { id: 'row-appearance' }
+- takeScreenshot: personal-01-hub-top
+- scrollUntilVisible:
+    element: { id: 'btn-signout' }
+    centerElement: true
+- assertVisible: { id: 'settings-member-note' }
+- assertNotVisible: { id: 'row-storage' }
+- assertNotVisible: { id: 'row-users' }
+- assertNotVisible: { id: 'row-qbittorrent' }
+- assertNotVisible: { id: 'row-indexers' }
+- assertNotVisible: { id: 'row-logs' }
+- takeScreenshot: personal-02-hub-bottom
+- scrollUntilVisible:
+    element: { id: 'settings-profile-card' }
+    direction: UP
+    centerElement: true
+
+# ---- Account: edit the display name with the keyboard up, save, restore.
+- tapOn: { id: 'settings-profile-card' }
+- extendedWaitUntil:
+    visible: { id: 'screen-mob-account' }
+    timeout: 10000
+- assertVisible: { id: 'account-details' }
+- tapOn: { id: 'account-display-name' }
+# A retry finds the name the last attempt saved: clear it first.
+- eraseText: 40
+- inputText: 'Member Mo'
+# No hideKeyboard: the floating save bar has to sit above the keyboard.
+- assertVisible: { id: 'save-bar' }
+- assertVisible: { id: 'save-bar-save' }
+- takeScreenshot: personal-03-account-savebar-keyboard
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'save-bar-save' }
+- extendedWaitUntil:
+    notVisible: { id: 'save-bar' }
+    timeout: 10000
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+# iOS: Maestro cannot hide the keyboard here; Return puts it away.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+- takeScreenshot: personal-04-account-saved
+
+# Password: change it and put it back. The phone stays signed in.
+# Android only: on the iOS simulator the new-password fields bring up the
+# system's strong-password autofill, which swallows scripted typing (the
+# fields stay empty), so the change is checked on Android.
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - scrollUntilVisible:
+          element: { id: 'account-current-password' }
+          centerElement: true
+      - tapOn: { id: 'account-current-password' }
+      - inputText: 'member-password-1234'
+      - tapOn: { id: 'account-new-password' }
+      - inputText: 'member-password-5678'
+      - tapOn: { id: 'account-confirm-password' }
+      - inputText: 'member-password-5678'
+      - hideKeyboard
+      - takeScreenshot: personal-05-password-filled
+      - tapOn: { id: 'btn-change-password' }
+      - extendedWaitUntil:
+          visible: '.*Password changed.*'
+          timeout: 15000
+      - assertVisible: { id: 'screen-mob-account' }
+      - tapOn: { id: 'account-current-password' }
+      - inputText: 'member-password-5678'
+      - tapOn: { id: 'account-new-password' }
+      - inputText: 'member-password-1234'
+      - tapOn: { id: 'account-confirm-password' }
+      - inputText: 'member-password-1234'
+      - hideKeyboard
+      - tapOn: { id: 'btn-change-password' }
+      - extendedWaitUntil:
+          visible: '.*Password changed.*'
+          timeout: 15000
+      # Still signed in after both changes: the Account page is still up.
+      - assertVisible: { id: 'screen-mob-account' }
+- scrollUntilVisible:
+    element: { id: 'row-mob-totp' }
+    centerElement: true
+- takeScreenshot: personal-06-totp-row
+- scrollUntilVisible:
+    element: { id: 'account-delete' }
+    centerElement: true
+- takeScreenshot: personal-07-delete-card
+- tapOn: { id: 'back-button' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 10000
+
+# ---- Devices (browser sessions only; this phone is not listed).
+- tapOn: { id: 'row-devices' }
+- extendedWaitUntil:
+    visible: { id: 'screen-mob-sessions' }
+    timeout: 10000
+- assertVisible: { id: 'row-mob-pair-device' }
+- takeScreenshot: personal-08-devices
+- tapOn: { id: 'back-button' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 10000
+
+# ---- API keys: create, see the one-time value, copy it, revoke it.
+- tapOn: { id: 'row-my-api-keys' }
+- extendedWaitUntil:
+    visible: { id: 'screen-my-api-keys' }
+    timeout: 10000
+- takeScreenshot: personal-09-api-keys-empty
+- tapOn: { id: 'btn-new-api-key' }
+- extendedWaitUntil:
+    visible: { id: 'api-key-name' }
+    timeout: 10000
+- tapOn: { id: 'api-key-name' }
+- inputText: 'Harness key'
+- takeScreenshot: personal-10-api-key-create
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      # iOS 27 reports a stale accessibility frame for views lifted above the
+      # keyboard for several seconds; an id tap after about 13 s lands (probed).
+      - waitForAnimationToEnd: { timeout: 5000 }
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 8000
+          optional: true
+- tapOn: { id: 'btn-create-api-key' }
+- extendedWaitUntil:
+    visible: { id: 'api-key-reveal-value' }
+    timeout: 15000
+- takeScreenshot: personal-11-api-key-reveal
+- tapOn: { id: 'api-key-reveal-done' }
+- extendedWaitUntil:
+    visible: { id: 'api-keys-list' }
+    timeout: 10000
+- takeScreenshot: personal-12-api-key-listed
+- tapOn: '.*Revoke.*'
+- extendedWaitUntil:
+    visible: { id: 'btn-revoke-key-confirm' }
+    timeout: 10000
+- tapOn: { id: 'btn-revoke-key-confirm' }
+- extendedWaitUntil:
+    visible: { id: 'api-keys-empty' }
+    timeout: 15000
+- tapOn: { id: 'back-button' }
+
+# ---- Appearance: Match system, then an accent.
+- extendedWaitUntil:
+    visible: { id: 'row-appearance' }
+    timeout: 10000
+- tapOn: { id: 'row-appearance' }
+- extendedWaitUntil:
+    visible: { id: 'screen-appearance' }
+    timeout: 10000
+- tapOn: { id: 'mode-system' }
+- takeScreenshot: personal-13-appearance-system
+- tapOn: { id: 'mode-dark' }
+- tapOn: { id: 'swatch-sakura' }
+- takeScreenshot: personal-14-appearance-dark-sakura
+- tapOn: { id: 'mode-light' }
+- tapOn: { id: 'swatch-cyanotype' }
+- takeScreenshot: personal-15-appearance-light-cyanotype
+- tapOn: { id: 'back-button' }
+
+# ---- About.
+- scrollUntilVisible:
+    element: { id: 'row-version' }
+    centerElement: true
+- tapOn: { id: 'row-version' }
+- extendedWaitUntil:
+    visible: { id: 'screen-version-history' }
+    timeout: 10000
+- assertVisible: { id: 'about-app-version' }
+- assertVisible: { id: 'about-server-version' }
+- takeScreenshot: personal-16-about

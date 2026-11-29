@@ -25,12 +25,16 @@ env:
 - assertVisible: { id: 'continue-reading-rail' }
 - tapOn: { id: 'continue-card-1' }
 
-# The comics player mounts. Assert the CHROME immediately and END the flow
-# here: under the fetch mock the page image loads through the NATIVE image
-# pipeline and fails, and ~1s later the reader's deliberate "Waiting for
-# server" overlay (reader-server-down) covers the whole surface — paging,
-# back-out, and resume are impossible under the mock (job 2808 screenshot).
-# Paging + resume coverage lives in the real-server job's comics-real.yaml,
-# where the page bytes actually load.
+# The comics player mounts. Assert the CHROME: under the fetch mock the page
+# image loads through the NATIVE image pipeline and fails, so the reader shows
+# its in-place "Page N didn't load" state with Retry (the design's "page
+# fails" state). Paging + resume coverage lives in the real-server job's
+# comics-real.yaml, where the page bytes actually load.
 - assertVisible: { id: 'reader-comics' }
 - assertVisible: { id: 'reader-tap-overlay' }
+- assertVisible: { id: 'reader-back' }
+- extendedWaitUntil:
+    visible: { id: 'reader-page-retry' }
+    timeout: 15000
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: reader-comics-page-fails

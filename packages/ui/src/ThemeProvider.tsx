@@ -18,7 +18,16 @@ import type { ComponentProps } from 'react';
  * - Shiro (mono) — 白; white.
  * - Sumi (ink) — 墨; black ink. Reserved for light themes.
  */
-export const ACCENT_THEMES = ['violet', 'amber', 'rose', 'teal', 'sky', 'lime', 'mono', 'ink'] as const;
+export const ACCENT_THEMES = [
+  'violet',
+  'amber',
+  'rose',
+  'teal',
+  'sky',
+  'lime',
+  'mono',
+  'ink',
+] as const;
 
 export type AccentTheme = (typeof ACCENT_THEMES)[number];
 

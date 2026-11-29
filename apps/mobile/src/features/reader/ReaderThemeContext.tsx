@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useColorScheme } from 'react-native';
-import { useTokens } from '@/theme/ThemeProvider';
+import { useTheme } from '@/theme/ThemeProvider';
 import {
   readerPalette,
   resolveAutoTheme,
@@ -22,8 +21,10 @@ import {
 export interface ReaderThemeState {
   /** The user's chosen theme key (ignored for the active surface when `auto`). */
   themeKey: ReaderThemeKey;
-  /** When true the active theme follows the OS color scheme. */
+  /** When true ("Match system") the active theme follows the app's light/dark mode. */
   auto: boolean;
+  /** The theme actually on screen (the app mode's pick when `auto`). */
+  effectiveKey: ReaderThemeKey;
   /** The resolved palette for the *effective* theme (auto-aware). */
   palette: ReaderPalette;
   /** Screen dimming, 0..1 (1 = full brightness, no overlay). */
@@ -47,7 +48,10 @@ export interface ReaderThemeProviderProps {
   kind?: ReaderSettingsKind;
   /** Initial chosen theme (seeded by content type at the Reader shell). */
   initialThemeKey?: ReaderThemeKey;
-  /** Whether the active theme follows the OS color scheme. */
+  /**
+   * Whether the active theme follows the app's light/dark mode ("Match
+   * system"). On by default per the design ruling; a stored pick wins.
+   */
   initialAuto?: boolean;
   initialBrightness?: number;
   initialWarmth?: number;
@@ -57,12 +61,11 @@ export function ReaderThemeProvider({
   children,
   kind,
   initialThemeKey = 'paper',
-  initialAuto = false,
+  initialAuto = true,
   initialBrightness = 1,
   initialWarmth = 0,
 }: ReaderThemeProviderProps) {
-  const tokens = useTokens();
-  const osScheme = useColorScheme();
+  const { tokens, scheme } = useTheme();
   const [themeKey, setThemeKey] = useState<ReaderThemeKey>(initialThemeKey);
   const [auto, setAuto] = useState<boolean>(initialAuto);
   const [brightness, setBrightness] = useState<number>(initialBrightness);
@@ -87,7 +90,7 @@ export function ReaderThemeProvider({
     };
   }, [kind]);
 
-  const effectiveKey: ReaderThemeKey = auto ? resolveAutoTheme(osScheme === 'dark') : themeKey;
+  const effectiveKey: ReaderThemeKey = auto ? resolveAutoTheme(scheme === 'dark') : themeKey;
   const palette = useMemo(
     () => readerPalette(effectiveKey, tokens.primary),
     [effectiveKey, tokens.primary],
@@ -97,6 +100,7 @@ export function ReaderThemeProvider({
     () => ({
       themeKey,
       auto,
+      effectiveKey,
       palette,
       brightness,
       warmth,
@@ -119,7 +123,7 @@ export function ReaderThemeProvider({
         if (kind) saveReaderSettings(kind, { warmth: v });
       },
     }),
-    [themeKey, auto, palette, brightness, warmth, kind],
+    [themeKey, auto, effectiveKey, palette, brightness, warmth, kind],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

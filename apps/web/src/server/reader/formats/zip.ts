@@ -37,6 +37,9 @@ interface CentralEntry {
   localHeaderOffset: number;
 }
 
+/** No single entry may inflate past this, whatever the central directory claims. */
+export const MAX_ENTRY_BYTES = 256 * 1024 * 1024;
+
 // The EOCD lives in the final 22 bytes + up to a 64 KB comment, so the tail
 // window we read to find it never needs to exceed this.
 const EOCD_TAIL_MAX = EOCD_MIN_SIZE + 0xffff;
@@ -168,6 +171,19 @@ export async function listEntries(path: string): Promise<string[]> {
 }
 
 /**
+ * List every entry with its uncompressed size from the central directory, in
+ * central-directory order. Nothing is inflated.
+ */
+export async function listEntrySizes(path: string): Promise<{ name: string; size: number }[]> {
+  const { fh, entries } = await loadDirectory(path);
+  try {
+    return entries.map((e) => ({ name: e.name, size: e.uncompSize }));
+  } finally {
+    await fh.close();
+  }
+}
+
+/**
  * Read a single entry's bytes, decompressing deflate if needed.
  * Throws `zip entry not found: <name>` when the name is absent.
  *
@@ -190,7 +206,23 @@ export async function readEntry(path: string, name: string): Promise<Buffer> {
     const nameLen = header.readUInt16LE(26);
     const extraLen = header.readUInt16LE(28);
     const dataStart = lh + LOCAL_FIXED + nameLen + extraLen;
+    // Sizes come from an untrusted central directory: bound them before any
+    // allocation. The compressed slice cannot be longer than what the file
+    // holds after the data start, and the output never exceeds the declared
+    // size (or the absolute cap).
+    if (entry.uncompSize > MAX_ENTRY_BYTES) {
+      throw new Error('zip: entry too large: ' + name);
+    }
+    const fileSize = (await fh.stat()).size;
+    if (dataStart > fileSize || entry.compSize > fileSize - dataStart) {
+      throw new Error('zip: truncated data for ' + name);
+    }
     const compressed = await readAt(fh, dataStart, entry.compSize);
+    // A short read means the file is truncated: never hand back partial bytes
+    // as if they were the entry.
+    if (compressed.length !== entry.compSize) {
+      throw new Error('zip: truncated data for ' + name);
+    }
 
     if (entry.method === 0) {
       // Stored — no compression.
@@ -198,7 +230,21 @@ export async function readEntry(path: string, name: string): Promise<Buffer> {
     }
     if (entry.method === 8) {
       // Deflate — raw (no zlib header) as written by deflateRawSync.
-      return inflateRawSync(compressed);
+      // maxOutputLength stops inflation as soon as the declared size is passed.
+      let out: Buffer;
+      try {
+        out = inflateRawSync(compressed, { maxOutputLength: Math.max(1, entry.uncompSize) });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') {
+          throw new Error('zip: size mismatch for ' + name, { cause: err });
+        }
+        throw err;
+      }
+      // The listed size is what clients check a download against.
+      if (out.length !== entry.uncompSize) {
+        throw new Error('zip: size mismatch for ' + name);
+      }
+      return out;
     }
     throw new Error('zip: unsupported compression method ' + entry.method + ' for ' + name);
   } finally {

@@ -1,4 +1,11 @@
-import { HandshakeResponse, SeriesSummary, SeriesDetail, VersionResponse, ExchangeResponse } from '@/api/schemas';
+import {
+  HandshakeResponse,
+  SeriesSummary,
+  SeriesDetail,
+  VersionResponse,
+  AuditEventsResponse,
+  ExchangeResponse,
+} from '@/api/schemas';
 
 describe('api schemas', () => {
   it('parses a handshake response', () => {
@@ -34,6 +41,35 @@ describe('api schemas', () => {
         downloaded: 0,
       }),
     ).toThrow();
+  });
+
+  it('parses the latest app fields and tolerates their absence or junk', () => {
+    const v = VersionResponse.parse({
+      current: '1.2.0',
+      min_supported: '0.1.0',
+      app_latest: '1.1.1',
+      app_store_url: 'https://apps.apple.com/a',
+      play_store_url: 'https://play.google.com/p',
+    });
+    expect(v.app_latest).toBe('1.1.1');
+    expect(VersionResponse.parse({ current: '1', min_supported: '1' }).app_latest).toBeUndefined();
+    expect(
+      VersionResponse.parse({
+        current: '1',
+        min_supported: '1',
+        app_latest: 7,
+        app_store_url: 'x',
+      }),
+    ).toMatchObject({ app_latest: null, app_store_url: undefined });
+  });
+
+  it('keeps the audit cursor opaque', () => {
+    const page = { rows: [], total: 0 };
+    expect(AuditEventsResponse.parse({ ...page, nextCursor: 'k:1764000000000:7' }).nextCursor).toBe(
+      'k:1764000000000:7',
+    );
+    expect(AuditEventsResponse.parse({ ...page, nextCursor: 50 }).nextCursor).toBe('50');
+    expect(AuditEventsResponse.parse(page).nextCursor).toBeUndefined();
   });
 
   it('parses a version response', () => {

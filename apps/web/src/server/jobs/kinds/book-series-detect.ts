@@ -7,7 +7,8 @@ import { bookSeries as bookSeriesTable } from '@/server/db/schema';
 import {
   createBookSeries,
   listBookSeries,
-  addMember,
+  listMembershipsForTitle,
+  placeMemberAuto,
   replaceEntries,
 } from '@/server/db/book-series';
 import { detectBookSeries } from '@/server/integrations/book-series/detect';
@@ -89,11 +90,19 @@ export const bookSeriesDetectDescriptor: JobKindDescriptor<
     try {
       d = await detectBookSeries(series);
     } catch (err) {
-      log.warn({ seriesId, err: (err as Error).message }, 'detectBookSeries threw unexpectedly; skipping');
+      log.warn(
+        { seriesId, err: (err as Error).message },
+        'detectBookSeries threw unexpectedly; skipping',
+      );
       return empty;
     }
     if (!d) {
       log.info({ seriesId }, 'no confident book-series detected');
+      return empty;
+    }
+
+    if (series.collectionOptOut) {
+      log.info({ seriesId }, 'title was removed from its collection by a user; not re-adding');
       return empty;
     }
 
@@ -103,12 +112,28 @@ export const bookSeriesDetectDescriptor: JobKindDescriptor<
     let bookSeriesId = await findBookSeriesId(d.externalId, normalizedName, series.contentType);
     let created = false;
 
+    // A title lives in at most one collection. A manual placement (made by a
+    // user, e.g. via convert or "add to collection") always wins over detection.
+    const memberships = await listMembershipsForTitle(seriesId);
+    const manualElsewhere = memberships.find(
+      (m) => m.linkSource === 'manual' && m.bookSeriesId !== bookSeriesId,
+    );
+    if (manualElsewhere) {
+      log.info(
+        { seriesId, manualBookSeriesId: manualElsewhere.bookSeriesId, detected: d.name },
+        'title is manually placed in another collection; leaving it there',
+      );
+      return empty;
+    }
+
     if (bookSeriesId === null) {
       const bs = await createBookSeries({
         name: d.name,
         contentType: series.contentType,
         source: d.source,
         externalId: d.externalId,
+        coverUrl: d.coverUrl,
+        description: d.description,
       });
       bookSeriesId = bs.id;
       created = true;
@@ -117,18 +142,22 @@ export const bookSeriesDetectDescriptor: JobKindDescriptor<
       log.info({ seriesId, bookSeriesId, name: d.name }, 'book_series found');
     }
 
-    // addMember is idempotent: calling again with linkSource:'auto' does NOT
-    // throw and does NOT downgrade an existing manual link.
-    await addMember(bookSeriesId, seriesId, {
-      position: d.position,
-      linkSource: 'auto',
-    });
+    // Atomic with the manual-placement and opt-out checks, so a manual assign
+    // racing this job cannot leave the title in two collections.
+    const placed = await placeMemberAuto(bookSeriesId, seriesId, d.position);
+    if (!placed) {
+      log.info({ seriesId, bookSeriesId }, 'title is opted out or manually placed; not linking');
+      return empty;
+    }
 
     if (d.entries.length > 0) {
       await replaceEntries(bookSeriesId, d.entries);
     }
 
-    log.info({ seriesId, bookSeriesId, created, position: d.position }, 'book_series_detect complete');
+    log.info(
+      { seriesId, bookSeriesId, created, position: d.position },
+      'book_series_detect complete',
+    );
     return { seriesId, linked: true, bookSeriesId, created };
   },
 };

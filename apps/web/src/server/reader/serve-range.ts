@@ -100,9 +100,7 @@ export async function serveFileRange(
   }
 
   const { start, end } = range;
-  const stream = Readable.toWeb(
-    createReadStream(absPath, { start, end }),
-  ) as unknown as BodyInit;
+  const stream = Readable.toWeb(createReadStream(absPath, { start, end })) as unknown as BodyInit;
   return new Response(stream, {
     status: 206,
     headers: {

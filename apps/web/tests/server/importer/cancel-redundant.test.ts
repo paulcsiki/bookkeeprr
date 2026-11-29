@@ -110,7 +110,8 @@ async function makeDownload(opts: {
   });
   return insertDownload({
     releaseId,
-    qbtHash: opts.hash ?? `hash-${Math.random().toString(36).slice(2)}`,
+    client: 'qbittorrent',
+    clientRef: opts.hash ?? `hash-${Math.random().toString(36).slice(2)}`,
     status: opts.status ?? 'queued',
   });
 }
@@ -149,11 +150,9 @@ describe('cancelRedundantSiblingDownloads', () => {
     expect(res).toEqual({ superseded: 1 });
     expect((await getDownload(siblingId))?.status).toBe('superseded');
     expect(deleteTorrentMock).toHaveBeenCalledTimes(1);
-    expect(deleteTorrentMock).toHaveBeenCalledWith(
-      expect.anything(),
-      'sibling-hash',
-      { deleteFiles: true },
-    );
+    expect(deleteTorrentMock).toHaveBeenCalledWith(expect.anything(), 'sibling-hash', {
+      deleteFiles: true,
+    });
     // imported download untouched
     expect((await getDownload(importedId))?.status).toBe('imported');
   });
@@ -241,11 +240,9 @@ describe('cancelRedundantSiblingDownloads', () => {
 
     expect(res).toEqual({ superseded: 1 });
     expect((await getDownload(siblingId))?.status).toBe('superseded');
-    expect(deleteTorrentMock).toHaveBeenCalledWith(
-      expect.anything(),
-      'chap-hash',
-      { deleteFiles: true },
-    );
+    expect(deleteTorrentMock).toHaveBeenCalledWith(expect.anything(), 'chap-hash', {
+      deleteFiles: true,
+    });
   });
 
   it('marks superseded without deleting when qBt is unconfigured (no throw)', async () => {

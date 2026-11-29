@@ -6,7 +6,7 @@
 
 // Bare semver — the update/changelog checks compare this against the server's
 // reported version, so it MUST stay a plain x.y.z (no suffix).
-const version = '1.0.0';
+const version = '1.2.0';
 
 // Short commit hash of the build, injected at bundle time via EXPO_PUBLIC_GIT_SHA.
 // This is a bare-RN eject (no babel-preset-expo), so the var is inlined by the

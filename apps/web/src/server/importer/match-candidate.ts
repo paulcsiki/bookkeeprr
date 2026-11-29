@@ -1,6 +1,9 @@
 import { searchBooks } from '@/server/integrations/openlibrary';
 import { searchVolumes } from '@/server/integrations/googlebooks';
 import { searchAudiobooks } from '@/server/integrations/itunes';
+import { searchMangaCached } from '@/server/integrations/anilist/cache';
+import { searchVolumes as searchComicVineVolumes } from '@/server/integrations/comicvine/client';
+import { comicVineApiKeySetting } from '@/server/db/settings/comicvine';
 import { googleBooksApiKeySetting } from '@/server/db/settings/googlebooks';
 import { titleMatches } from '@/server/matcher/titles';
 import { parseReleaseTitle } from '@/server/parser/release';
@@ -20,7 +23,14 @@ export type Candidate = {
   year: number | null;
   isbn: string | null;
   coverUrl: string | null;
-  source: 'openlibrary' | 'googlebooks' | 'itunes';
+  /**
+   * Book providers for ebooks and light novels, iTunes for audiobooks, AniList
+   * for manga, ComicVine (AniList without a ComicVine key) for comics.
+   * `sourceId` is the provider's own id (AniList / ComicVine: the numeric id).
+   */
+  source: 'openlibrary' | 'googlebooks' | 'itunes' | 'anilist' | 'comicvine';
+  /** Publication status when the provider reports it (AniList). */
+  status?: 'releasing' | 'finished' | 'hiatus' | 'cancelled' | null;
 };
 
 export type MatchedItem = ScanItem & {
@@ -60,11 +70,17 @@ function syntheticSeries(
     extraSearchTermsJson: '[]',
     status: 'releasing',
     monitoring: 'all',
+    monitoringAuto: false,
     granularity: 'volume',
+    ownedThroughChapter: null,
+    futureFloor: null,
     rootPath: '',
     qualityProfileId: 0,
     groupId: null,
     addedAt: new Date(0),
+    monitoringAutoDisabledAt: null,
+    collectionOptOut: false,
+    addedByUserId: null,
     updatedAt: new Date(0),
     // Provider / enrichment fields — irrelevant for ranking
     anilistId: null,
@@ -99,9 +115,7 @@ function syntheticSeries(
  * " - " segment as the author and try the rest as the title, progressively
  * dropping trailing segments.
  */
-function detectedTitleVariants(
-  detectedTitle: string,
-): { title: string; author: string | null }[] {
+function detectedTitleVariants(detectedTitle: string): { title: string; author: string | null }[] {
   const variants: { title: string; author: string | null }[] = [
     { title: detectedTitle, author: null },
   ];
@@ -203,6 +217,46 @@ function normalizeForDedup(title: string, author?: string | null): string {
   return `${title.toLowerCase().trim()}||${(author ?? '').toLowerCase().trim()}`;
 }
 
+/**
+ * Manga: AniList. Comics: ComicVine when an API key is set (publisher in
+ * `author`), else AniList. Provider failures yield no candidates.
+ */
+async function comicCandidates(
+  query: string,
+  contentType: 'manga' | 'comic',
+): Promise<Candidate[]> {
+  try {
+    if (contentType === 'comic') {
+      const key = await comicVineApiKeySetting.get();
+      if (key.length > 0) {
+        const hits = await searchComicVineVolumes(key, query);
+        return hits.map((h) => ({
+          sourceId: String(h.comicvineId),
+          title: h.name,
+          author: h.publisher,
+          year: h.startYear,
+          isbn: null,
+          coverUrl: h.coverUrl,
+          source: 'comicvine' as const,
+        }));
+      }
+    }
+    const hits = await searchMangaCached(query);
+    return hits.map((h) => ({
+      sourceId: String(h.anilistId),
+      title: h.titleEnglish ?? h.titleRomaji ?? h.titleNative ?? query,
+      author: h.author ?? null,
+      year: h.startYear,
+      isbn: null,
+      coverUrl: h.coverUrl,
+      source: 'anilist' as const,
+      status: h.status,
+    }));
+  } catch {
+    return [];
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
@@ -229,7 +283,9 @@ export async function matchScanItem(item: ScanItem): Promise<MatchedItem> {
 
   const candidates: Candidate[] = [];
 
-  if (contentType === 'audiobook') {
+  if (contentType === 'manga' || contentType === 'comic') {
+    candidates.push(...(await comicCandidates(query, contentType)));
+  } else if (contentType === 'audiobook') {
     // Audiobooks live in Apple's audiobook catalog, not the book databases —
     // searching OpenLibrary/Google Books for an audiobook returns unrelated
     // books (e.g. "The Stand" → "Pandemics in American Popular Culture"). Use
@@ -310,11 +366,7 @@ export async function matchScanItem(item: ScanItem): Promise<MatchedItem> {
     return { ...item, best: null, alternatives: [], existingSeries: null };
   }
 
-  const ranked = rankCandidates(
-    candidates,
-    detectedTitle,
-    contentType as SeriesRow['contentType'],
-  );
+  const ranked = rankCandidates(candidates, detectedTitle, contentType as SeriesRow['contentType']);
   const top = ranked[0]!;
   const topScore = candidateScore(top, detectedTitle, contentType as SeriesRow['contentType']);
 

@@ -1,5 +1,11 @@
 'use client';
 
+import { addedDescription } from '@/components/add/add-toast-copy';
+import { LibraryDestination } from '@/components/add/LibraryDestination';
+import type { AddMonitoring } from '@/components/add/add-toast-copy';
+import { MonitoringSelect } from '@/components/add/MonitoringSelect';
+import { pickDefaultProfile } from '@/components/add/default-profile';
+import { throwIfSeriesExists, toastAddError } from '@/components/add/series-exists';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -31,13 +37,15 @@ type LightNovelSearchHit = {
   author?: string | null;
 };
 
-type QualityProfile = { id: number; name: string };
+type QualityProfile = { id: number; name: string; isDefault?: boolean };
 
 type Props = {
   hit: LightNovelSearchHit;
   onClose: () => void;
   /** "Add into" library group selection — null/omitted means Library root. */
   groupId?: number | null;
+  /** Called once the series is created. */
+  onAdded?: (seriesId?: number) => void;
 };
 
 function novelTitle(hit: LightNovelSearchHit): string {
@@ -52,16 +60,16 @@ function novelTitle(hit: LightNovelSearchHit): string {
   );
 }
 
-function previewRootPath(hit: LightNovelSearchHit, author: string): string {
-  const title = novelTitle(hit);
-  const authorPart = author.trim().length > 0 ? `${author}/` : '';
-  return `/media/books/${authorPart}${title} Light Novel`;
-}
-
-export function LightNovelAddSheet({ hit, onClose, groupId = null }: Props): React.JSX.Element {
+export function LightNovelAddSheet({
+  hit,
+  onClose,
+  groupId = null,
+  onAdded,
+}: Props): React.JSX.Element {
   const router = useRouter();
   const [author, setAuthor] = useState(hit.author ?? '');
   const [qpId, setQpId] = useState<number | null>(null);
+  const [monitoring, setMonitoring] = useState<AddMonitoring>('all');
   const [nuSlug, setNuSlug] = useState(hit.novelUpdatesSlug ?? '');
   const nuSlugValid = nuSlug === '' || /^[a-z0-9-]+$/.test(nuSlug);
   // An NU-only result (no AniList id) is identified solely by its slug, so the
@@ -127,10 +135,8 @@ export function LightNovelAddSheet({ hit, onClose, groupId = null }: Props): Rea
     },
   });
 
-  const defaultQpId = profiles?.[0]?.id ?? null;
+  const defaultQpId = pickDefaultProfile(profiles)?.id ?? null;
   const effectiveQpId = qpId ?? defaultQpId;
-
-  const rootPath = previewRootPath(hit, author);
 
   const addMutation = useMutation({
     mutationFn: async () => {
@@ -139,7 +145,7 @@ export function LightNovelAddSheet({ hit, onClose, groupId = null }: Props): Rea
         contentType: 'light_novel',
         titleEnglish: hit.titleEnglish ?? novelTitle(hit),
         qualityProfileId: effectiveQpId,
-        rootPath,
+        monitoring,
         ...(groupId != null ? { groupId } : {}),
       };
       // AniList-anchored adds send anilistId; NU-only adds send just the slug.
@@ -154,16 +160,24 @@ export function LightNovelAddSheet({ hit, onClose, groupId = null }: Props): Rea
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
       });
+      await throwIfSeriesExists(r);
       const respBody = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error((respBody as { error?: string }).error ?? `HTTP ${r.status}`);
       return respBody as { id: number };
     },
     onSuccess: (data) => {
-      toast.success('Added to library');
+      onAdded?.(data.id);
+      toast.success(`Added "${novelTitle(hit)}"`, {
+        description: addedDescription('light_novel', monitoring),
+      });
       onClose();
       router.push(`/library/${data.id}`);
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) =>
+      toastAddError(e, novelTitle(hit), (id) => {
+        onClose();
+        router.push(`/library/${id}`);
+      }),
   });
 
   return (
@@ -218,6 +232,7 @@ export function LightNovelAddSheet({ hit, onClose, groupId = null }: Props): Rea
             </p>
           )}
         </div>
+        <MonitoringSelect value={monitoring} onChange={setMonitoring} />
         <div className="space-y-2">
           <Label htmlFor="qp">Quality profile</Label>
           <Select
@@ -236,10 +251,7 @@ export function LightNovelAddSheet({ hit, onClose, groupId = null }: Props): Rea
             </SelectContent>
           </Select>
         </div>
-        <div className="space-y-1">
-          <Label>Root path (preview)</Label>
-          <code className="block text-xs p-2 bg-muted rounded">{rootPath}</code>
-        </div>
+        <LibraryDestination contentType="light_novel" />
         <div className="flex gap-2 justify-end pt-2">
           <Button variant="ghost" onClick={onClose}>
             Cancel

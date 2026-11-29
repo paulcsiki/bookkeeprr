@@ -2,13 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Card } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
-import { apiFetch } from '@/lib/api-fetch';
+import { History, Loader2, Repeat2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import { CardBody, Row, SegEnd, SettingsCard, ToggleEnd } from '@/components/settings/ui';
+import { apiFetch } from '@/lib/api-fetch';
 
 type RunRow = {
   id: number;
@@ -30,6 +28,10 @@ const WINDOW_TO_VALUE: Record<Window, number | null> = {
   all: null,
 };
 
+/**
+ * "Replay matcher" card. The window choice and Run replay are actions, not
+ * saved settings; the auto-replay toggle saves as soon as it flips.
+ */
 export function ReplayCard({
   initialAutoReplay,
 }: {
@@ -107,64 +109,72 @@ export function ReplayCard({
   const isRunning = lastRun?.status === 'running';
 
   return (
-    <Card className="p-4 space-y-3">
-      <div className="font-medium">Replay matcher</div>
-      <p className="text-sm text-muted-foreground">
-        Re-run the matcher against historical releases with current scoring weights. Review changed
-        decisions and adopt the ones you want to grab.
-      </p>
-      <div className="flex items-center justify-between gap-3">
-        <div className="space-y-1">
-          <Label htmlFor="auto-replay-toggle">Auto-replay on save</Label>
-          <p className="text-xs text-muted-foreground">
-            Automatically run a 90-day replay after weights or adult-filter changes.
-          </p>
-        </div>
-        <Switch
-          id="auto-replay-toggle"
-          checked={autoReplay}
-          onCheckedChange={(v) => void toggleAutoReplay(Boolean(v))}
-          disabled={autoReplayBusy}
-        />
-      </div>
-      <div className="space-y-2">
-        <Label>Window</Label>
-        <ToggleGroup
-          type="single"
+    <SettingsCard
+      title="Replay matcher"
+      desc="Re-score past releases with your current settings, review the decisions that would change and grab the ones you want."
+      icon={Repeat2}
+      right={
+        <Button asChild size="sm" variant="ghost">
+          <Link href="/settings/matcher/replays">
+            <History aria-hidden /> History
+          </Link>
+        </Button>
+      }
+    >
+      <Row label="Look back">
+        <SegEnd<Window>
+          label="Replay window"
           value={windowSel}
-          onValueChange={(v) => {
-            if (v) setWindowSel(v as Window);
-          }}
-          variant="outline"
-          className="justify-start flex-wrap"
+          onChange={setWindowSel}
+          options={[
+            { v: '30', l: '30 days' },
+            { v: '90', l: '90 days' },
+            { v: '180', l: '180 days' },
+            { v: 'all', l: 'All retained' },
+          ]}
+        />
+      </Row>
+      <Row
+        label="Replay after saving"
+        htmlFor="auto-replay-toggle"
+        help="Runs a 90-day replay automatically whenever the scoring weights or the adult filter change. Saves immediately."
+      >
+        <ToggleEnd
+          id="auto-replay-toggle"
+          label="Replay after saving"
+          on={autoReplay}
+          disabled={autoReplayBusy}
+          onChange={(v) => void toggleAutoReplay(v)}
+        />
+      </Row>
+      <CardBody className="flex flex-wrap items-center gap-3">
+        <Button
+          type="button"
+          size="sm"
+          onClick={() => void runReplay()}
+          disabled={busy || isRunning}
         >
-          <ToggleGroupItem value="30">Last 30 days</ToggleGroupItem>
-          <ToggleGroupItem value="90">Last 90 days</ToggleGroupItem>
-          <ToggleGroupItem value="180">Last 180 days</ToggleGroupItem>
-          <ToggleGroupItem value="all">All retained</ToggleGroupItem>
-        </ToggleGroup>
-      </div>
-      <div className="flex items-center justify-between gap-3">
-        <Button onClick={runReplay} disabled={busy || isRunning}>
-          {isRunning ? 'Replay running…' : 'Run replay'}
+          {busy || isRunning ? (
+            <Loader2 className="animate-spin" aria-hidden />
+          ) : (
+            <Repeat2 aria-hidden />
+          )}
+          {isRunning ? 'Replay running...' : 'Run replay'}
         </Button>
         {lastRun ? (
           <Link
             href={`/settings/matcher/replays/${lastRun.id}`}
-            className="text-sm text-muted-foreground hover:text-foreground underline-offset-4 hover:underline"
+            className="ml-auto text-[13px] text-muted-foreground hover:text-foreground"
           >
-            Last run: {new Date(lastRun.triggeredAt).toLocaleString()} — {lastRun.releasesFlipped}{' '}
-            flipped, {lastRun.releasesRescored} rescored →
+            Last run {new Date(lastRun.triggeredAt).toLocaleString()} ·{' '}
+            <span className="font-mono">{lastRun.releasesFlipped}</span> flipped ·{' '}
+            <span className="font-mono">{lastRun.releasesRescored}</span> rescored ·{' '}
+            <span className="text-primary">view results</span>
           </Link>
         ) : (
-          <Link
-            href="/settings/matcher/replays"
-            className="text-sm text-muted-foreground hover:text-foreground underline-offset-4 hover:underline"
-          >
-            History →
-          </Link>
+          <span className="ml-auto text-[13px] text-muted-foreground">No replays yet</span>
         )}
-      </div>
-    </Card>
+      </CardBody>
+    </SettingsCard>
   );
 }

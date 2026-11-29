@@ -1,30 +1,19 @@
 import { useEffect, useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-  useWindowDimensions,
-} from 'react-native';
-import { X } from 'lucide-react-native';
+import { Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Check, Folder, FolderPlus, Library as LibraryIcon } from 'lucide-react-native';
+import type { LucideIcon } from 'lucide-react-native';
 import { useTokens } from '@/theme/ThemeProvider';
-import { fonts, text } from '@/theme/typography';
-import { hueFromString } from '@/theme/color';
-import { BottomSheet } from '@/components/BottomSheet';
-import { Button } from '@/components/Button';
-import { Cover } from '@/components/Cover';
-import { IconButton } from '@/components/IconButton';
-import { InlineAlert } from '@/components/InlineAlert';
-import { useGroupMutations, useLibraryGroups, useMoveSeriesToGroup } from '@/api/hooks';
-import { LibraryGroup } from '@/api/schemas';
+import { fonts } from '@/theme/typography';
+import { TRANSPARENT } from '@/theme/color';
+import { AdaptiveSheet, Button, sheetListStyle, toast } from '@/components/kit';
+import { useLayout } from '@/responsive/useLayout';
+import { useGroupMutations, useLibraryGroups, useMe, useMoveSeriesToGroup } from '@/api/hooks';
+import { LibraryGroup, misplacedFilesOf } from '@/api/schemas';
+import { promptRenameFiles } from '@/features/library/renamePrompt';
 import { groupErrorMessage } from './errors';
-import { GroupOptionRow } from './GroupOptionRow';
-import { pickerOptions } from './lib';
+import { displayPath, pickerOptions } from './lib';
 
-interface MoveSeries {
+export interface MoveSeries {
   id: number;
   title: string;
   coverUrl: string | null;
@@ -32,78 +21,126 @@ interface MoveSeries {
 }
 
 interface Props {
-  series: MoveSeries;
+  /** One series (long-press, series detail) or several (Android selection). */
+  series: MoveSeries | MoveSeries[];
   visible: boolean;
   onClose: () => void;
+  /** Called after a successful move (the Android selection clears itself). */
+  onMoved?: (() => void) | undefined;
 }
 
+function RadioRow({
+  testID,
+  label,
+  depth,
+  on,
+  icon: Icon,
+  first,
+  onPress,
+}: {
+  testID: string;
+  label: string;
+  depth: number;
+  on: boolean;
+  icon: LucideIcon;
+  first: boolean;
+  onPress: () => void;
+}) {
+  const t = useTokens();
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="radio"
+      accessibilityState={{ checked: on }}
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        minHeight: 52,
+        paddingRight: 14,
+        paddingLeft: 14 + depth * 22,
+        borderTopWidth: first ? 0 : 1,
+        borderTopColor: t.border,
+        backgroundColor: pressed ? t.hover : TRANSPARENT,
+      })}
+    >
+      <Icon size={18} color={t.textMuted} />
+      <Text style={{ flex: 1, fontFamily: fonts.sans.regular, fontSize: 15, color: t.text }}>
+        {label}
+      </Text>
+      <View
+        style={{
+          width: 22,
+          height: 22,
+          borderRadius: 11,
+          borderWidth: 2,
+          borderColor: on ? t.primary : t.input,
+          backgroundColor: on ? t.primary : TRANSPARENT,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        {on ? <Check size={12} color={t.primaryFg} strokeWidth={3.5} /> : null}
+      </View>
+    </Pressable>
+  );
+}
 
 /**
- * "Move to group" sheet — long-press a series on phones, or the series
- * detail's Group row on both form factors. Radio rows over the group tree,
- * an inline New group… creator, and a single Move button.
- *
- * Hosted in a transparent Modal (ManualGrabSheet pattern): the entry points
- * live inside screen ScrollViews, so a plain-sibling BottomSheet would render
- * squashed at the trigger's position instead of sliding over the full window.
+ * "Move to group" (mock `MoveSheet`): what moves and where it is now, a radio
+ * tree (Library (no group) + nested groups), a dashed "New group in X" that
+ * creates inline under the selection (admins; the group routes are
+ * admin-only), and "Move to X" / "Already here". A successful move shows a
+ * toast with Undo that puts every series back where it was.
  */
-export function MoveToGroupSheet({ series, visible, onClose }: Props) {
+export function MoveToGroupSheet({ series, visible, onClose, onMoved }: Props) {
   const t = useTokens();
-  const { height: winHeight } = useWindowDimensions();
+  const { height } = useWindowDimensions();
+  // The tablet sheet pads its own body; the phone sheet's children pad themselves.
+  const pad = useLayout().isTablet ? 0 : 20;
   const groupsQ = useLibraryGroups();
+  const me = useMe();
+  const isAdmin = me.data?.role === 'admin';
   const move = useMoveSeriesToGroup();
   const { createGroup } = useGroupMutations();
+  const list = Array.isArray(series) ? series : [series];
+  const single = list.length === 1 ? list[0]! : null;
+  const startAt = single ? single.groupId : null;
 
-  const [selection, setSelection] = useState<number | null>(series.groupId);
+  const [selection, setSelection] = useState<number | null>(startAt);
   const [newOpen, setNewOpen] = useState(false);
   const [newName, setNewName] = useState('');
-  // The freshly created group, kept locally so the button can name it before
-  // the invalidated ['library-groups'] query has refetched.
   const [created, setCreated] = useState<{ id: number; name: string } | null>(null);
   const [createError, setCreateError] = useState<string | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
+  const key = list.map((s) => `${s.id}:${s.groupId}`).join(',');
 
-  // Re-sync transient state every time the sheet opens (or the series the
-  // parent points it at changes while open).
   useEffect(() => {
     if (!visible) return;
-    setSelection(series.groupId);
+    setSelection(startAt);
     setNewOpen(false);
     setNewName('');
     setCreated(null);
     setCreateError(null);
     setMoveError(null);
-  }, [visible, series.id, series.groupId]);
+  }, [visible, key]);
 
   const groups = groupsQ.data?.groups ?? [];
-  // pickerOptions() prepends the {id: null, name: 'Library root'} entry; the
-  // sheet renders its own root row (`Library · no group`) per the design.
-  const treeOptions = pickerOptions(groups).filter((o) => o.id !== null);
-
-  const currentName =
-    series.groupId !== null
-      ? (groups.find((g) => g.id === series.groupId)?.name ?? 'NO GROUP')
-      : 'NO GROUP';
-  const selectionName =
-    selection === null
+  const tree = pickerOptions(groups).filter((o) => o.id !== null);
+  const nameOf = (id: number | null) =>
+    id === null
       ? 'Library'
-      : (groups.find((g) => g.id === selection)?.name ?? created?.name ?? '…');
-
-  const unchanged = selection === series.groupId;
-  const confirmDisabled = unchanged || move.isPending || createGroup.isPending;
-
-  function onSelect(id: number | null) {
-    setSelection(id);
-    setMoveError(null);
-  }
+      : (groups.find((g) => g.id === id)?.name ?? (created?.id === id ? created.name : '...'));
+  const unchanged = list.every((s) => s.groupId === selection);
+  const busy = moving || move.isPending || createGroup.isPending;
 
   function onCreate() {
     const name = newName.trim();
-    if (name.length === 0) return;
+    if (!name) return;
     setCreateError(null);
-    // KEEP IT SIMPLE (per spec §3): the inline create is scoped to the
-    // currently SELECTED row — the new group's parentId is the selection
-    // (null → a root-level group; the hook omits parentId for root).
     createGroup.mutate(
       { name, parentId: selection },
       {
@@ -115,176 +152,208 @@ export function MoveToGroupSheet({ series, visible, onClose }: Props) {
           setNewName('');
         },
         onError: (e) =>
-          setCreateError(groupErrorMessage(e, "Couldn't create the group — check the server.")),
+          setCreateError(groupErrorMessage(e, "Couldn't create the group. Check the server.")),
       },
     );
   }
 
-  function onConfirm() {
+  async function onConfirm() {
     setMoveError(null);
-    move.mutate(
-      { seriesId: series.id, groupId: selection },
-      {
-        onSuccess: () => onClose(),
-        onError: () => setMoveError("Couldn't move the series — check the server."),
-      },
-    );
+    setMoving(true);
+    const before = list
+      .filter((s) => s.groupId !== selection)
+      .map((s) => ({ seriesId: s.id, groupId: s.groupId }));
+    try {
+      let misplaced = 0;
+      for (const b of before) {
+        misplaced += misplacedFilesOf(
+          await move.mutateAsync({ seriesId: b.seriesId, groupId: selection }),
+        );
+      }
+      const what = single ? `"${single.title}"` : `${list.length} series`;
+      toast({
+        message: `Moved ${what} to ${nameOf(selection)}`,
+        tone: 'ok',
+        action: {
+          label: 'Undo',
+          onPress: () => {
+            for (const b of before) move.mutate(b);
+          },
+        },
+      });
+      // One series opens its own rename preview; several open Rename all.
+      promptRenameFiles(
+        misplaced,
+        single ? { kind: 'series', seriesId: single.id } : { kind: 'all' },
+      );
+      onMoved?.();
+      onClose();
+    } catch {
+      setMoveError("Couldn't move the series. Check the server.");
+    } finally {
+      setMoving(false);
+    }
   }
+
+  const sub = single
+    ? `${single.title} · now in ${single.groupId !== null ? displayPath(groups, single.groupId) || nameOf(single.groupId) : 'Library'}`
+    : `${list.length} series selected`;
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      {/* The sheet hugs the bottom edge, so the iOS keyboard covers the rows
-          and Move button while the inline-create input is focused. Pad the
-          sheet above the keyboard; Android resizes the window itself
-          (adjustResize), so padding there would double-shift. */}
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={{ flex: 1 }}
+    <AdaptiveSheet
+      selfScrolling
+      open={visible}
+      onClose={onClose}
+      label="Move to group"
+      title="Move to group"
+      sub={sub}
+      tall
+      avoidKeyboard
+      testID="move-sheet"
+    >
+      <ScrollView
+        style={sheetListStyle(height, 0.5)}
+        contentContainerStyle={{ paddingHorizontal: pad, paddingBottom: 12, gap: 10 }}
+        keyboardShouldPersistTaps="handled"
       >
-        <BottomSheet testID="move-sheet" onDismiss={onClose}>
-          {/* Header: cover thumb + display title + mono context sub + close. */}
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 12,
-              paddingHorizontal: 18,
-              paddingBottom: 14,
-            }}
-          >
-            <View style={{ width: 40, flexShrink: 0 }}>
-              <Cover uri={series.coverUrl} hue={hueFromString(series.title)} size="sm" />
-            </View>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text
-                style={{
-                  fontFamily: fonts.display.semibold,
-                  fontSize: 17,
-                  letterSpacing: -0.34, // -0.02em × 17px
-                  color: t.text,
-                }}
-              >
-                Move to group
-              </Text>
-              <Text
-                numberOfLines={1}
-                style={{
-                  fontFamily: fonts.mono.regular,
-                  fontSize: 10,
-                  letterSpacing: 0.5, // 0.05em × 10px
-                  color: t.textMuted,
-                  marginTop: 2,
-                }}
-              >
-                {`${series.title} · CURRENTLY IN ${currentName}`.toUpperCase()}
-              </Text>
-            </View>
-            <IconButton testID="move-close" accessibilityLabel="Close" onPress={onClose}>
-              <X size={16} color={t.textMuted} strokeWidth={1.75} />
-            </IconButton>
-          </View>
-
-          {/* Rows — scrollable when the tree outgrows half the window. */}
-          <ScrollView style={{ maxHeight: Math.round(winHeight * 0.5) }} bounces={false}>
-            <GroupOptionRow
-              testID="move-row-root"
-              name="Library · no group"
-              depth={0}
-              on={selection === null}
-              onPress={() => onSelect(null)}
+        <View
+          accessibilityRole="radiogroup"
+          accessibilityLabel="Destination"
+          style={{
+            borderRadius: 16,
+            borderWidth: 1,
+            borderColor: t.border,
+            backgroundColor: t.elevated,
+            overflow: 'hidden',
+          }}
+        >
+          <RadioRow
+            testID="move-row-root"
+            label="Library (no group)"
+            depth={0}
+            icon={LibraryIcon}
+            on={selection === null}
+            first
+            onPress={() => setSelection(null)}
+          />
+          {tree.map((o) => (
+            <RadioRow
+              key={o.id}
+              testID={`move-row-${o.id}`}
+              label={o.name}
+              depth={o.depth}
+              icon={Folder}
+              on={selection === o.id}
+              first={false}
+              onPress={() => setSelection(o.id)}
             />
-            {treeOptions.map((o) => (
-              <GroupOptionRow
-                key={o.id}
-                testID={`move-row-${o.id}`}
-                name={o.name}
-                depth={o.depth}
-                on={selection === o.id}
-                onPress={() => onSelect(o.id)}
-              />
-            ))}
-            {!newOpen ? (
-              <GroupOptionRow
-                testID="move-new-group"
-                name="New group…"
-                depth={0}
-                on={false}
-                isNew
-                onPress={() => {
-                  setNewOpen(true);
-                  setCreateError(null);
-                }}
-              />
-            ) : (
-              <View
-                style={{
-                  paddingHorizontal: 18,
-                  paddingVertical: 12,
-                  gap: 8,
-                  borderTopWidth: 1,
-                  borderTopColor: t.border,
-                }}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <TextInput
-                    testID="move-new-group-input"
-                    value={newName}
-                    onChangeText={(v) => {
-                      setNewName(v);
-                      setCreateError(null);
-                    }}
-                    autoFocus
-                    maxLength={40}
-                    placeholder="Group name"
-                    placeholderTextColor={t.textMuted}
-                    style={{
-                      flex: 1,
-                      height: 40,
-                      color: t.text,
-                      backgroundColor: t.surfaceMuted,
-                      borderRadius: 10,
-                      paddingHorizontal: 12,
-                      borderWidth: 1,
-                      borderColor: createError !== null ? t.errFg : t.border,
-                      fontFamily: fonts.sans.regular,
-                      fontSize: 14,
-                    }}
-                  />
-                  <Button
-                    testID="move-new-group-create"
-                    label={createGroup.isPending ? 'Creating…' : 'Create'}
-                    onPress={onCreate}
-                    disabled={createGroup.isPending || newName.trim().length === 0}
-                    style={{ paddingVertical: 0, height: 40, borderRadius: 10 }}
-                  />
-                </View>
-                {createError !== null ? (
-                  <Text
-                    testID="move-create-error"
-                    style={[text.bodySm, { color: t.errFg }]}
-                  >
-                    {createError}
-                  </Text>
-                ) : null}
+          ))}
+        </View>
+        {isAdmin ? (
+          newOpen ? (
+            <View style={{ gap: 8 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <TextInput
+                  disableFullscreenUI
+                  testID="move-new-group-input"
+                  accessibilityLabel="New group name"
+                  value={newName}
+                  onChangeText={(v) => {
+                    setNewName(v);
+                    setCreateError(null);
+                  }}
+                  onSubmitEditing={onCreate}
+                  autoFocus
+                  maxLength={40}
+                  placeholder="Group name"
+                  placeholderTextColor={t.textMuted}
+                  selectionColor={t.primary}
+                  style={{
+                    flex: 1,
+                    height: 48,
+                    paddingHorizontal: 14,
+                    borderRadius: 14,
+                    borderWidth: 1,
+                    borderColor: createError ? t.err : t.input,
+                    backgroundColor: t.sunken,
+                    fontFamily: fonts.sans.regular,
+                    fontSize: 15,
+                    color: t.text,
+                  }}
+                />
+                <Button
+                  testID="move-new-group-create"
+                  size="md"
+                  label={createGroup.isPending ? 'Creating...' : 'Create'}
+                  disabled={createGroup.isPending || newName.trim().length === 0}
+                  onPress={onCreate}
+                />
               </View>
-            )}
-          </ScrollView>
-
-          {/* Primary action. */}
-          <View style={{ paddingHorizontal: 18, paddingTop: 14, gap: 10 }}>
-            {moveError !== null ? (
-              <InlineAlert tone="err" body={moveError} testID="move-error" />
-            ) : null}
-            <Button
-              testID="move-confirm"
-              label={move.isPending ? 'Moving…' : `Move to ${selectionName}`}
-              onPress={onConfirm}
-              disabled={confirmDisabled}
-              style={{ paddingVertical: 0, height: 48, borderRadius: 13 }}
-            />
-          </View>
-        </BottomSheet>
-      </KeyboardAvoidingView>
-    </Modal>
+              {createError ? (
+                <Text
+                  testID="move-create-error"
+                  style={{ fontFamily: fonts.sans.regular, fontSize: 13, color: t.err }}
+                >
+                  {createError}
+                </Text>
+              ) : null}
+            </View>
+          ) : (
+            <Pressable
+              testID="move-new-group"
+              accessibilityRole="button"
+              onPress={() => {
+                setNewOpen(true);
+                setCreateError(null);
+              }}
+              style={({ pressed }) => ({
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 12,
+                minHeight: 52,
+                paddingHorizontal: 14,
+                borderRadius: 16,
+                borderWidth: 1,
+                borderStyle: 'dashed',
+                borderColor: t.border,
+                backgroundColor: pressed ? t.hover : TRANSPARENT,
+              })}
+            >
+              <FolderPlus size={18} color={t.primary} />
+              <Text style={{ fontFamily: fonts.sans.medium, fontSize: 15, color: t.primary }}>
+                {selection === null ? 'New group' : `New group in ${nameOf(selection)}`}
+              </Text>
+            </Pressable>
+          )
+        ) : null}
+      </ScrollView>
+      <View
+        style={{
+          paddingHorizontal: pad,
+          paddingTop: 12,
+          gap: 10,
+          borderTopWidth: 1,
+          borderTopColor: t.border,
+        }}
+      >
+        {moveError ? (
+          <Text
+            testID="move-error"
+            accessibilityRole="alert"
+            style={{ fontFamily: fonts.sans.regular, fontSize: 13, color: t.err }}
+          >
+            {moveError}
+          </Text>
+        ) : null}
+        <Button
+          testID="move-confirm"
+          size="lg"
+          loading={moving}
+          label={moving ? 'Moving...' : unchanged ? 'Already here' : `Move to ${nameOf(selection)}`}
+          disabled={unchanged || busy}
+          onPress={onConfirm}
+        />
+      </View>
+    </AdaptiveSheet>
   );
 }

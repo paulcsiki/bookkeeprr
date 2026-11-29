@@ -24,7 +24,6 @@ type Props = {
  * Breadcrumb trail for the grouped library — "Library / Parent / Current".
  * The current (last) crumb is plain text; every other crumb navigates on
  * click and doubles as a drop target with the dashed-primary hot treatment.
- * Token reference: docs/design/bookkeeprr-design-system.html ~6931 + .lib-crumbs CSS.
  */
 export function GroupCrumbs({
   chain,

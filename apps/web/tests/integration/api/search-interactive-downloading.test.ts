@@ -55,7 +55,7 @@ describe('POST /api/search/interactive — downloading ownership', () => {
       publishedAt: new Date(),
       score: 50,
     });
-    await insertDownload({ releaseId, qbtHash: 'abc', status: 'queued' });
+    await insertDownload({ releaseId, client: 'qbittorrent', clientRef: 'abc', status: 'queued' });
 
     const res = await POST(
       new Request('http://t', {

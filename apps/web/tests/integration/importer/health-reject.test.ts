@@ -137,7 +137,10 @@ function mockQbtPresent(hash: string, fileName: string, size: number): void {
   });
 }
 
-async function seedDownload(guid: string, qbtHash: string): Promise<{ releaseId: number; downloadId: number }> {
+async function seedDownload(
+  guid: string,
+  qbtHash: string,
+): Promise<{ releaseId: number; downloadId: number }> {
   const releaseId = await upsertReleaseByGuid({
     indexerId: 1,
     indexerGuid: guid,
@@ -151,7 +154,12 @@ async function seedDownload(guid: string, qbtHash: string): Promise<{ releaseId:
     publishedAt: new Date(),
     groupName: 'Group',
   });
-  const downloadId = await insertDownload({ releaseId, qbtHash, status: 'importing' });
+  const downloadId = await insertDownload({
+    releaseId,
+    client: 'qbittorrent',
+    clientRef: qbtHash,
+    status: 'importing',
+  });
   return { releaseId, downloadId };
 }
 

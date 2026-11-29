@@ -93,6 +93,13 @@ query ($id: Int!) {
     description(asHtml: false)
     volumes
     chapters
+    genres
+    staff(perPage: 5, sort: RELEVANCE) {
+      edges {
+        role
+        node { name { full native } }
+      }
+    }
   }
 }`;
 
@@ -220,6 +227,7 @@ query ($id: Int!) {
     description(asHtml: false)
     volumes
     chapters
+    genres
     staff(perPage: 5, sort: RELEVANCE) {
       edges {
         role

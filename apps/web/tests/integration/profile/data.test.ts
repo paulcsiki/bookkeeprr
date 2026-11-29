@@ -4,11 +4,7 @@ import { insertUser } from '@/server/db/users';
 import { addReadingTime } from '@/server/db/reading-stats';
 import { upsertProgress } from '@/server/db/reading-progress';
 import { recordActivity } from '@/server/db/activity-events';
-import {
-  loadProfileData,
-  serverRankIn,
-  longestStreak,
-} from '@/app/(app)/profile/[userId]/data';
+import { loadProfileData, serverRankIn, longestStreak } from '@/app/(app)/profile/[userId]/data';
 import type { LeaderboardEntry } from '@/server/db/dashboard-agg';
 
 let h: SeedHandle;
@@ -21,10 +17,20 @@ const TODAY = '2026-06-05';
 beforeEach(async () => {
   h = await seedDb();
   paul = (
-    await insertUser({ username: 'paul', passwordHash: 'x', role: 'admin', mustChangePassword: false })
+    await insertUser({
+      username: 'paul',
+      passwordHash: 'x',
+      role: 'admin',
+      mustChangePassword: false,
+    })
   ).id;
   maya = (
-    await insertUser({ username: 'maya', passwordHash: 'x', role: 'user', mustChangePassword: false })
+    await insertUser({
+      username: 'maya',
+      passwordHash: 'x',
+      role: 'user',
+      mustChangePassword: false,
+    })
   ).id;
 });
 afterEach(() => h.cleanup());
@@ -69,12 +75,24 @@ describe('longestStreak (pure)', () => {
   });
 });
 
-describe('loadProfileData — member with history', () => {
+describe('loadProfileData - member with history', () => {
   beforeEach(async () => {
     // Paul reads manga today + yesterday (current streak 2), finishes a book and
     // leaves another in progress, and has an activity event + maya outreads him.
-    await addReadingTime({ userId: paul, day: TODAY, seconds: 3600, units: 40, contentType: 'manga' });
-    await addReadingTime({ userId: paul, day: '2026-06-04', seconds: 1800, units: 20, contentType: 'ebook' });
+    await addReadingTime({
+      userId: paul,
+      day: TODAY,
+      seconds: 3600,
+      units: 40,
+      contentType: 'manga',
+    });
+    await addReadingTime({
+      userId: paul,
+      day: '2026-06-04',
+      seconds: 1800,
+      units: 20,
+      contentType: 'ebook',
+    });
     await upsertProgress({
       userId: paul,
       readableKey: 'manga:vol:7',
@@ -93,7 +111,13 @@ describe('loadProfileData — member with history', () => {
     });
     await recordActivity({ userId: paul, kind: 'finished', seriesId: h.seriesId });
     // Maya outreads paul over all time, so paul ranks #2 by time.
-    await addReadingTime({ userId: maya, day: TODAY, seconds: 7200, units: 80, contentType: 'manga' });
+    await addReadingTime({
+      userId: maya,
+      day: TODAY,
+      seconds: 7200,
+      units: 80,
+      contentType: 'manga',
+    });
   });
 
   it('assembles a populated dossier', async () => {
@@ -141,25 +165,24 @@ describe('loadProfileData — member with history', () => {
     expect(d.activeDays).toBe(2);
     expect(d.heatmap.every((x) => x.value > 0)).toBe(true);
 
-    // member strip lists the whole household.
-    expect(d.members.map((m) => m.id).sort()).toEqual([paul, maya].sort());
+    // No household list: profiles are own-only.
+    expect(d.members).toEqual([]);
   });
 
-  it('flags isYou false when viewed by another member', async () => {
-    const d = (await loadProfileData(paul, maya, TODAY))!;
-    expect(d.isYou).toBe(false);
-    expect(d.member.id).toBe(paul);
+  it("refuses another member's profile (null, like an unknown user)", async () => {
+    expect(await loadProfileData(paul, maya, TODAY)).toBeNull();
+    expect(await loadProfileData(maya, paul, TODAY)).toBeNull();
   });
 });
 
-describe('loadProfileData — member with no history', () => {
+describe('loadProfileData - member with no history', () => {
   it('returns a fully-zeroed dossier shape', async () => {
-    const d = (await loadProfileData(maya, paul, TODAY))!;
+    const d = (await loadProfileData(maya, maya, TODAY))!;
     expect(d.member.id).toBe(maya);
     expect(d.member.roleLabel).toBe('Member');
     expect(d.member.isAdmin).toBe(false);
     expect(d.member.favType).toBeNull();
-    expect(d.isYou).toBe(false);
+    expect(d.isYou).toBe(true);
 
     expect(d.stats.minutes).toBe(0);
     expect(d.stats.booksFinished).toBe(0);
@@ -179,8 +202,62 @@ describe('loadProfileData — member with no history', () => {
   });
 });
 
-describe('loadProfileData — unknown member', () => {
+describe('loadProfileData - own avatar email', () => {
+  it('seeds the own avatar with the same email the account pages use', async () => {
+    const legacy = (
+      await insertUser({
+        username: 'alice',
+        passwordHash: 'x',
+        role: 'user',
+        mustChangePassword: false,
+        email: 'alice@real.example',
+      })
+    ).id;
+    const modern = (
+      await insertUser({
+        username: 'me@example.com',
+        passwordHash: 'x',
+        role: 'user',
+        mustChangePassword: false,
+        email: 'old@example.com',
+      })
+    ).id;
+    expect((await loadProfileData(legacy, legacy, TODAY))!.member.avatarSeed).toBe(
+      'alice@real.example',
+    );
+    expect((await loadProfileData(legacy, legacy, TODAY))!.member.email).toBe('alice@real.example');
+    expect((await loadProfileData(modern, modern, TODAY))!.member.avatarSeed).toBe(
+      'me@example.com',
+    );
+    // Nobody else can load the profile at all.
+    expect(await loadProfileData(legacy, modern, TODAY)).toBeNull();
+  });
+});
+
+describe('loadProfileData - own profile only', () => {
+  it('shows your own sign-in email and never loads for another member', async () => {
+    const quiet = (
+      await insertUser({
+        username: 'quiet@example.com',
+        passwordHash: 'x',
+        role: 'user',
+        mustChangePassword: false,
+        email: 'quiet@example.com',
+      })
+    ).id;
+    expect(await loadProfileData(quiet, paul, TODAY)).toBeNull();
+
+    const own = (await loadProfileData(quiet, quiet, TODAY))!;
+    expect(own.member.name).toBe('quiet@example.com');
+    expect(own.member.email).toBe('quiet@example.com');
+    // The household is never listed, so no other member's name leaks either.
+    expect(own.members).toEqual([]);
+  });
+});
+
+describe('loadProfileData - unknown member', () => {
   it('returns null for a missing user id', async () => {
     expect(await loadProfileData(999999, paul, TODAY)).toBeNull();
+    expect(await loadProfileData(999999, 999999, TODAY)).toBeNull();
   });
 });

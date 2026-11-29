@@ -5,21 +5,32 @@
 // `useIsOnline()` derivation from the connectivity store.
 
 import type { ReactNode } from 'react';
-import { useIsOnline } from '@/state/connectivityStore';
+import { requestServerRecheck, useConnectivity, useIsOnline } from '@/state/connectivityStore';
 import { toast } from '@/state/toastStore';
 
 export { useIsOnline } from '@/state/connectivityStore';
 
-export function OnlineOnly({ children, fallback = null }: { children: ReactNode; fallback?: ReactNode }) {
+export function OnlineOnly({
+  children,
+  fallback = null,
+}: {
+  children: ReactNode;
+  fallback?: ReactNode;
+}) {
   return <>{useIsOnline() ? children : fallback}</>;
 }
 
 export function useOnlineGate() {
   const online = useIsOnline();
-  function gate<T extends (...args: never[]) => unknown>(fn: T): (...args: Parameters<T>) => ReturnType<T> | void {
+  function gate<T extends (...args: never[]) => unknown>(
+    fn: T,
+  ): (...args: Parameters<T>) => ReturnType<T> | void {
     return (...args) => {
       if (!online) {
         toast({ message: 'Unavailable offline' });
+        // The phone has a link but the server was marked unreachable: re-check
+        // now so a recovered server unblocks the next tap.
+        if (useConnectivity.getState().deviceOnline) requestServerRecheck();
         return;
       }
       return fn(...args) as ReturnType<T>;

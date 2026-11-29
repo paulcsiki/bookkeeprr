@@ -1,0 +1,1 @@
+ALTER TABLE `series` ADD `collection_opt_out` integer DEFAULT false NOT NULL;

@@ -1,0 +1,47 @@
+appId: com.bookkeeprr.app
+# Harness-only (not in the CI FLOWS lists). Cold-open timing, repeated: signs
+# in once, then stops and relaunches the app (state kept) three times and logs
+# "T-tabs-visible=" and "T-first-card=" (ms since launch) per round, so one run
+# shows the noise. Works on any seed; with E2E_SEED_BULK it is the large-library
+# cold open, without it the small-library baseline for the same emulator.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+onFlowStart:
+  - setOrientation: PORTRAIT
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil:
+    visible: { id: 'grid-card-.*' }
+    timeout: 60000
+- repeat:
+    times: 3
+    commands:
+      # The harness (--trace) traces the first round between these markers.
+      - evalScript: ${console.log('GFX-RESET-cold')}
+      - stopApp
+      - evalScript: ${output.t0 = Date.now()}
+      - launchApp: { clearState: false, stopApp: true }
+      - extendedWaitUntil:
+          visible: { id: 'tab-library' }
+          timeout: 60000
+      - evalScript: ${console.log('T-tabs-visible=' + (Date.now() - output.t0) + 'ms')}
+      - tapOn: { id: 'tab-library' }
+      - extendedWaitUntil:
+          visible: { id: 'grid-card-.*' }
+          timeout: 60000
+      - evalScript: ${console.log('T-first-card=' + (Date.now() - output.t0) + 'ms')}
+      - evalScript: ${console.log('GFX-DUMP-cold')}
+# Harness calibration: how long one Maestro tap + one visible-wait cost on an
+# idle app. Subtract it from the T- numbers above (they include two of each).
+- evalScript: ${output.t3 = Date.now()}
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil:
+    visible: { id: 'grid-card-.*' }
+    timeout: 60000
+- evalScript: ${console.log('T-idle-tap-and-wait=' + (Date.now() - output.t3) + 'ms')}

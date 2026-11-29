@@ -1,0 +1,45 @@
+appId: com.bookkeeprr.app
+# Foldable Settings. Unfolded landscape: the list on the left half, the open page
+# on the right. Folded: the phone list; a page opens pushed with a back button.
+# The page open on the inner screen is the page shown after folding.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../tablet/subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'settings-split' }
+    timeout: 15000
+- tapOn: { id: 'set-nav-appearance' }
+- extendedWaitUntil:
+    visible: { id: 'screen-appearance' }
+    timeout: 10000
+- takeScreenshot: settings-unfolded-appearance
+
+# --- fold: the open page stays (pushed), back returns to the list ---
+- runFlow: { file: subflows/fold-portrait.yaml }
+- assertNotVisible: { id: 'settings-split' }
+- assertVisible: { id: 'screen-appearance' }
+- takeScreenshot: settings-folded-appearance
+- tapOn: { id: 'back-button' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 10000
+- takeScreenshot: settings-folded-list
+
+# --- folded: open a page, unfold: it shows in the right pane ---
+- tapOn: { id: 'row-devices' }
+- extendedWaitUntil:
+    visible: { id: 'screen-mob-sessions' }
+    timeout: 10000
+- runFlow: { file: subflows/unfold-landscape.yaml }
+- assertVisible: { id: 'settings-split' }
+- assertVisible: { id: 'screen-mob-sessions' }
+- takeScreenshot: settings-unfolded-devices

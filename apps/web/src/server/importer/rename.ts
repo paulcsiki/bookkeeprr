@@ -1,7 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { rename, mkdir, rmdir, readdir } from 'node:fs/promises';
 import { dirname, extname, join } from 'node:path';
-import { eq } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
 import { getDb } from '@/server/db/client';
 import { withWriteLock } from '@/server/db/write-lock';
 import { libraryFiles, volumes, chapters } from '@/server/db/schema';
@@ -10,8 +10,12 @@ import { groupPath } from '@/server/db/library-groups';
 import { listLibraryFilesBySeries } from '@/server/db/library-files';
 import { getAllNamingTemplates } from '@/server/db/settings/naming';
 import { render, type NamingContext } from '@/server/naming/engine';
-import { getLibraryDir } from '@/server/content-type/paths';
+import { getRelease } from '@/server/db/releases';
+import { buildNamingContext, type NamingRelease } from './place';
+import { getAllLibraryRoots, getLibraryDir, getMediaRoot } from '@/server/content-type/paths';
 import { deriveCurrentSeriesDir } from './series-dir';
+import { moveFile } from './fs-ops';
+import { syncAfterLibraryChange } from '@/server/library-sync';
 
 export type RenameItem = {
   libraryFileId: number;
@@ -30,27 +34,17 @@ export type ApplyRenameResult = {
   errors: { libraryFileId: number; message: string }[];
 };
 
-function buildContext(
-  series: NonNullable<Awaited<ReturnType<typeof getSeries>>>,
-  seriesGroupPath: string[],
-  target: NamingContext['target'],
-  sourceExt: string,
-): NamingContext {
-  return {
-    series: {
-      english: series.titleEnglish,
-      romaji: series.titleRomaji,
-      native: series.titleNative,
-      anilistId: series.anilistId,
-      year: series.startYear ?? null,
-      publisher: series.publisher ?? null,
-      author: series.author ?? null,
-      groupPath: seriesGroupPath,
-    },
-    release: { group: null, language: 'en' },
-    target,
-    source: { ext: sourceExt },
-  };
+/** Naming release for a tracked file: its source release, when known. */
+async function namingReleaseOf(
+  sourceReleaseId: number | null,
+  cache: Map<number, NamingRelease>,
+): Promise<NamingRelease> {
+  if (sourceReleaseId === null) return null;
+  if (!cache.has(sourceReleaseId)) {
+    const r = await getRelease(sourceReleaseId);
+    cache.set(sourceReleaseId, r ? { groupName: r.groupName, language: r.language } : null);
+  }
+  return cache.get(sourceReleaseId) ?? null;
 }
 
 function extOf(path: string): string {
@@ -58,9 +52,10 @@ function extOf(path: string): string {
   return (raw ? raw.replace(/^\./, '') : 'cbz').toLowerCase();
 }
 
-async function resolveTargetCtx(
-  lf: { volumeId: number | null; chapterId: number | null },
-): Promise<{ ctx: NamingContext['target']; kind: 'volume' | 'chapter' | null }> {
+async function resolveTargetCtx(lf: {
+  volumeId: number | null;
+  chapterId: number | null;
+}): Promise<{ ctx: NamingContext['target']; kind: 'volume' | 'chapter' | null }> {
   if (lf.volumeId !== null) {
     const rows = await getDb()
       .select({ number: volumes.number })
@@ -88,7 +83,7 @@ export async function computeRenamePlan(seriesId: number): Promise<RenamePlan> {
   const libraryDir = await getLibraryDir(series.contentType);
   const seriesGroupPath = series.groupId != null ? await groupPath(series.groupId) : [];
 
-  const folderCtx = buildContext(series, seriesGroupPath, {}, '');
+  const folderCtx = buildNamingContext(series, seriesGroupPath, null, {}, '');
   const proposedSeriesDir = join(libraryDir, render(templates.series_folder, folderCtx));
 
   const volumeSubfolderTemplate = templates.volume_subfolder.trim();
@@ -102,12 +97,15 @@ export async function computeRenamePlan(seriesId: number): Promise<RenamePlan> {
   );
 
   const items: RenameItem[] = [];
+  const releaseCache = new Map<number, NamingRelease>();
   for (const lf of files) {
     const { ctx: targetCtx, kind } = await resolveTargetCtx(lf);
     if (kind === null) continue; // can't resolve a target → leave the file alone
 
     const ext = extOf(lf.path);
-    const ctx = buildContext(series, seriesGroupPath, targetCtx, ext);
+    // Same context as the importer: the file's source release supplies {group}.
+    const release = await namingReleaseOf(lf.sourceReleaseId, releaseCache);
+    const ctx = buildNamingContext(series, seriesGroupPath, release, targetCtx, ext);
     const filename = render(kind === 'volume' ? templates.volume : templates.chapter, ctx);
 
     const dir = hasVolumeSubfolder
@@ -148,6 +146,34 @@ async function rewritePathPrefix(seriesId: number, oldDir: string, newDir: strin
   });
 }
 
+function isSameOrUnder(p: string, dir: string): boolean {
+  return p === dir || p.startsWith(dir + '/');
+}
+
+/**
+ * The series folder may be renamed in one step only when it is the series' own:
+ * it holds no tracked file of another series, and it is not the media root, a
+ * library root, or an ancestor of one. Otherwise files move one by one.
+ */
+async function canMoveFolderWhole(seriesId: number, dir: string): Promise<boolean> {
+  const roots = [await getMediaRoot(), ...(await getAllLibraryRoots())].map((r) =>
+    r.replace(/\/+$/, ''),
+  );
+  if (roots.some((r) => isSameOrUnder(r, dir))) return false;
+  const prefix = dir + '/';
+  const others = await getDb()
+    .select({ id: libraryFiles.id })
+    .from(libraryFiles)
+    .where(
+      and(
+        ne(libraryFiles.seriesId, seriesId),
+        sql`substr(${libraryFiles.path}, 1, ${prefix.length}) = ${prefix}`,
+      ),
+    )
+    .limit(1);
+  return others.length === 0;
+}
+
 async function removeEmptyDirUp(dir: string, stopAt: string): Promise<void> {
   let cur = dir;
   while (cur && cur !== stopAt && cur !== '/' && cur !== dirname(cur)) {
@@ -162,7 +188,14 @@ async function removeEmptyDirUp(dir: string, stopAt: string): Promise<void> {
   }
 }
 
-export async function applyRenamePlan(seriesId: number): Promise<ApplyRenameResult> {
+/**
+ * Apply the rename plan. Media servers are asked to rescan when anything
+ * moved, unless `opts.sync` is false (rename-all syncs once at the end).
+ */
+export async function applyRenamePlan(
+  seriesId: number,
+  opts: { sync?: boolean } = {},
+): Promise<ApplyRenameResult> {
   const plan = await computeRenamePlan(seriesId);
   const series = await getSeries(seriesId);
   if (!series) throw new Error(`series ${seriesId} not found`);
@@ -176,7 +209,7 @@ export async function applyRenamePlan(seriesId: number): Promise<ApplyRenameResu
   // Step 1: folder move.
   let folderMoved = false;
   if (plan.folder.changed) {
-    if (existsSync(oldDir) && !existsSync(newDir)) {
+    if (existsSync(oldDir) && !existsSync(newDir) && (await canMoveFolderWhole(seriesId, oldDir))) {
       // Atomic dir rename carries untracked extras along.
       try {
         await mkdir(dirname(newDir), { recursive: true });
@@ -235,7 +268,7 @@ export async function applyRenamePlan(seriesId: number): Promise<ApplyRenameResu
       }
 
       await mkdir(dirname(dst), { recursive: true });
-      await rename(src, dst);
+      await moveFile(src, dst);
       await withWriteLock(async () => {
         await getDb()
           .update(libraryFiles)
@@ -255,5 +288,8 @@ export async function applyRenamePlan(seriesId: number): Promise<ApplyRenameResu
   }
   await updateSeries(seriesId, { rootPath: newDir });
 
+  if ((renamed > 0 || folderMoved) && opts.sync !== false) {
+    await syncAfterLibraryChange([seriesId]);
+  }
   return { renamed, errors };
 }

@@ -23,7 +23,7 @@ export function SettingsSection({ label, description, children }: Props) {
         backgroundColor: t.surface,
         borderWidth: 1,
         borderColor: t.border,
-        borderRadius: 12,
+        borderRadius: 16,
         overflow: 'hidden',
       }}
     >
@@ -58,7 +58,7 @@ export function SettingsSection({ label, description, children }: Props) {
 
   return (
     <View style={{ marginBottom: 24 }}>
-      <Text style={[text.monoSm, { color: t.textMuted, paddingHorizontal: 18, paddingBottom: 8 }]}>
+      <Text style={[text.eyebrow, { color: t.textMuted, paddingHorizontal: 18, paddingBottom: 8 }]}>
         {label}
       </Text>
       <View style={{ marginHorizontal: 14 }}>{card}</View>

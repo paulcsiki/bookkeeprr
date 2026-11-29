@@ -1,0 +1,125 @@
+appId: com.bookkeeprr.app
+# Tablet Library on a REAL tablet-size device (harness --tablet) against the
+# seeded real server: the sticky toolbar (type chips, filter, sort, view, cover
+# size), the fluid grid and the laned list, a long-press menu at the press
+# point, the filter sheet, a group and its crumbs, and series detail as two
+# panes in landscape / one column in portrait. Rotating keeps the screen.
+# Seed: series 2 'Seed Comic', 7 'Seed Manga', group 1 'Seed Group'.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- extendedWaitUntil:
+    visible: { id: 'group-row-1' }
+    timeout: 15000
+- assertVisible: { id: 'library-toolbar' }
+- assertVisible: { id: 'chip-all' }
+- assertVisible: { id: 'library-sort' }
+- assertVisible: { id: 'library-grid' }
+- takeScreenshot: library-land-grid
+
+# --- content type chip filters the grid ---
+- tapOn: { id: 'chip-manga' }
+- extendedWaitUntil:
+    visible: { id: 'grid-card-7' }
+    timeout: 10000
+- assertNotVisible: { id: 'grid-card-2' }
+- tapOn: { id: 'chip-all' }
+
+# --- sort menu (press-point menu under the button) ---
+- tapOn: { id: 'library-sort' }
+- extendedWaitUntil:
+    visible: { id: 'ctx-menu' }
+    timeout: 5000
+- takeScreenshot: library-land-sort
+- tapOn: { id: 'ctx-menu-backdrop' }
+- assertNotVisible: { id: 'ctx-menu' }
+
+# --- filter sheet ---
+- tapOn: { id: 'btn-filter' }
+- extendedWaitUntil:
+    visible: { id: 'filter-sheet' }
+    timeout: 5000
+- assertVisible: { id: 'filter-match-count' }
+- takeScreenshot: library-land-filter
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'sheet-close|sheet-done|sheet-cancel' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - pressKey: back
+- assertNotVisible: { id: 'filter-sheet' }
+
+# --- list view, then back to the grid ---
+- tapOn: { id: 'library-view-list' }
+- extendedWaitUntil:
+    visible: { id: 'library-list-header' }
+    timeout: 5000
+- assertVisible: { id: 'screen-library-list' }
+- takeScreenshot: library-land-list
+- tapOn: { id: 'library-view-grid' }
+- assertVisible: { id: 'screen-library-grid' }
+
+# --- long-press a cover: the series menu opens at the press point ---
+- scrollUntilVisible:
+    element: { id: 'grid-card-7' }
+    centerElement: true
+    timeout: 20000
+- longPressOn: { id: 'grid-card-7' }
+- extendedWaitUntil:
+    visible: { id: 'ctx-menu' }
+    timeout: 5000
+- assertVisible: { id: 'ctx-open' }
+- takeScreenshot: library-land-longpress
+- tapOn: { id: 'ctx-open' }
+
+# --- series detail: two panes in landscape ---
+- extendedWaitUntil:
+    visible: { id: 'series-split' }
+    timeout: 15000
+- assertVisible: { id: 'series-split-left' }
+- assertVisible: { id: 'series-tabs' }
+- assertVisible: { id: 'btn-primary-action' }
+- takeScreenshot: library-land-series
+# Rotate: the same series stays open, as one column.
+- setOrientation: PORTRAIT
+- waitForAnimationToEnd: { timeout: 5000 }
+- assertVisible: { id: 'screen-series-overview' }
+- assertNotVisible: { id: 'series-split-left' }
+- assertVisible: { id: 'series-tabs' }
+- takeScreenshot: library-port-series
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil:
+    visible: { id: 'screen-library-grid' }
+    timeout: 10000
+
+# --- portrait library and a group ---
+- assertVisible: { id: 'library-toolbar' }
+- takeScreenshot: library-port-grid
+- scrollUntilVisible:
+    element: { id: 'group-row-1' }
+    direction: UP
+    timeout: 20000
+- tapOn: { id: 'group-row-1' }
+- extendedWaitUntil:
+    visible: { id: 'group-crumbs|group-back-chip' }
+    timeout: 10000
+- takeScreenshot: library-port-group
+- tapOn: { id: 'group-crumb-root|group-back-chip' }
+- extendedWaitUntil:
+    visible: { id: 'group-row-1' }
+    timeout: 10000
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- assertVisible: { id: 'group-row-1' }

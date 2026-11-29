@@ -2,10 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
 import { expectShape } from '../../helpers/assert-spec';
 import { ErrorResponse } from '@/server/openapi/schemas/common';
-import {
-  ProwlarrSettingsResponse,
-  SettingsOkResponse,
-} from '@/server/openapi/schemas/settings';
+import { ProwlarrSettingsResponse, SettingsOkResponse } from '@/server/openapi/schemas/settings';
 import { prowlarrConnectionSetting } from '@/server/db/settings/prowlarr';
 import { GET, PUT } from '@/app/api/settings/prowlarr/route';
 import { insertUser } from '@/server/db/users';
@@ -58,7 +55,10 @@ describe('GET/PUT /api/settings/prowlarr', () => {
     );
     expect(res.status).toBe(200);
     await expectShape(SettingsOkResponse, res, 'PUT /api/settings/prowlarr');
-    expect(await prowlarrConnectionSetting.get()).toEqual({ url: 'http://new:9696', apiKey: 'newkey' });
+    expect(await prowlarrConnectionSetting.get()).toEqual({
+      url: 'http://new:9696',
+      apiKey: 'newkey',
+    });
   });
 
   it('PUT with blank apiKey retains existing key but updates url', async () => {
@@ -72,7 +72,10 @@ describe('GET/PUT /api/settings/prowlarr', () => {
       }),
     );
     expect(res.status).toBe(200);
-    expect(await prowlarrConnectionSetting.get()).toEqual({ url: 'http://updated:9696', apiKey: 'keep-me' });
+    expect(await prowlarrConnectionSetting.get()).toEqual({
+      url: 'http://updated:9696',
+      apiKey: 'keep-me',
+    });
   });
 
   it('PUT with masked apiKey (****) retains existing key', async () => {
@@ -86,7 +89,10 @@ describe('GET/PUT /api/settings/prowlarr', () => {
       }),
     );
     expect(res.status).toBe(200);
-    expect(await prowlarrConnectionSetting.get()).toEqual({ url: 'http://updated:9696', apiKey: 'keep-me' });
+    expect(await prowlarrConnectionSetting.get()).toEqual({
+      url: 'http://updated:9696',
+      apiKey: 'keep-me',
+    });
   });
 
   it('PUT 400 on bad shape', async () => {

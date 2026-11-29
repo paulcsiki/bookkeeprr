@@ -1,58 +1,115 @@
-import { useEffect, useState } from 'react';
-import { View, Text, ScrollView, Pressable } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import { ArrowLeft, ChevronDown } from 'lucide-react-native';
-import { ScreenContainer } from '@/components/ScreenContainer';
-import { BottomSheet } from '@/components/BottomSheet';
-import { InlineAlert } from '@/components/InlineAlert';
+import { Check, ChevronDown, RefreshCw, ScrollText, Share2 } from 'lucide-react-native';
+import {
+  BarIconButton,
+  Banner,
+  Lead,
+  AdaptiveSheet,
+  OfflineBanner,
+  PANE_GUTTER,
+  SCREEN_GUTTER,
+  Screen,
+  useBottomClearance,
+  usePane,
+} from '@/components/kit';
 import { useTokens } from '@/theme/ThemeProvider';
-import { text } from '@/theme/typography';
+import { fonts, text } from '@/theme/typography';
 import { useLayout } from '@/responsive/useLayout';
 import { SplitView } from '@/responsive/SplitView';
 import { useMe, useLogFiles } from '@/api/hooks';
 import type { LogFileInfo } from '@/api/schemas';
 import { LogTailViewer } from '@/features/settings/logs/LogTailViewer';
-import { useIsOnline } from '@/features/system/online';
+import { dayLabel, sizeLabel } from '@/features/settings/server/format';
 import { SettingsOfflineState } from '@/features/settings/SettingsOfflineState';
+import { useIsOnline } from '@/features/system/online';
 
-const TRANSPARENT = 'transparent';
-
-function FileButton({
+function FileRow({
   file,
   active,
+  last,
   onPress,
 }: {
   file: LogFileInfo;
   active: boolean;
+  last?: boolean;
   onPress: () => void;
 }) {
   const t = useTokens();
   return (
     <Pressable
       testID={`log-file-${file.name}`}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
       onPress={onPress}
-      style={{
-        paddingHorizontal: 12,
-        paddingVertical: 10,
-        borderRadius: 10,
-        backgroundColor: active ? t.surfaceMuted : TRANSPARENT,
-        borderWidth: 1,
-        borderColor: active ? t.primary : t.border,
-        gap: 2,
-      }}
+      style={({ pressed }) => ({
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        minHeight: 56,
+        paddingHorizontal: 16,
+        borderBottomWidth: last ? 0 : 1,
+        borderBottomColor: t.border,
+        backgroundColor: pressed ? t.hover : 'transparent',
+      })}
     >
-      <Text style={[text.mono, { color: t.text }]} numberOfLines={1}>
-        {file.name}
-      </Text>
-      <Text style={[text.monoSm, { color: t.textMuted }]}>{file.sizeBytes} B</Text>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text
+          numberOfLines={1}
+          style={{ fontFamily: fonts.mono.regular, fontSize: 13, color: t.text }}
+        >
+          {file.name}
+        </Text>
+        <Text style={{ fontFamily: fonts.mono.regular, fontSize: 11, color: t.textMuted }}>
+          {`${sizeLabel(file.sizeBytes)} · ${dayLabel(file.mtime)}`}
+        </Text>
+      </View>
+      {active ? <Check size={16} color={t.primary} /> : null}
     </Pressable>
   );
 }
 
+/** The files list as a grouped card (sheet and tablet rail). */
+function FileList({
+  files,
+  selected,
+  onPick,
+}: {
+  files: LogFileInfo[];
+  selected: string | null;
+  onPick: (name: string) => void;
+}) {
+  const t = useTokens();
+  return (
+    <View
+      style={{
+        borderRadius: 16,
+        backgroundColor: t.elevated,
+        overflow: 'hidden',
+      }}
+    >
+      {files.map((f, i) => (
+        <FileRow
+          key={f.name}
+          file={f}
+          active={selected === f.name}
+          last={i === files.length - 1}
+          onPress={() => onPick(f.name)}
+        />
+      ))}
+    </View>
+  );
+}
+
 export default function Logs() {
+  const listBottom = useBottomClearance(24);
   const t = useTokens();
   const navigation = useNavigation();
   const layout = useLayout();
+  // A page in the tablet Settings pane is one full-height panel (file picker
+  // sheet + viewer); the file list beside the viewer is for a full-screen page.
+  const pane = usePane();
   const me = useMe();
   const isAdmin = me.data?.role === 'admin';
   const online = useIsOnline();
@@ -62,6 +119,10 @@ export default function Logs() {
 
   const [selected, setSelected] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const shareRef = useRef<(() => void) | null>(null);
+  const setShare = useCallback((fn: () => void) => {
+    shareRef.current = fn;
+  }, []);
 
   // Auto-select the newest file (highest mtime) once the list loads.
   useEffect(() => {
@@ -70,138 +131,160 @@ export default function Logs() {
     if (newest) setSelected(newest.name);
   }, [list, selected]);
 
-  const header = (
-    <View
-      style={{ flexDirection: 'row', alignItems: 'center', paddingTop: 16, paddingBottom: 12, gap: 10 }}
-    >
-      <Pressable testID="btn-back-logs" onPress={() => navigation.goBack()} hitSlop={8}>
-        <ArrowLeft size={22} color={t.text} strokeWidth={1.75} />
-      </Pressable>
-      <Text style={[text.displayMd, { flex: 1, color: t.text }]}>Logs</Text>
-    </View>
-  );
+  const gutter = pane?.kind === 'pane' ? PANE_GUTTER : layout.isTablet ? 28 : SCREEN_GUTTER;
+  const common = {
+    testID: 'screen-logs',
+    title: 'Logs',
+    back: { label: 'Settings', onPress: () => navigation.goBack() },
+  } as const;
 
   if (me.data !== undefined && !isAdmin) {
     return (
-      <ScreenContainer testID="screen-logs">
-        {header}
-        <View style={{ paddingHorizontal: 4, paddingTop: 8 }}>
-          <InlineAlert
-            tone="info"
-            body="Logs require an administrator account."
-            testID="logs-readonly-note"
-          />
-        </View>
-      </ScreenContainer>
+      <Screen {...common}>
+        <Banner tone="info" testID="logs-readonly-note">
+          Logs require an administrator account.
+        </Banner>
+      </Screen>
     );
   }
 
   if (!online && files.data === undefined) {
     return (
-      <ScreenContainer testID="screen-logs">
-        {header}
+      <Screen {...common} banner={<OfflineBanner message="Logs open again when you reconnect." />}>
         <SettingsOfflineState />
-      </ScreenContainer>
+      </Screen>
     );
   }
 
-  const fileList = (
-    <ScrollView contentContainerStyle={{ gap: 8, paddingBottom: 24 }}>
-      {files.isLoading ? (
-        <Text style={[text.bodySm, { color: t.textMuted, padding: 24, textAlign: 'center' }]}>
-          Loading…
-        </Text>
-      ) : list.length === 0 ? (
-        <Text style={[text.bodySm, { color: t.textMuted, padding: 24, textAlign: 'center' }]}>
-          No log files.
-        </Text>
-      ) : (
-        list.map((f) => (
-          <FileButton
-            key={f.name}
-            file={f}
-            active={selected === f.name}
-            onPress={() => setSelected(f.name)}
-          />
-        ))
-      )}
-    </ScrollView>
-  );
-
+  const selectedFile = list.find((f) => f.name === selected) ?? null;
   const viewer = selected ? (
-    <LogTailViewer name={selected} />
+    <LogTailViewer name={selected} onShareRef={setShare} />
   ) : (
     <View style={{ flex: 1, justifyContent: 'center' }}>
       <Text style={[text.bodySm, { color: t.textMuted, textAlign: 'center' }]}>
-        Select a log file.
+        {files.isLoading
+          ? 'Loading…'
+          : files.isError
+            ? "Couldn't load the log files."
+            : 'No log files.'}
       </Text>
     </View>
   );
 
-  if (layout.isLandscape) {
+  const share = selected ? (
+    <BarIconButton
+      testID="log-share"
+      icon={Share2}
+      label="Share log"
+      onPress={() => shareRef.current?.()}
+    />
+  ) : undefined;
+
+  const lead = (
+    <Lead>
+      What the server is doing. A new file starts each day; old ones are removed after 7 days.
+    </Lead>
+  );
+
+  if (layout.twoPane && pane?.kind !== 'pane') {
     return (
-      <ScreenContainer testID="screen-logs">
-        {header}
-        <SplitView testID="logs-split" left={fileList} right={viewer} />
-      </ScreenContainer>
+      <Screen {...common} scroll={false} header={lead} actions={share}>
+        <SplitView
+          testID="logs-split"
+          left={
+            <ScrollView
+              testID="logs-list-scroll"
+              contentContainerStyle={{ paddingHorizontal: gutter, paddingBottom: listBottom }}
+            >
+              {list.length === 0 ? (
+                <Text
+                  style={[text.bodySm, { color: t.textMuted, padding: 24, textAlign: 'center' }]}
+                >
+                  {files.isLoading ? 'Loading…' : 'No log files.'}
+                </Text>
+              ) : (
+                <FileList files={list} selected={selected} onPick={setSelected} />
+              )}
+            </ScrollView>
+          }
+          right={<View style={{ flex: 1, paddingHorizontal: gutter }}>{viewer}</View>}
+        />
+      </Screen>
     );
   }
 
-  // Portrait: a dropdown (trigger + bottom-sheet picker) replaces the inline
-  // file list so the log entries get the full remaining height.
-  const selectedFile = list.find((f) => f.name === selected) ?? null;
+  const refresh = (
+    <Pressable
+      testID="log-files-refresh"
+      accessibilityRole="button"
+      accessibilityLabel="Refresh"
+      onPress={() => void files.refetch()}
+      style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}
+    >
+      <RefreshCw size={16} color={t.textMuted} />
+    </Pressable>
+  );
 
+  // Portrait: a picker (trigger + sheet) replaces the inline file list so the
+  // log panel gets the full remaining height.
   return (
-    <ScreenContainer testID="screen-logs">
-      {header}
-      <Pressable
-        testID="log-file-picker"
-        onPress={() => setPickerOpen(true)}
-        disabled={list.length === 0}
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 10,
-          paddingHorizontal: 12,
-          paddingVertical: 10,
-          borderRadius: 10,
-          borderWidth: 1,
-          borderColor: t.border,
-          backgroundColor: t.surfaceMuted,
-          marginBottom: 10,
-        }}
-      >
-        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <Text style={[text.mono, { color: t.text }]} numberOfLines={1}>
-            {files.isLoading
-              ? 'Loading…'
-              : (selectedFile?.name ?? (list.length === 0 ? 'No log files' : 'Select a log file'))}
-          </Text>
-          {selectedFile ? (
-            <Text style={[text.monoSm, { color: t.textMuted }]}>{selectedFile.sizeBytes} B</Text>
-          ) : null}
+    <>
+      <Screen {...common} scroll={false} header={lead} actions={share}>
+        <View style={{ flex: 1, paddingHorizontal: gutter }}>
+          <Pressable
+            testID="log-file-picker"
+            accessibilityRole="button"
+            accessibilityLabel="Log file"
+            onPress={() => setPickerOpen(true)}
+            disabled={list.length === 0}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+              height: 48,
+              paddingHorizontal: 14,
+              marginBottom: 10,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: t.border,
+              backgroundColor: t.surface,
+            }}
+          >
+            <ScrollText size={16} color={t.textMuted} />
+            <Text
+              numberOfLines={1}
+              style={{ flex: 1, fontFamily: fonts.mono.regular, fontSize: 13.5, color: t.text }}
+            >
+              {files.isLoading
+                ? 'Loading…'
+                : (selectedFile?.name ??
+                  (list.length === 0 ? 'No log files' : 'Select a log file'))}
+            </Text>
+            <ChevronDown size={16} color={t.textMuted} />
+          </Pressable>
+          <View style={{ flex: 1 }}>{viewer}</View>
         </View>
-        <ChevronDown size={16} color={t.textMuted} strokeWidth={1.75} />
-      </Pressable>
-      <View style={{ flex: 1 }}>{viewer}</View>
-
-      {pickerOpen ? (
-        <BottomSheet testID="log-file-sheet" onDismiss={() => setPickerOpen(false)}>
-          <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ gap: 8 }}>
-            {list.map((f) => (
-              <FileButton
-                key={f.name}
-                file={f}
-                active={selected === f.name}
-                onPress={() => {
-                  setSelected(f.name);
-                  setPickerOpen(false);
-                }}
-              />
-            ))}
-          </ScrollView>
-        </BottomSheet>
-      ) : null}
-    </ScreenContainer>
+      </Screen>
+      <AdaptiveSheet
+        testID="log-file-sheet"
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        label="Log files"
+        title="Log files"
+        extra={refresh}
+      >
+        <View style={{ paddingHorizontal: 20, paddingBottom: 20 }}>
+          {layout.isTablet ? <View style={{ alignItems: 'flex-end' }}>{refresh}</View> : null}
+          <FileList
+            files={list}
+            selected={selected}
+            onPick={(name) => {
+              setSelected(name);
+              setPickerOpen(false);
+            }}
+          />
+        </View>
+      </AdaptiveSheet>
+    </>
   );
 }

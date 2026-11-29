@@ -1,8 +1,4 @@
-import {
-  __resetBlobUtil,
-  __setDirContents,
-  __setFileSize,
-} from '../../mocks/blob-util';
+import { __resetBlobUtil, __setDirContents, __setFileSize } from '../../mocks/blob-util';
 import ReactNativeBlobUtil from 'react-native-blob-util';
 import {
   enumerateOfflineReadables,
@@ -20,6 +16,30 @@ describe('enumerateOfflineReadables', () => {
     __setDirContents(ROOT, []);
     const results = await enumerateOfflineReadables();
     expect(results).toEqual([]);
+  });
+
+  it('never lists the _runtime folder; an EPUB sizes as its listed total plus cover', async () => {
+    __setDirContents(ROOT, ['_runtime', 'page_file_7']);
+    const blobUtil = ReactNativeBlobUtil.fs as unknown as { readFile: jest.Mock };
+    blobUtil.readFile.mockImplementation(async (path: string) => {
+      if (path === `${ROOT}/_runtime/offline.json`)
+        return JSON.stringify({ type: 'pdf', localPaths: [] });
+      if (path === `${ROOT}/page_file_7/offline.json`) {
+        return JSON.stringify({
+          type: 'epub',
+          localPaths: ['reader/page_file_7/epub'],
+          entryCount: 4,
+          totalBytes: 9000,
+          coverPath: 'reader/page_file_7/cover.img',
+        });
+      }
+      return '';
+    });
+    __setFileSize(`${ROOT}/page_file_7/epub`, 4096); // a directory: not counted
+    __setFileSize(`${ROOT}/page_file_7/cover.img`, 1000);
+    const results = await enumerateOfflineReadables();
+    expect(results.map((r) => r.readableKey)).toEqual(['page_file_7']);
+    expect(results[0]!.bytes).toBe(10_000);
   });
 
   it('skips entries that have no valid sidecar JSON', async () => {

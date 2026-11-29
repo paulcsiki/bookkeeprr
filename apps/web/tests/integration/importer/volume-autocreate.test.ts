@@ -198,7 +198,8 @@ async function setupImport(opts: {
   });
   const downloadId = await insertDownload({
     releaseId,
-    qbtHash: 'c'.repeat(40),
+    client: 'qbittorrent',
+    clientRef: 'c'.repeat(40),
     status: 'completed',
   });
   return { seriesId, downloadId };
@@ -249,7 +250,14 @@ describe('importer volume auto-create', () => {
     // author is null → empty string → double-slash collapsed → groups prefix series dir directly.
     // volume template '{series_title} - v{volume:00} [{group}].{ext}', group null → brackets collapsed.
     expect(result.imported[0]!.path).toBe(
-      join(mediaDir, 'books', 'Engineering', 'Architecture', 'Solo Leveling Light Novel', 'Solo Leveling - v03.epub'),
+      join(
+        mediaDir,
+        'books',
+        'Engineering',
+        'Architecture',
+        'Solo Leveling Light Novel',
+        'Solo Leveling - v03.epub',
+      ),
     );
   });
 

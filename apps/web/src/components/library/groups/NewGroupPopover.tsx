@@ -23,7 +23,7 @@ type Props = {
  * "New group" control-bar button + anchored popover (context line, name
  * input, Cancel/Create). One instance is rendered in the library control bar;
  * the folder-card "New subgroup" menu item re-opens it with that group as the
- * parent. Design: docs/design/bookkeeprr-design-system.html ~2556-2570.
+ * parent.
  */
 export function NewGroupPopover({
   groups,

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  bookkeeprr connects to a server the user hosts. Plain http is allowed here
+  because Android cannot express IP ranges; the app itself refuses http to any
+  host outside the home network before sending a request (private, loopback,
+  link-local and CGNAT/tailnet addresses, and .local/.lan/.home.arpa/
+  .internal/.ts.net names only). See docs/auth-flow.md, "Plain http".
+-->
+<network-security-config>
+  <base-config cleartextTrafficPermitted="true">
+    <trust-anchors>
+      <certificates src="system" />
+      <certificates src="user" />
+    </trust-anchors>
+  </base-config>
+</network-security-config>

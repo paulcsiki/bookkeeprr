@@ -1,6 +1,8 @@
 import { listUsers } from './users';
 import { getPeriodStats, type StatsPeriod } from './reading-stats-agg';
 import { utcDayString } from './reading-stats-util';
+import { publicMemberName } from '@/lib/member-name';
+import { avatarUrlFor } from '@/lib/avatar-url';
 
 /**
  * Multi-user (household) aggregation for the dashboard's social widgets. These
@@ -21,10 +23,6 @@ export type LeaderboardEntry = {
   /** The metric value: minutes for 'time', books for 'books', days for 'streak'. */
   value: number;
 };
-
-function avatarUrlFor(userId: number, avatarPath: string | null): string | null {
-  return avatarPath != null ? `/api/auth/me/avatar/${userId}` : null;
-}
 
 function metricValue(
   stats: { minutes: number; booksFinished: number; streakDays: number },
@@ -56,8 +54,8 @@ export async function getLeaderboard(
       const stats = await getPeriodStats(u.id, period, today);
       return {
         userId: u.id,
-        displayName: u.displayName ?? u.username,
-        avatarUrl: avatarUrlFor(u.id, u.avatarPath),
+        displayName: publicMemberName(u),
+        avatarUrl: avatarUrlFor(u),
         role: u.role,
         value: metricValue(stats, metric),
       } satisfies LeaderboardEntry;
@@ -85,9 +83,7 @@ export async function getServerTotals(
   today: string = utcDayString(new Date()),
 ): Promise<ServerTotals> {
   const users = await listUsers();
-  const perUser = await Promise.all(
-    users.map((u) => getPeriodStats(u.id, period, today)),
-  );
+  const perUser = await Promise.all(users.map((u) => getPeriodStats(u.id, period, today)));
   let minutes = 0;
   let booksFinished = 0;
   let units = 0;

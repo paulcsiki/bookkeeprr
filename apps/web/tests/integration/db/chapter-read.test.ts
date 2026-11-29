@@ -54,7 +54,9 @@ it('listReadChapterIds is scoped to the user', async () => {
 
 it('listReadChapterIds is scoped to the series', async () => {
   // A second series with its own chapter.
-  const otherSeriesId = await (await import('@/server/db/series')).insertSeries({
+  const otherSeriesId = await (
+    await import('@/server/db/series')
+  ).insertSeries({
     anilistId: 999,
     status: 'releasing',
     rootPath: '/media/comics/Other',

@@ -5,9 +5,7 @@ import { PageHeader } from '@/components/shell/PageHeader';
 
 describe('PageHeader', () => {
   it('renders the lede as its own row below the title', () => {
-    const { container } = render(
-      <PageHeader title="My page" subtitle="Some lede text" />,
-    );
+    const { container } = render(<PageHeader title="My page" subtitle="Some lede text" />);
     const lede = screen.getByText('Some lede text');
     // The lede must NOT share its flex parent with the title — it's
     // a dedicated row below.

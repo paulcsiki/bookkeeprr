@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/auth/AuthContext';
 import { createApiClient } from '@/api/client';
 import { DashboardResponse } from '@/api/schemas';
@@ -11,6 +11,9 @@ export function useDashboard(range: DashboardRange = 'week') {
   return useQuery({
     enabled: state.status === 'authenticated',
     queryKey: ['dashboard', range],
+    // Switching the stats period keeps the previous numbers on screen until
+    // the new range arrives (no skeleton flash).
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       if (state.status !== 'authenticated') throw new Error('unauthenticated');
       const client = createApiClient(state.creds, { onAuthFail: () => signOut() });

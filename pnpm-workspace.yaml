@@ -1,3 +1,53 @@
 packages:
   - 'apps/*'
   - 'packages/*'
+
+# pnpm 11+ reads settings only from this file (.npmrc is auth/registry only,
+# and the package.json "pnpm" field is ignored). Keys must be camelCase:
+# pnpm 12 rejects unrecognised keys.
+
+autoInstallPeers: true
+strictPeerDependencies: false
+preferFrozenLockfile: true
+shamefullyHoist: false
+
+# Repo-local pnpm content store. Default ~/.local/share/pnpm/store puts the
+# content outside GitLab CI's cache:paths root, so every job logged
+# "WARNING: .pnpm-store: no matching files" and silently re-downloaded the
+# full dep tree every run. Pinning it here makes the per-job cache actually
+# round-trip across pipelines.
+storeDir: .pnpm-store
+
+# apps/web/Dockerfile runs `pnpm deploy`, which needs this since pnpm 10.
+injectWorkspacePackages: true
+
+overrides:
+  'postcss@<8.5.10': '>=8.5.10'
+  'esbuild@<0.25.0': '>=0.25.0'
+  jest-environment-node: latest
+  jest-mock: latest
+  jest-runtime: latest
+  '@jest/globals': latest
+  '@jest/types': latest
+  react-test-renderer: 19.2.3
+  'uuid@<11.1.1': ^11.1.1
+
+patchedDependencies:
+  '@react-navigation/bottom-tabs@7.21.0': patches/@react-navigation__bottom-tabs@7.21.0.patch
+  react-native-track-player@4.1.2: patches/react-native-track-player@4.1.2.patch
+minimumReleaseAgeExclude:
+  - ws@6.2.7 || 7.5.14
+  - prettier@3.10.1
+
+# Dependency install scripts are blocked unless listed here (pnpm 11+ fails the
+# install on any unlisted package that has one). Allow only what genuinely
+# needs a script; deny the rest explicitly so the decision is on record.
+allowBuilds:
+  better-sqlite3: true # native addon: prebuild-install, else node-gyp
+  esbuild: true # verifies / installs the platform binary
+  '@firebase/util': false # only acts when FIREBASE_WEBAPP_CONFIG is set; ships a default
+  '@parcel/watcher': false # no-op unless building from source; prebuilt via optional deps
+  '@scarf/scarf': false # install telemetry
+  msw: false # copies a service-worker file; mobile tests do not use it
+  protobufjs: false # version-check notice only
+  react-native-inappbrowser-reborn: false # opencollective banner

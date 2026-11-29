@@ -1,7 +1,20 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type * as NodeCrypto from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedDb, type SeedHandle } from '../../integration/helpers/seed';
 import { apiKeySetting } from '@/server/db/settings/api-key';
-import { validateApiKey, readarrError } from '@/server/readarr/auth';
+import { apiKeyMatches, validateApiKey, readarrError } from '@/server/readarr/auth';
+
+const crypto = vi.hoisted(() => ({ calls: 0 }));
+vi.mock('node:crypto', async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeCrypto>();
+  return {
+    ...actual,
+    timingSafeEqual: (a: NodeJS.ArrayBufferView, b: NodeJS.ArrayBufferView) => {
+      crypto.calls++;
+      return actual.timingSafeEqual(a, b);
+    },
+  };
+});
 
 let h: SeedHandle;
 beforeEach(async () => {
@@ -31,6 +44,24 @@ describe('validateApiKey', () => {
     await apiKeySetting.set({ key: 'secret-key', createdAt: '2026-05-24T00:00:00Z' });
     const req = new Request('http://x/api/series', { headers: { 'x-api-key': 'wrong' } });
     expect(await validateApiKey(req)).toBe('unauthorized');
+  });
+});
+
+describe('apiKeyMatches', () => {
+  it('matches only the exact key, in constant time (timingSafeEqual)', () => {
+    crypto.calls = 0;
+    expect(apiKeyMatches('secret-key', 'secret-key')).toBe(true);
+    expect(apiKeyMatches('secret-kez', 'secret-key')).toBe(false);
+    // Different lengths still go through the constant-time compare.
+    expect(apiKeyMatches('secret-key ', 'secret-key')).toBe(false);
+    expect(apiKeyMatches('s', 'secret-key')).toBe(false);
+    expect(crypto.calls).toBe(4);
+  });
+
+  it('never matches a missing or empty header, or an empty stored key', () => {
+    expect(apiKeyMatches(null, 'secret-key')).toBe(false);
+    expect(apiKeyMatches('', 'secret-key')).toBe(false);
+    expect(apiKeyMatches('', '')).toBe(false);
   });
 });
 

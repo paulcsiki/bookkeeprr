@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { seedDb, type SeedHandle } from '../helpers/seed';
+import { adminCookie } from '../../helpers/auth';
 import { listJobsByKind } from '@/server/db/jobs';
 import { createGroup } from '@/server/db/library-groups';
 import { POST } from '@/app/api/scan/route';
@@ -11,15 +12,17 @@ import { ErrorResponse } from '@/server/openapi/schemas/common';
 import { JobConflictResponse, JobEnqueuedResponse } from '@/server/openapi/schemas/jobs';
 
 let h: SeedHandle;
+let admin: string;
 beforeEach(async () => {
   h = await seedDb();
+  admin = await adminCookie();
 });
 afterEach(() => h.cleanup());
 
 function req(body: unknown): Request {
   return new Request('http://x/api/scan', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', cookie: admin },
     body: JSON.stringify(body),
   });
 }

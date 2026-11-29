@@ -7,6 +7,9 @@ import { listVolumesBySeries, insertVolume } from '@/server/db/volumes';
 import { getDb } from '@/server/db/client';
 import { series as seriesTable } from '@/server/db/schema';
 import { eq } from 'drizzle-orm';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 let h: SeedHandle;
 
@@ -274,7 +277,7 @@ describe('adoptImportRows — light_novel', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('adoptImportRows — per-row error resilience', () => {
-  it('skips a manga row (unsupported) without aborting the batch; valid rows still adopt', async () => {
+  it('skips a manga row matched to a book provider without aborting the batch; valid rows still adopt', async () => {
     const mangaRow: AdoptRow = {
       item: {
         path: '/manga/Berserk',
@@ -323,7 +326,7 @@ describe('adoptImportRows — per-row error resilience', () => {
     // manga row is skipped
     expect(result.skipped).toHaveLength(1);
     expect(result.skipped[0]!.path).toBe('/manga/Berserk');
-    expect(result.skipped[0]!.reason).toMatch(/unsupported/i);
+    expect(result.skipped[0]!.reason).toMatch(/needs an AniList or ComicVine match/);
 
     // ebook row still adopts
     expect(result.imported).toBe(1);
@@ -340,5 +343,116 @@ describe('adoptImportRows — per-row error resilience', () => {
     // manga series must NOT have been created
     const allSeries = await getDb().select().from(seriesTable);
     expect(allSeries.every((s) => s.contentType !== 'manga')).toBe(true);
+  });
+});
+
+describe('adoptImportRows - manga folder into an existing series', () => {
+  it('links each file to its own parsed volume and records its own size', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bk-adopt-'));
+    try {
+      const v08 = join(dir, 'v08.cbz');
+      const v09 = join(dir, 'Solo Leveling v09.cbz');
+      writeFileSync(v08, Buffer.alloc(3));
+      writeFileSync(v09, Buffer.alloc(5));
+      const seriesId = await insertSeries({
+        contentType: 'manga',
+        titleEnglish: 'Solo Leveling',
+        status: 'releasing',
+        rootPath: dir,
+        qualityProfileId: h.qpId,
+        granularity: 'volume',
+        monitoring: 'all',
+      });
+      await insertVolume({ seriesId, number: 1 });
+
+      const result = await adoptImportRows([
+        {
+          item: {
+            path: dir,
+            detectedTitle: 'Solo Leveling',
+            contentType: 'manga',
+            files: [v08, v09],
+            sizeBytes: 8,
+          },
+          match: null,
+          existingSeries: { seriesId, title: 'Solo Leveling', contentType: 'manga', volume: 1 },
+          monitor: true,
+          qualityProfileId: h.qpId,
+        },
+      ]);
+      expect(result.imported).toBe(2);
+
+      const vols = await listVolumesBySeries(seriesId);
+      const byNumber = new Map(vols.map((v) => [v.number, v.id]));
+      const files = await listLibraryFilesBySeries(seriesId);
+      const f08 = files.find((f) => f.path === v08)!;
+      const f09 = files.find((f) => f.path === v09)!;
+      expect(f08.volumeId).toBe(byNumber.get(8));
+      expect(f09.volumeId).toBe(byNumber.get(9));
+      expect(f08.sizeBytes).toBe(3);
+      expect(f09.sizeBytes).toBe(5);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('adoptImportRows - outside file into a series with files in the library', () => {
+  it('keeps the series folder (never "/") and leaves the adopted file readable', async () => {
+    const { resolveLibraryFilePath } = await import('@/server/reader/path-safety');
+    const { mkdirSync } = await import('node:fs');
+    const media = mkdtempSync(join(tmpdir(), 'bk-adopt-media-'));
+    const elsewhere = mkdtempSync(join(tmpdir(), 'bk-adopt-else-'));
+    const prevRoot = process.env.BOOKKEEPRR_MEDIA_ROOT;
+    process.env.BOOKKEEPRR_MEDIA_ROOT = media;
+    try {
+      const dir = join(media, 'ebooks', 'Author', 'Overlord');
+      mkdirSync(dir, { recursive: true });
+      const inside = join(dir, 'Overlord v01.epub');
+      writeFileSync(inside, 'x');
+      const seriesId = await insertSeries({
+        contentType: 'light_novel',
+        titleEnglish: 'Overlord',
+        status: 'releasing',
+        rootPath: dir,
+        qualityProfileId: h.qpId,
+        granularity: 'volume',
+        monitoring: 'all',
+      });
+      const vol = await insertVolume({ seriesId, number: 1 });
+      const { insertLibraryFile } = await import('@/server/db/library-files');
+      await insertLibraryFile({ seriesId, volumeId: vol, path: inside, sizeBytes: 1 });
+
+      const old = join(elsewhere, 'old');
+      mkdirSync(old);
+      const outside = join(old, 'Overlord v02.epub');
+      writeFileSync(outside, 'x');
+      const result = await adoptImportRows([
+        {
+          item: {
+            path: outside,
+            detectedTitle: 'Overlord v02',
+            contentType: 'light_novel',
+            files: [outside],
+            sizeBytes: 1,
+          },
+          match: null,
+          existingSeries: { seriesId, title: 'Overlord', contentType: 'light_novel', volume: 2 },
+          monitor: false,
+          qualityProfileId: h.qpId,
+        },
+      ]);
+      expect(result.imported).toBe(1);
+      const s = await getSeries(seriesId);
+      expect(s?.rootPath).toBe(dir);
+      const files = await listLibraryFilesBySeries(seriesId);
+      const adopted = files.find((f) => f.path === outside)!;
+      expect((await resolveLibraryFilePath(adopted.id)).ok).toBe(true);
+    } finally {
+      if (prevRoot === undefined) delete process.env.BOOKKEEPRR_MEDIA_ROOT;
+      else process.env.BOOKKEEPRR_MEDIA_ROOT = prevRoot;
+      rmSync(media, { recursive: true, force: true });
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
   });
 });

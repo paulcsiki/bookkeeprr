@@ -140,7 +140,8 @@ describe('IndexersResponse', () => {
           name: 'nyaa.si',
           baseUrl: 'https://nyaa.si',
           enabled: true,
-          configJson: '{"kind":"nyaa","queryTemplate":"{title}","contentTypes":[],"categoryByContentType":{},"pollIntervalSeconds":900}',
+          configJson:
+            '{"kind":"nyaa","queryTemplate":"{title}","contentTypes":[],"categoryByContentType":{},"pollIntervalSeconds":900}',
           lastRssAt: null,
           lastSearchAt: null,
         },

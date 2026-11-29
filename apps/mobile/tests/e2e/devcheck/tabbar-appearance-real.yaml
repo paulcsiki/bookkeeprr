@@ -1,0 +1,111 @@
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn: { id: 'btn-update-dismiss', optional: true }
+- extendedWaitUntil: { visible: { id: 'screen-library-grid' }, timeout: 30000 }
+# --- in-app mode: system ---
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil: { visible: { id: 'screen-settings' }, timeout: 10000 }
+- scrollUntilVisible: { element: { id: 'row-appearance' }, direction: UP, centerElement: true }
+- tapOn: { id: 'row-appearance' }
+- extendedWaitUntil: { visible: { id: 'screen-appearance' }, timeout: 10000 }
+- tapOn: { id: 'mode-system' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- tapOn: { id: 'back-button' }
+- waitForAnimationToEnd: { timeout: 2000 }
+- tapOn:
+    id: 'tab-home'
+    repeat: 2
+- extendedWaitUntil: { visible: { id: 'screen-home' }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: ap-system-home
+- tapOn:
+    id: 'tab-library'
+    repeat: 2
+- extendedWaitUntil: { visible: { id: 'screen-library-grid' }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: ap-system-library
+- tapOn:
+    id: 'tab-discover'
+    repeat: 2
+- extendedWaitUntil: { visible: { id: 'screen-discover' }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: ap-system-discover
+- tapOn:
+    id: 'tab-settings'
+    repeat: 2
+- extendedWaitUntil: { visible: { id: 'screen-settings' }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: ap-system-settings
+# --- in-app mode: light ---
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil: { visible: { id: 'screen-settings' }, timeout: 10000 }
+- scrollUntilVisible: { element: { id: 'row-appearance' }, direction: UP, centerElement: true }
+- tapOn: { id: 'row-appearance' }
+- extendedWaitUntil: { visible: { id: 'screen-appearance' }, timeout: 10000 }
+- tapOn: { id: 'mode-light' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- tapOn: { id: 'back-button' }
+- waitForAnimationToEnd: { timeout: 2000 }
+- tapOn:
+    id: 'tab-home'
+    repeat: 2
+- extendedWaitUntil: { visible: { id: 'screen-home' }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: ap-light-home
+- tapOn:
+    id: 'tab-library'
+    repeat: 2
+- extendedWaitUntil: { visible: { id: 'screen-library-grid' }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: ap-light-library
+- tapOn:
+    id: 'tab-discover'
+    repeat: 2
+- extendedWaitUntil: { visible: { id: 'screen-discover' }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: ap-light-discover
+- tapOn:
+    id: 'tab-settings'
+    repeat: 2
+- extendedWaitUntil: { visible: { id: 'screen-settings' }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: ap-light-settings
+# --- in-app mode: dark ---
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil: { visible: { id: 'screen-settings' }, timeout: 10000 }
+- scrollUntilVisible: { element: { id: 'row-appearance' }, direction: UP, centerElement: true }
+- tapOn: { id: 'row-appearance' }
+- extendedWaitUntil: { visible: { id: 'screen-appearance' }, timeout: 10000 }
+- tapOn: { id: 'mode-dark' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- tapOn: { id: 'back-button' }
+- waitForAnimationToEnd: { timeout: 2000 }
+- tapOn:
+    id: 'tab-home'
+    repeat: 2
+- extendedWaitUntil: { visible: { id: 'screen-home' }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: ap-dark-home
+- tapOn:
+    id: 'tab-library'
+    repeat: 2
+- extendedWaitUntil: { visible: { id: 'screen-library-grid' }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: ap-dark-library
+- tapOn:
+    id: 'tab-discover'
+    repeat: 2
+- extendedWaitUntil: { visible: { id: 'screen-discover' }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: ap-dark-discover
+- tapOn:
+    id: 'tab-settings'
+    repeat: 2
+- extendedWaitUntil: { visible: { id: 'screen-settings' }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: ap-dark-settings

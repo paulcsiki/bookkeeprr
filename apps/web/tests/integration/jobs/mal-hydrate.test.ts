@@ -78,7 +78,13 @@ describe('mal_hydrate job', () => {
     const seriesId = await newMalSeries(4242);
     vi.spyOn(mal, 'getMangaMal').mockResolvedValue(
       detail({
-        titles: { main: 'Berserk', en: null, ja: 'ベルセルク', synonyms: [], all: ['Berserk', 'ベルセルク'] },
+        titles: {
+          main: 'Berserk',
+          en: null,
+          ja: 'ベルセルク',
+          synonyms: [],
+          all: ['Berserk', 'ベルセルク'],
+        },
       }),
     );
 

@@ -19,7 +19,7 @@ jest.mock('@/auth/token-store', () => ({
 }));
 it('renders users from MSW', async () => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  await render(
     <ThemeProvider>
       <AuthProvider>
         <QueryClientProvider client={qc}>

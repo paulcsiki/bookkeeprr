@@ -61,6 +61,13 @@ describe('comicvine_hydrate', () => {
 
     const series = await getSeries(comicSeriesId);
     expect(series?.totalChapters).toBe(8);
+
+    // Release dates for the calendar: the store date when ComicVine has one,
+    // else the cover date; none when neither is known.
+    const byNum = new Map(chapters.map((c) => [c.numberText, c]));
+    expect(byNum.get('2')!.releaseDate?.toISOString().slice(0, 10)).toBe('1986-08-12');
+    expect(byNum.get('1')!.releaseDate?.toISOString().slice(0, 10)).toBe('1986-09-01');
+    expect(byNum.get('0.5')!.releaseDate).toBeNull();
   });
 
   it('throws when comicvineId is null', async () => {

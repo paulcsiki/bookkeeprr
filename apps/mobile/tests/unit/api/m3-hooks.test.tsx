@@ -39,10 +39,7 @@ const WAIT_OPTS = { timeout: 5000 } as const;
 
 it('useDownloads returns rows', async () => {
   const { result } = await renderHook(() => useDownloads(), { wrapper });
-  await waitFor(
-    () => expect(result.current.data?.downloads.length).toBeGreaterThan(0),
-    WAIT_OPTS,
-  );
+  await waitFor(() => expect(result.current.data?.downloads.length).toBeGreaterThan(0), WAIT_OPTS);
 });
 
 it('useAuditEvents returns rows + total', async () => {
@@ -52,10 +49,7 @@ it('useAuditEvents returns rows + total', async () => {
 
 it('useUsers returns users', async () => {
   const { result } = await renderHook(() => useUsers(), { wrapper });
-  await waitFor(
-    () => expect(result.current.data?.users.length).toBeGreaterThan(0),
-    WAIT_OPTS,
-  );
+  await waitFor(() => expect(result.current.data?.users.length).toBeGreaterThan(0), WAIT_OPTS);
 });
 
 it('useAuthConfig returns modes', async () => {

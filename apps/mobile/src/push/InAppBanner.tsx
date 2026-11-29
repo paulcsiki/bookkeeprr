@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Linking, Pressable, Text, View, SafeAreaView } from 'react-native';
+import { Linking, Platform, Pressable, Text, View, SafeAreaView } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import messaging from '@react-native-firebase/messaging';
 import { LogoMark } from '@/components/Logo';
 import { useTokens } from '@/theme/ThemeProvider';
@@ -21,6 +22,7 @@ const AUTO_DISMISS_MS = process.env.EXPO_PUBLIC_MOBILE_E2E_PUSH_FIRE === '1' ? 6
 // being wired to a real FCM project.
 export function InAppBanner() {
   const t = useTokens();
+  const insets = useSafeAreaInsets();
   const [msg, setMsg] = useState<PushBannerMessage | null>(null);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -37,7 +39,9 @@ export function InAppBanner() {
         receivedAt: Date.now(),
         ...(next.deepLink !== null ? { deepLink: next.deepLink } : {}),
       };
-      pushNotification(histEntry).catch(() => { /* best-effort */ });
+      pushNotification(histEntry).catch(() => {
+        /* best-effort */
+      });
     }
 
     const unsubRnFirebase = messaging().onMessage((payload) => {
@@ -82,8 +86,9 @@ export function InAppBanner() {
         testID="in-app-banner"
         onPress={onPress}
         style={{
-          marginHorizontal: 12,
-          marginTop: 12,
+          marginLeft: 12 + (Platform.OS === 'android' ? insets.left : 0),
+          marginRight: 12 + (Platform.OS === 'android' ? insets.right : 0),
+          marginTop: 12 + (Platform.OS === 'android' ? insets.top : 0),
           padding: 12,
           backgroundColor: t.surface,
           borderWidth: 1,
@@ -107,11 +112,33 @@ export function InAppBanner() {
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Text style={{ fontFamily: fonts.sans.medium, fontSize: 12.5, color: t.text }}>bookkeeprr</Text>
-            <Text style={{ fontFamily: fonts.mono.regular, fontSize: 9.5, letterSpacing: 1, textTransform: 'uppercase', color: t.textMuted }}>· Now</Text>
+            <Text style={{ fontFamily: fonts.sans.medium, fontSize: 12.5, color: t.text }}>
+              bookkeeprr
+            </Text>
+            <Text
+              style={{
+                fontFamily: fonts.mono.regular,
+                fontSize: 9.5,
+                letterSpacing: 1,
+                textTransform: 'uppercase',
+                color: t.textMuted,
+              }}
+            >
+              · Now
+            </Text>
           </View>
-          <Text style={{ fontFamily: fonts.sans.medium, fontSize: 13, color: t.text }} numberOfLines={1}>{msg.title}</Text>
-          <Text style={{ fontFamily: fonts.sans.regular, fontSize: 12, color: t.textMuted }} numberOfLines={2}>{msg.body}</Text>
+          <Text
+            style={{ fontFamily: fonts.sans.medium, fontSize: 13, color: t.text }}
+            numberOfLines={1}
+          >
+            {msg.title}
+          </Text>
+          <Text
+            style={{ fontFamily: fonts.sans.regular, fontSize: 12, color: t.textMuted }}
+            numberOfLines={2}
+          >
+            {msg.body}
+          </Text>
         </View>
       </Pressable>
     </SafeAreaView>

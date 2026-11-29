@@ -24,8 +24,7 @@ export async function GET(req: Request): Promise<NextResponse> {
   ]);
   const buildInfo = getBuildInfo();
   const updateAvailable =
-    state.latestVersion !== null &&
-    compareSemver(state.latestVersion, `v${buildInfo.version}`) > 0;
+    state.latestVersion !== null && compareSemver(state.latestVersion, `v${buildInfo.version}`) > 0;
   return NextResponse.json({
     buildInfo,
     state,

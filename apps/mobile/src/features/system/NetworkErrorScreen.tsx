@@ -38,11 +38,24 @@ export function NetworkErrorScreen({ cachedCount = 0, onRetry, onViewCached }: P
       >
         <Globe size={26} color={t.err} strokeWidth={2} />
       </View>
-      <Text style={{ fontFamily: fonts.mono.regular, fontSize: 10, letterSpacing: 1.5, textTransform: 'uppercase', color: t.textMuted }}>
+      <Text
+        style={{
+          fontFamily: fonts.mono.regular,
+          fontSize: 10,
+          letterSpacing: 1.5,
+          textTransform: 'uppercase',
+          color: t.textMuted,
+        }}
+      >
         Can&apos;t reach server
       </Text>
       <Text style={[text.displayMd, { color: t.text }]}>We&apos;re offline</Text>
-      <Text style={[text.bodySm, { color: t.textMuted, textAlign: 'center', maxWidth: 320, lineHeight: 19 }]}>
+      <Text
+        style={[
+          text.bodySm,
+          { color: t.textMuted, textAlign: 'center', maxWidth: 320, lineHeight: 19 },
+        ]}
+      >
         {cachedCount > 0
           ? `${cachedCount} series available offline.`
           : 'No cached content available. Reconnect to load your library.'}
@@ -50,7 +63,12 @@ export function NetworkErrorScreen({ cachedCount = 0, onRetry, onViewCached }: P
       <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
         <Button testID="btn-net-retry" label="Retry" onPress={onRetry} />
         {onViewCached && cachedCount > 0 ? (
-          <Button testID="btn-net-cached" label="View cached" variant="secondary" onPress={onViewCached} />
+          <Button
+            testID="btn-net-cached"
+            label="View cached"
+            variant="secondary"
+            onPress={onViewCached}
+          />
         ) : null}
       </View>
     </View>

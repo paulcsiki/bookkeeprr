@@ -1,734 +1,567 @@
 import { useMemo, useState } from 'react';
-import { View, Text, ScrollView, Pressable } from 'react-native';
-import { ArrowLeft } from 'lucide-react-native';
+import { Text, View } from 'react-native';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { ScreenContainer } from '@/components/ScreenContainer';
-import { Button } from '@/components/Button';
-import { TextField } from '@/components/TextField';
-import { Checkbox } from '@/components/Checkbox';
-import { InlineAlert } from '@/components/InlineAlert';
-import { ApiError } from '@/api/client';
-import { parseIntInRange } from '@/lib/parse-int-range';
+import { AlertTriangle, Trash2 } from 'lucide-react-native';
 import {
-  parseIndexerConfig,
-  type IndexerView,
-  type IndexerKind,
-  type IndexerContentType,
-  type IndexerConfig,
-  type NyaaCategory,
-  type TorznabCaps,
-} from '@/api/schemas';
-import {
-  useIndexers,
-  useCreateIndexer,
-  useUpdateIndexer,
-  useTorznabCaps,
-} from '@/api/hooks';
+  AdaptiveSheet,
+  Banner,
+  Button,
+  Card,
+  Chip,
+  CONTENT_TYPES,
+  EmptyState,
+  Field,
+  Lead,
+  NumberStepper,
+  OfflineBanner,
+  SaveBar,
+  Screen,
+  SecretField,
+  Segmented,
+  Skeleton,
+  TextField,
+  toast,
+  TYPE_PLURAL,
+  TypeChips,
+  useDirty,
+} from '@/components/kit';
 import { useTokens } from '@/theme/ThemeProvider';
 import { text } from '@/theme/typography';
-import type { SettingsStackParamList } from '@/navigation/types';
-import { useOnlineGate, useIsOnline } from '@/features/system/online';
+import { apiErrorMessage } from '@/api/error-message';
+import {
+  useCreateIndexer,
+  useDeleteIndexer,
+  useIndexers,
+  useMe,
+  useTorznabCaps,
+  useUpdateIndexer,
+} from '@/api/hooks';
+import {
+  parseIndexerConfig,
+  type ContentType,
+  type IndexerKind,
+  type IndexerView,
+  type NyaaCategory,
+} from '@/api/schemas';
+import {
+  DEFAULT_TYPES,
+  KIND_LABEL,
+  KINDS,
+  MAM_URL,
+  MAX_POLL_MINUTES,
+  MIN_POLL_MINUTES,
+  buildConfig,
+  emptyForm,
+  flattenCaps,
+  formProblem,
+  fromKitType,
+  isProwlarrManaged,
+  seedForm,
+  toKitType,
+  type IndexerForm,
+} from '@/features/settings/indexers/form';
+import { AdminOnlyNote, Note } from '@/features/settings/sources/common';
 import { SettingsOfflineState } from '@/features/settings/SettingsOfflineState';
+import { useIsOnline, useOnlineGate } from '@/features/system/online';
+import type { SettingsStackParamList } from '@/navigation/types';
 
 type Nav = NativeStackNavigationProp<SettingsStackParamList, 'EditIndexer'>;
 type Rt = RouteProp<SettingsStackParamList, 'EditIndexer'>;
 
-const CONTENT_TYPES: IndexerContentType[] = [
-  'manga',
-  'comic',
-  'light_novel',
-  'ebook',
-  'audiobook',
-];
-
-const CONTENT_TYPE_LABELS: Record<IndexerContentType, string> = {
-  manga: 'Manga',
-  comic: 'Comic',
-  light_novel: 'Light novel',
-  ebook: 'eBook',
-  audiobook: 'Audiobook',
-};
-
 const NYAA_CATEGORIES: { value: NyaaCategory; label: string }[] = [
-  { value: '3_1', label: '3_1 — English-translated' },
-  { value: '3_3', label: '3_3 — Raw' },
+  { value: '3_1', label: '3_1 English' },
+  { value: '3_3', label: '3_3 Raw' },
 ];
 
-const DEFAULT_QUERY = '{title} {extra}';
-const DEFAULT_POLL = 900;
-
-/** Shared editable form state for all four kinds. Secrets stay '' = keep. */
-interface FormState {
-  kind: IndexerKind;
-  name: string;
-  baseUrl: string;
-  queryTemplate: string;
-  contentTypes: IndexerContentType[];
-  poll: string; // raw numeric string, validated via parseIntInRange
-  // nyaa: '3_1'|'3_3'; filelist/mam: numeric string; torznab: csv of category ids
-  categoryByContentType: Partial<Record<IndexerContentType, string>>;
-  username: string;
-  passkey: string;
-  apiKey: string;
-  prowlarrIndexerId: number | undefined;
-  mamId: string;
-  proxyUrl: string;
-  searchIn: string[];
-}
-
-function seedForm(mode: 'create' | 'edit', indexer: IndexerView | undefined): FormState {
-  if (mode === 'edit' && indexer) {
-    const cfg = parseIndexerConfig(indexer.configJson);
-    const cats: Partial<Record<IndexerContentType, string>> = {};
-    if (cfg.kind === 'nyaa') {
-      for (const [ct, v] of Object.entries(cfg.categoryByContentType)) {
-        cats[ct as IndexerContentType] = v;
-      }
-    } else if (cfg.kind === 'filelist' || cfg.kind === 'mam') {
-      for (const [ct, v] of Object.entries(cfg.categoryByContentType)) {
-        cats[ct as IndexerContentType] = String(v);
-      }
-    } else {
-      // torznab: csv strings
-      for (const [ct, v] of Object.entries(cfg.categoryByContentType)) {
-        cats[ct as IndexerContentType] = v;
-      }
-    }
-    return {
-      kind: cfg.kind,
-      name: indexer.name,
-      baseUrl: indexer.baseUrl,
-      queryTemplate: cfg.queryTemplate,
-      contentTypes: [...cfg.contentTypes],
-      poll: String(cfg.pollIntervalSeconds),
-      categoryByContentType: cats,
-      username: cfg.kind === 'filelist' ? cfg.username : '',
-      passkey: '', // masked on GET; blank = keep
-      apiKey: '', // masked on GET; blank = keep
-      prowlarrIndexerId: cfg.kind === 'torznab' ? cfg.prowlarrIndexerId : undefined,
-      mamId: '', // masked on GET; blank = keep
-      proxyUrl: cfg.kind === 'mam' ? cfg.proxyUrl : '',
-      searchIn: cfg.kind === 'mam' ? [...cfg.searchIn] : ['title'],
-    };
-  }
-  return {
-    kind: 'nyaa',
-    name: '',
-    baseUrl: '',
-    queryTemplate: DEFAULT_QUERY,
-    contentTypes: [],
-    poll: String(DEFAULT_POLL),
-    categoryByContentType: {},
-    username: '',
-    passkey: '',
-    apiKey: '',
-    prowlarrIndexerId: undefined,
-    mamId: '',
-    proxyUrl: '',
-    searchIn: ['title'],
-  };
-}
-
-/**
- * Build the typed IndexerConfig from form state.
- *
- * Secrets (apiKey / passkey) are ALWAYS included as strings. When the field is
- * left blank ('' after trim), we send '' — the server treats '' as the
- * "keep stored secret" signal. When the user typed a value, we send it. This
- * matches the server PATCH schema where apiKey/passkey are required strings and
- * '' is the keep-signal (omitting the field would fail ConfigBody.safeParse).
- */
-function buildConfig(form: FormState): IndexerConfig {
-  const poll = parseIntInRange(form.poll, 60, 86400);
-  const pollIntervalSeconds = poll.ok ? poll.value : DEFAULT_POLL;
-  const contentTypes = [...form.contentTypes];
-
-  if (form.kind === 'nyaa') {
-    const categoryByContentType: Partial<Record<IndexerContentType, NyaaCategory>> = {};
-    for (const ct of contentTypes) {
-      const raw = form.categoryByContentType[ct];
-      categoryByContentType[ct] = raw === '3_3' ? '3_3' : '3_1';
-    }
-    return {
-      kind: 'nyaa',
-      queryTemplate: form.queryTemplate,
-      contentTypes,
-      categoryByContentType,
-      pollIntervalSeconds,
-    };
-  }
-
-  if (form.kind === 'filelist') {
-    const categoryByContentType: Partial<Record<IndexerContentType, number>> = {};
-    for (const ct of contentTypes) {
-      const r = parseIntInRange(form.categoryByContentType[ct] ?? '', 0, Number.MAX_SAFE_INTEGER);
-      if (r.ok) categoryByContentType[ct] = r.value;
-    }
-    // Always include passkey: '' means "keep stored value" (server contract).
-    const passkey = form.passkey.trim();
-    return {
-      kind: 'filelist',
-      queryTemplate: form.queryTemplate,
-      contentTypes,
-      categoryByContentType,
-      username: form.username,
-      passkey,
-      pollIntervalSeconds,
-    } as IndexerConfig;
-  }
-
-  if (form.kind === 'mam') {
-    const categoryByContentType: Partial<Record<IndexerContentType, number>> = {};
-    for (const ct of contentTypes) {
-      const r = parseIntInRange(form.categoryByContentType[ct] ?? '', 0, Number.MAX_SAFE_INTEGER);
-      if (r.ok) categoryByContentType[ct] = r.value;
-    }
-    // Always include mamId: '' means "keep stored value" (server contract).
-    const mamId = form.mamId.trim();
-    return {
-      kind: 'mam',
-      queryTemplate: form.queryTemplate,
-      contentTypes,
-      categoryByContentType,
-      mamId,
-      proxyUrl: form.proxyUrl.trim(),
-      searchIn: form.searchIn,
-      pollIntervalSeconds,
-    } as IndexerConfig;
-  }
-
-  const categoryByContentType: Partial<Record<IndexerContentType, string>> = {};
-  for (const ct of contentTypes) {
-    const csv = (form.categoryByContentType[ct] ?? '').trim();
-    if (csv.length > 0) categoryByContentType[ct] = csv;
-  }
-  // Always include apiKey: '' means "keep stored value" (server contract).
-  const apiKey = form.apiKey.trim();
-  return {
-    kind: 'torznab',
-    queryTemplate: form.queryTemplate,
-    contentTypes,
-    categoryByContentType,
-    apiKey,
-    pollIntervalSeconds,
-    ...(form.prowlarrIndexerId !== undefined
-      ? { prowlarrIndexerId: form.prowlarrIndexerId }
-      : {}),
-  } as IndexerConfig;
-}
-
-/** Flatten discovered caps (parents + subcats) into selectable options. */
-function flattenCaps(caps: TorznabCaps | undefined): { id: string; label: string }[] {
-  if (!caps) return [];
-  return caps.categories.flatMap((c) => [
-    { id: c.id, label: c.name },
-    ...c.subcats.map((s) => ({ id: s.id, label: `${c.name} / ${s.name}` })),
-  ]);
-}
-
-/** A solid, selectable pill (SOLID backgrounds per the design system). */
-function SelectPill({
-  label,
-  selected,
-  onPress,
-  testID,
-}: {
-  label: string;
-  selected: boolean;
-  onPress: () => void;
-  testID?: string;
-}) {
+/** The form body. Seeded once: in edit mode mount it only after the indexer resolved. */
+function EditIndexerForm({ indexer }: { indexer: IndexerView | undefined }) {
   const t = useTokens();
-  return (
-    <Pressable
-      testID={testID}
-      onPress={onPress}
-      style={{
-        paddingHorizontal: 12,
-        paddingVertical: 7,
-        borderRadius: 999,
-        borderWidth: 1,
-        backgroundColor: selected ? t.primary : t.surfaceMuted,
-        borderColor: selected ? t.primary : t.border,
-      }}
-    >
-      <Text style={[text.monoSm, { color: selected ? t.primaryFg : t.textMuted }]}>{label}</Text>
-    </Pressable>
-  );
-}
-
-/**
- * The form body. Seeded once at mount via a lazy initializer — so in edit mode
- * this must only be mounted AFTER the indexer has resolved from the query
- * (otherwise it seeds from undefined). The parent screen owns that guard.
- */
-function EditIndexerForm({
-  mode,
-  indexer,
-  onClose,
-  onSaved,
-}: {
-  mode: 'create' | 'edit';
-  indexer: IndexerView | undefined;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const t = useTokens();
+  const nav = useNavigation<Nav>();
+  const online = useIsOnline();
+  const { gate, disabledProps } = useOnlineGate();
   const create = useCreateIndexer();
   const update = useUpdateIndexer();
+  const del = useDeleteIndexer();
   const caps = useTorznabCaps();
-  const { gate, disabledProps } = useOnlineGate();
+  const isEdit = indexer !== undefined;
 
-  const [form, setForm] = useState<FormState>(() => seedForm(mode, indexer));
+  const managed = useMemo(() => {
+    if (!indexer) return false;
+    try {
+      return isProwlarrManaged(parseIndexerConfig(indexer.configJson));
+    } catch {
+      return false;
+    }
+  }, [indexer]);
+
+  const s = useDirty<IndexerForm>(indexer ? seedForm(indexer) : emptyForm());
+  const f = s.v;
+  const stored = indexer?.secretStored === true;
   const [error, setError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState(false);
 
-  const isEdit = mode === 'edit' && indexer !== undefined;
-  const pollResult = parseIntInRange(form.poll, 60, 86400);
   const capOptions = useMemo(() => flattenCaps(caps.data), [caps.data]);
+  const typeSet = useMemo(() => new Set<ContentType>(f.contentTypes.map(toKitType)), [f]);
+  const problem = formProblem(f, isEdit);
+  const saving = create.isPending || update.isPending;
 
-  function patch(p: Partial<FormState>) {
-    setForm((prev) => ({ ...prev, ...p }));
+  function patch(p: Partial<IndexerForm>) {
     setError(null);
+    s.set(p);
   }
-
   function setKind(kind: IndexerKind) {
-    // Reset kind-specific fields so the discriminated config stays clean.
-    setForm((prev) => ({
-      ...prev,
+    caps.reset();
+    patch({
       kind,
-      categoryByContentType: {},
+      contentTypes: [...DEFAULT_TYPES[kind]],
+      categories: {},
       username: '',
       passkey: '',
       apiKey: '',
-      prowlarrIndexerId: undefined,
       mamId: '',
       proxyUrl: '',
-      searchIn: ['title'],
-      ...(kind === 'mam' ? { baseUrl: 'https://www.myanonamouse.net' } : {}),
-    }));
-    caps.reset();
-    setError(null);
-  }
-
-  function toggleContentType(ct: IndexerContentType) {
-    setForm((prev) => {
-      const has = prev.contentTypes.includes(ct);
-      const contentTypes = has
-        ? prev.contentTypes.filter((x) => x !== ct)
-        : [...prev.contentTypes, ct];
-      return { ...prev, contentTypes };
+      queryTemplate: kind === 'mam' ? '{title}' : '{title} {extra}',
+      baseUrl: kind === 'mam' ? MAM_URL : f.baseUrl === MAM_URL ? '' : f.baseUrl,
     });
-    setError(null);
   }
-
-  function setCategory(ct: IndexerContentType, value: string) {
-    setForm((prev) => ({
-      ...prev,
-      categoryByContentType: { ...prev.categoryByContentType, [ct]: value },
-    }));
-    setError(null);
+  function setTypes(next: Set<ContentType>) {
+    patch({ contentTypes: CONTENT_TYPES.filter((x) => next.has(x)).map(fromKitType) });
   }
-
-  function toggleTorznabCat(ct: IndexerContentType, id: string) {
-    setForm((prev) => {
-      const current = (prev.categoryByContentType[ct] ?? '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const next = current.includes(id)
-        ? current.filter((x) => x !== id)
-        : [...current, id];
-      return {
-        ...prev,
-        categoryByContentType: { ...prev.categoryByContentType, [ct]: next.join(',') },
-      };
-    });
-    setError(null);
+  function setCategory(ct: ReturnType<typeof fromKitType>, value: string) {
+    patch({ categories: { ...f.categories, [ct]: value } });
   }
-
-  function onFetchCaps() {
+  function toggleCap(ct: ReturnType<typeof fromKitType>, id: string) {
+    const cur = (f.categories[ct] ?? '')
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean);
+    setCategory(ct, (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]).join(','));
+  }
+  function fetchCaps() {
     setError(null);
     caps.mutate(
+      { url: f.baseUrl, apiKey: f.apiKey, ...(isEdit ? { indexerId: indexer.id } : {}) },
       {
-        url: form.baseUrl,
-        apiKey: form.apiKey,
-        ...(isEdit ? { indexerId: indexer.id } : {}),
+        onSuccess: (r) =>
+          toast({ message: `Connected: ${r.categories.length} categories`, tone: 'ok' }),
+        onError: () => setError('Could not fetch capabilities. Check the URL and key.'),
       },
-      { onError: () => setError('Could not fetch capabilities — check the URL and key.') },
     );
   }
 
-  function onSave() {
-    setError(null);
-    const name = form.name.trim();
-    const baseUrl = form.baseUrl.trim();
-    if (name.length === 0) {
-      setError('Name is required.');
+  function save() {
+    if (problem) {
+      setError(problem);
       return;
     }
-    if (!isEdit && baseUrl.length === 0) {
-      setError('Base URL is required.');
-      return;
-    }
-    // A new torznab indexer can't authenticate without a key. On edit a blank
-    // key means "keep the stored one" (server contract), so only guard create.
-    if (!isEdit && form.kind === 'torznab' && form.apiKey.trim().length === 0) {
-      setError('API key is required for a Torznab indexer.');
-      return;
-    }
-    // A new MAM indexer needs the mam_id cookie. On edit, blank = keep stored.
-    if (!isEdit && form.kind === 'mam' && form.mamId.trim().length === 0) {
-      setError('MAM ID is required for a MyAnonaMouse indexer.');
-      return;
-    }
-    if (!pollResult.ok) {
-      setError(`Poll interval: ${pollResult.error.toLowerCase()} (60–86400).`);
-      return;
-    }
-
-    const configJson = buildConfig(form);
-
-    const onError = (e: unknown) => {
-      setError(e instanceof ApiError ? 'Save failed — check the server.' : 'Save failed.');
-    };
-
+    const configJson = buildConfig(f);
+    const fail = (e: unknown) => setError(apiErrorMessage(e, 'Could not save the indexer.'));
     if (isEdit) {
       update.mutate(
-        { id: indexer.id, name, configJson },
-        { onSuccess: () => onSaved(), onError },
+        { id: indexer.id, name: f.name.trim(), configJson },
+        {
+          onSuccess: () => {
+            s.commit();
+            toast({ message: 'Saved', tone: 'ok' });
+            nav.goBack();
+          },
+          onError: fail,
+        },
       );
     } else {
       create.mutate(
-        { kind: form.kind, name, baseUrl, enabled: true, configJson },
-        { onSuccess: () => onSaved(), onError },
+        {
+          kind: f.kind,
+          name: f.name.trim(),
+          baseUrl: f.baseUrl.trim(),
+          enabled: false,
+          configJson,
+        },
+        {
+          onSuccess: () => {
+            toast({ message: 'Indexer added', tone: 'ok' });
+            nav.goBack();
+          },
+          onError: fail,
+        },
       );
     }
   }
+  function remove() {
+    if (!indexer) return;
+    del.mutate(indexer.id, {
+      onSuccess: () => {
+        setConfirm(false);
+        toast({ message: 'Indexer deleted' });
+        nav.goBack();
+      },
+      onError: (e) => {
+        setConfirm(false);
+        toast({ message: apiErrorMessage(e, 'Could not delete the indexer.'), tone: 'err' });
+      },
+    });
+  }
 
-  const saving = create.isPending || update.isPending;
-
+  const urlLabel = f.kind === 'torznab' ? 'Torznab URL' : 'Base URL';
   return (
-    <ScrollView
-      contentContainerStyle={{ paddingHorizontal: 4, paddingTop: 6, paddingBottom: 48, gap: 16 }}
-      keyboardShouldPersistTaps="handled"
-    >
-      {/* Kind selector — create only */}
-      {!isEdit ? (
-        <View style={{ gap: 8 }}>
-          <Text style={[text.label, { color: t.textMuted }]}>Kind</Text>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {(['nyaa', 'filelist', 'torznab', 'mam'] as IndexerKind[]).map((k) => (
-              <SelectPill
-                key={k}
-                testID={`ei-kind-${k}`}
-                label={k}
-                selected={form.kind === k}
-                onPress={() => setKind(k)}
-              />
-            ))}
-          </View>
-        </View>
-      ) : (
-        <View
-          style={{
-            alignSelf: 'flex-start',
-            paddingHorizontal: 8,
-            paddingVertical: 3,
-            borderRadius: 6,
-            backgroundColor: t.surfaceMuted,
-          }}
-        >
-          <Text style={[text.monoSm, { color: t.text }]}>{form.kind.toUpperCase()}</Text>
-        </View>
-      )}
-
-      <TextField
-        testID="ei-name"
-        label="Name"
-        value={form.name}
-        onChangeText={(v) => patch({ name: v })}
-        placeholder="e.g. Nyaa"
-      />
-
-      {!isEdit ? (
-        <TextField
-          testID="ei-baseurl"
-          label={form.kind === 'torznab' ? 'Torznab URL' : 'Base URL'}
-          value={form.baseUrl}
-          onChangeText={(v) => patch({ baseUrl: v })}
-          placeholder={
-            form.kind === 'torznab' ? 'http://prowlarr:9696/1/api' : 'https://nyaa.si'
-          }
-        />
-      ) : (
-        <View style={{ gap: 6 }}>
-          <Text style={[text.label, { color: t.textMuted }]}>Base URL</Text>
-          <Text style={[text.monoSm, { color: t.text }]}>{form.baseUrl}</Text>
-        </View>
-      )}
-
-      <TextField
-        testID="ei-query"
-        label="Query template"
-        value={form.queryTemplate}
-        onChangeText={(v) => patch({ queryTemplate: v })}
-        helper="Tokens: {title}, {extra}"
-        autoCapitalize="none"
-      />
-
-      {/* Content types */}
-      <View style={{ gap: 8 }}>
-        <Text style={[text.label, { color: t.textMuted }]}>Content types</Text>
-        {CONTENT_TYPES.map((ct) => (
-          <Pressable
-            key={ct}
-            onPress={() => toggleContentType(ct)}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 4 }}
-          >
-            <Checkbox
-              testID={`ei-ct-${ct}`}
-              checked={form.contentTypes.includes(ct)}
-              onChange={() => toggleContentType(ct)}
+    <>
+      <Screen
+        testID="screen-edit-indexer"
+        title={indexer?.name ?? 'Add indexer'}
+        back={{ label: 'Indexers', onPress: () => nav.goBack() }}
+        banner={
+          online ? undefined : <OfflineBanner message="Saving needs a connection to the server." />
+        }
+        floating={
+          isEdit && s.dirty ? (
+            <SaveBar
+              dirty
+              error={problem}
+              saving={saving}
+              onDiscard={() => {
+                setError(null);
+                s.discard();
+              }}
+              onSave={gate(save)}
             />
-            <Text style={[text.body, { color: t.text }]}>{CONTENT_TYPE_LABELS[ct]}</Text>
-          </Pressable>
-        ))}
-      </View>
+          ) : undefined
+        }
+      >
+        <View style={{ gap: 20 }}>
+          <Lead>
+            {!isEdit
+              ? 'New indexers start off. Turn them on from the list once they are set up.'
+              : managed
+                ? 'Managed by Prowlarr: its name and URL follow Prowlarr on each sync. Your changes to content types, categories, the query template, the check interval and on/off are kept.'
+                : 'Changes apply on the next poll.'}
+          </Lead>
 
-      {/* Filelist credentials */}
-      {form.kind === 'filelist' ? (
-        <>
-          <TextField
-            testID="ei-username"
-            label="Username"
-            value={form.username}
-            onChangeText={(v) => patch({ username: v })}
-          />
-          <TextField
-            testID="ei-passkey"
-            label="Passkey"
-            value={form.passkey}
-            onChangeText={(v) => patch({ passkey: v })}
-            secureTextEntry
-            placeholder={isEdit ? '•••• (leave blank to keep)' : ''}
-            {...(isEdit ? { helper: 'Leave blank to keep the stored passkey.' } : {})}
-          />
-        </>
-      ) : null}
-
-      {/* Torznab api key + caps */}
-      {form.kind === 'torznab' ? (
-        <>
-          <TextField
-            testID="ei-apikey"
-            label="API key"
-            value={form.apiKey}
-            onChangeText={(v) => patch({ apiKey: v })}
-            secureTextEntry
-            placeholder={isEdit ? '•••• (leave blank to keep)' : 'Torznab API key'}
-            {...(isEdit ? { helper: 'Leave blank to keep the stored key.' } : {})}
-          />
-          <Button
-            testID="ei-fetch-caps"
-            label={caps.isPending ? 'Fetching…' : 'Fetch capabilities'}
-            variant="secondary"
-            onPress={gate(onFetchCaps)}
-            disabled={caps.isPending || form.baseUrl.trim().length === 0 || disabledProps.disabled}
-          />
-          {form.prowlarrIndexerId !== undefined ? (
-            <Text style={[text.monoSm, { color: t.textMuted }]}>
-              Managed by Prowlarr — categories mirror Prowlarr and re-apply on each sync.
-            </Text>
-          ) : null}
-        </>
-      ) : null}
-
-      {/* MAM credentials */}
-      {form.kind === 'mam' ? (
-        <>
-          <TextField
-            testID="ei-mamid"
-            label="MAM ID"
-            value={form.mamId}
-            onChangeText={(v) => patch({ mamId: v })}
-            secureTextEntry
-            placeholder={isEdit ? '•••• (leave blank to keep)' : 'mam_id cookie value'}
-            {...(isEdit ? { helper: 'Leave blank to keep the stored mam_id.' } : {})}
-          />
-          <TextField
-            testID="ei-proxyurl"
-            label="Proxy URL"
-            value={form.proxyUrl}
-            onChangeText={(v) => patch({ proxyUrl: v })}
-            autoCapitalize="none"
-            placeholder="http://gluetun-httpproxy.media.svc.cluster.local:8888"
-            helper="Leave empty to egress directly (dev only)."
-          />
-        </>
-      ) : null}
-
-      {/* Per-content-type categories */}
-      {form.contentTypes.length > 0 ? (
-        <View style={{ gap: 12 }}>
-          <Text style={[text.label, { color: t.textMuted }]}>Categories</Text>
-          {form.contentTypes.map((ct) => (
-            <View key={ct} style={{ gap: 6 }}>
-              <Text style={[text.bodySm, { color: t.text }]}>{CONTENT_TYPE_LABELS[ct]}</Text>
-
-              {form.kind === 'nyaa' ? (
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  {NYAA_CATEGORIES.map((c) => (
-                    <SelectPill
-                      key={c.value}
-                      testID={`ei-cat-${ct}-${c.value}`}
-                      label={c.label}
-                      selected={(form.categoryByContentType[ct] ?? '3_1') === c.value}
-                      onPress={() => setCategory(ct, c.value)}
-                    />
-                  ))}
-                </View>
+          {!isEdit || !managed ? (
+            <Card title="Indexer" testID="ei-card-indexer">
+              {!isEdit ? (
+                <Field label="Kind">
+                  <Segmented<IndexerKind>
+                    testID="ei-kind"
+                    label="Kind"
+                    size="sm"
+                    dense
+                    value={f.kind}
+                    onChange={setKind}
+                    options={KINDS.map((k) => ({
+                      value: k,
+                      label: KIND_LABEL[k],
+                      testID: `ei-kind-${k}`,
+                    }))}
+                  />
+                </Field>
               ) : null}
-
-              {form.kind === 'filelist' || form.kind === 'mam' ? (
+              <TextField
+                testID="ei-name"
+                label="Name"
+                value={f.name}
+                onChangeText={(v) => patch({ name: v })}
+                placeholder={`e.g. ${KIND_LABEL[f.kind]}`}
+                autoCapitalize="sentences"
+              />
+              {!isEdit ? (
                 <TextField
-                  testID={`ei-cat-${ct}`}
-                  label=""
-                  value={form.categoryByContentType[ct] ?? ''}
-                  onChangeText={(v) => setCategory(ct, v)}
-                  keyboardType="number-pad"
-                  placeholder="numeric category id"
+                  testID="ei-baseurl"
+                  label={urlLabel}
+                  value={f.baseUrl}
+                  onChangeText={(v) => patch({ baseUrl: v })}
+                  placeholder={
+                    f.kind === 'torznab'
+                      ? 'http://prowlarr:9696/1/api'
+                      : f.kind === 'nyaa'
+                        ? 'https://nyaa.si'
+                        : 'https://'
+                  }
+                  helper={
+                    f.kind === 'torznab'
+                      ? 'The Torznab endpoint of one Prowlarr or Jackett indexer.'
+                      : undefined
+                  }
+                  keyboardType="url"
+                  mono
                 />
-              ) : null}
+              ) : (
+                <Field label={urlLabel}>
+                  <Text
+                    testID="ei-baseurl-fixed"
+                    selectable
+                    style={[text.monoSm, { fontSize: 13, color: t.text }]}
+                  >
+                    {f.baseUrl}
+                  </Text>
+                </Field>
+              )}
+            </Card>
+          ) : null}
 
-              {form.kind === 'torznab' ? (
-                capOptions.length > 0 ? (
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                    {capOptions.map((o) => {
-                      const selected = (form.categoryByContentType[ct] ?? '')
-                        .split(',')
-                        .map((s) => s.trim())
-                        .includes(o.id);
-                      return (
-                        <SelectPill
+          {!managed ? (
+            <Card title="Credentials" testID="ei-card-credentials">
+              {f.kind === 'torznab' ? (
+                <>
+                  <SecretField
+                    testID="ei-apikey"
+                    label="API key"
+                    stored={stored}
+                    value={f.apiKey}
+                    onChangeText={(v) => patch({ apiKey: v })}
+                    placeholder="Torznab API key"
+                  />
+                  <Button
+                    testID="ei-fetch-caps"
+                    label={
+                      caps.isPending
+                        ? 'Fetching'
+                        : caps.isSuccess
+                          ? 'Capabilities loaded'
+                          : 'Fetch capabilities'
+                    }
+                    variant="secondary"
+                    size="lg"
+                    loading={caps.isPending}
+                    disabled={f.baseUrl.trim() === '' || disabledProps.disabled}
+                    onPress={gate(fetchCaps)}
+                  />
+                </>
+              ) : null}
+              {f.kind === 'filelist' ? (
+                <>
+                  <TextField
+                    testID="ei-username"
+                    label="Username"
+                    value={f.username}
+                    onChangeText={(v) => patch({ username: v })}
+                  />
+                  <SecretField
+                    testID="ei-passkey"
+                    label="Passkey"
+                    stored={stored}
+                    value={f.passkey}
+                    onChangeText={(v) => patch({ passkey: v })}
+                  />
+                </>
+              ) : null}
+              {f.kind === 'mam' ? (
+                <>
+                  <SecretField
+                    testID="ei-mamid"
+                    label="mam_id session"
+                    stored={stored}
+                    value={f.mamId}
+                    onChangeText={(v) => patch({ mamId: v })}
+                    placeholder="mam_id cookie value"
+                    hint="IP-locked. Create a dedicated session in MAM's security settings."
+                  />
+                  <TextField
+                    testID="ei-proxyurl"
+                    label="HTTP proxy URL"
+                    value={f.proxyUrl}
+                    onChangeText={(v) => patch({ proxyUrl: v })}
+                    placeholder="http://gluetun:8888"
+                    helper="Search and .torrent downloads go through this proxy so MAM sees the same IP as your torrent client. Leave empty to connect directly."
+                    keyboardType="url"
+                    mono
+                  />
+                </>
+              ) : null}
+              {f.kind === 'nyaa' ? (
+                <Note testID="ei-nyaa-note">Nyaa needs no credentials.</Note>
+              ) : null}
+            </Card>
+          ) : null}
+
+          <Card title="Searching" testID="ei-card-searching">
+            <TextField
+              testID="ei-query"
+              label="Query template"
+              value={f.queryTemplate}
+              onChangeText={(v) => patch({ queryTemplate: v })}
+              helper="Tokens: {title}, {extra}."
+              mono
+            />
+            <TypeChips testID="ei-ct" label="Search for" value={typeSet} onChange={setTypes} />
+            {CONTENT_TYPES.filter((x) => typeSet.has(x)).map((x) => {
+              const ct = fromKitType(x);
+              return (
+                <Field key={x} label={`${TYPE_PLURAL[x]} category`}>
+                  {f.kind === 'nyaa' ? (
+                    <Segmented<NyaaCategory>
+                      testID={`ei-cat-${ct}`}
+                      label={`${TYPE_PLURAL[x]} category`}
+                      size="sm"
+                      value={f.categories[ct] === '3_3' ? '3_3' : '3_1'}
+                      onChange={(v) => setCategory(ct, v)}
+                      options={NYAA_CATEGORIES}
+                    />
+                  ) : f.kind === 'torznab' && capOptions.length > 0 ? (
+                    <View
+                      testID={`ei-cat-${ct}`}
+                      style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}
+                    >
+                      {capOptions.map((o) => (
+                        <Chip
                           key={o.id}
                           testID={`ei-cat-${ct}-${o.id}`}
-                          label={`${o.id} · ${o.label}`}
-                          selected={selected}
-                          onPress={() => toggleTorznabCat(ct, o.id)}
-                        />
-                      );
-                    })}
-                  </View>
-                ) : (
-                  <TextField
-                    testID={`ei-cat-${ct}`}
-                    label=""
-                    value={form.categoryByContentType[ct] ?? ''}
-                    onChangeText={(v) => setCategory(ct, v)}
-                    placeholder="Fetch capabilities, or enter ids (csv)"
-                  />
-                )
-              ) : null}
-            </View>
-          ))}
+                          active={(f.categories[ct] ?? '')
+                            .split(',')
+                            .map((v) => v.trim())
+                            .includes(o.id)}
+                          onPress={() => toggleCap(ct, o.id)}
+                        >
+                          {`${o.id} · ${o.label}`}
+                        </Chip>
+                      ))}
+                    </View>
+                  ) : (
+                    <TextField
+                      testID={`ei-cat-${ct}`}
+                      label=""
+                      value={f.categories[ct] ?? ''}
+                      onChangeText={(v) => setCategory(ct, v)}
+                      keyboardType={f.kind === 'torznab' ? 'default' : 'number-pad'}
+                      placeholder={
+                        f.kind === 'torznab'
+                          ? 'Fetch capabilities, or enter ids (comma separated)'
+                          : 'Category id'
+                      }
+                      mono
+                    />
+                  )}
+                </Field>
+              );
+            })}
+            {f.contentTypes.length === 0 ? (
+              <Text testID="ei-no-types" style={[text.rowSub, { color: t.warn }]}>
+                Pick at least one content type, or this indexer is never searched.
+              </Text>
+            ) : null}
+            <NumberStepper
+              testID="ei-poll"
+              label="Check for new releases every"
+              unit="min"
+              value={f.pollMinutes}
+              onChange={(v) => patch({ pollMinutes: v })}
+              min={MIN_POLL_MINUTES}
+              max={MAX_POLL_MINUTES}
+              step={5}
+            />
+          </Card>
+
+          {error !== null ? (
+            <Banner tone="err" testID="ei-error">
+              {error}
+            </Banner>
+          ) : null}
+
+          {!isEdit ? (
+            <Button
+              testID="ei-save"
+              label="Add indexer"
+              size="lg"
+              loading={saving}
+              disabled={f.name.trim() === '' || f.baseUrl.trim() === '' || disabledProps.disabled}
+              onPress={gate(save)}
+            />
+          ) : (
+            <Button
+              testID="ei-delete"
+              label="Delete indexer"
+              icon={Trash2}
+              variant="secondary"
+              size="lg"
+              disabled={disabledProps.disabled}
+              onPress={() => setConfirm(true)}
+            />
+          )}
         </View>
-      ) : null}
+      </Screen>
 
-      <TextField
-        testID="ei-poll"
-        label="Poll every (seconds)"
-        value={form.poll}
-        onChangeText={(v) => patch({ poll: v })}
-        keyboardType="number-pad"
-        {...(pollResult.ok
-          ? { helper: `${Math.round(pollResult.value / 60)} min` }
-          : { error: pollResult.error })}
-      />
-
-      {error !== null ? <InlineAlert tone="err" body={error} testID="ei-error" /> : null}
-
-      <View style={{ gap: 10, marginTop: 4 }}>
-        <Button
-          testID="ei-save"
-          label={saving ? 'Saving…' : 'Save'}
-          onPress={gate(onSave)}
-          disabled={saving || disabledProps.disabled}
-        />
-        <Button testID="ei-cancel" label="Cancel" variant="ghost" onPress={onClose} />
-      </View>
-    </ScrollView>
+      <AdaptiveSheet
+        testID="ei-delete-sheet"
+        open={confirm}
+        onClose={() => setConfirm(false)}
+        label="Delete indexer"
+        title={`Delete ${indexer?.name ?? 'indexer'}?`}
+        sub="This also removes its cached releases. It can't be undone."
+      >
+        <View style={{ paddingHorizontal: 20, paddingBottom: 20 }}>
+          <Button
+            testID="ei-delete-confirm"
+            label="Delete indexer"
+            variant="danger"
+            size="lg"
+            loading={del.isPending}
+            onPress={remove}
+          />
+        </View>
+      </AdaptiveSheet>
+    </>
   );
 }
 
+/** Settings > Indexers > add or edit one indexer. */
 export default function EditIndexer() {
-  const t = useTokens();
   const nav = useNavigation<Nav>();
   const indexerId = useRoute<Rt>().params?.indexerId;
   const isEdit = indexerId != null;
-
   const q = useIndexers();
   const online = useIsOnline();
-  const indexer = isEdit ? q.data?.indexers?.find((i) => i.id === indexerId) : undefined;
+  const me = useMe();
+  const isAdmin = me.data?.role === 'admin';
+  const indexer = isEdit ? q.data?.indexers.find((i) => i.id === indexerId) : undefined;
 
-  // In edit mode the form must seed from the resolved indexer; mount the body
-  // (whose lazy initializer reads the indexer ONCE) only after it's available.
-  // Distinguish a fetch failure (retry-able; stranded on a flaky connection)
-  // from a genuine not-found so the message isn't misleading. If the fetch
-  // errored but stale data still resolved the indexer, render the form.
-  const loadingEdit = isEdit && q.isLoading && indexer === undefined;
-  const errorEdit = isEdit && q.isError && indexer === undefined;
-  const missingEdit = isEdit && !q.isLoading && !q.isError && indexer === undefined;
-
-  return (
-    <ScreenContainer testID="screen-edit-indexer">
-      <View
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          paddingTop: 16,
-          paddingBottom: 12,
-          gap: 10,
-        }}
-      >
-        <Pressable testID="btn-back-edit-indexer" onPress={() => nav.goBack()} hitSlop={8}>
-          <ArrowLeft size={22} color={t.text} strokeWidth={1.75} />
-        </Pressable>
-        <Text style={[text.displayMd, { flex: 1, color: t.text }]}>
-          {isEdit ? 'Edit Indexer' : 'Add Indexer'}
-        </Text>
-      </View>
-
-      {isEdit && !online && q.data === undefined ? (
-        <SettingsOfflineState />
-      ) : loadingEdit ? (
-        <Text style={[text.bodySm, { color: t.textMuted, paddingVertical: 16, paddingHorizontal: 4 }]}>
-          Loading…
-        </Text>
-      ) : errorEdit ? (
-        <View style={{ paddingHorizontal: 4, paddingTop: 8 }}>
-          <InlineAlert
-            tone="err"
-            body="Couldn't load indexers."
-            testID="edit-indexer-load-error"
-          />
-        </View>
-      ) : missingEdit ? (
-        <View style={{ paddingHorizontal: 4, paddingTop: 8 }}>
-          <InlineAlert
-            tone="err"
-            body="Couldn't find that indexer."
-            testID="edit-indexer-missing"
-          />
-        </View>
-      ) : (
-        <EditIndexerForm
-          mode={isEdit ? 'edit' : 'create'}
-          indexer={indexer}
-          onClose={() => nav.goBack()}
-          onSaved={() => nav.goBack()}
-        />
-      )}
-    </ScreenContainer>
+  const shell = (children: React.ReactNode) => (
+    <Screen
+      testID="screen-edit-indexer"
+      title={isEdit ? 'Edit indexer' : 'Add indexer'}
+      back={{ label: 'Indexers', onPress: () => nav.goBack() }}
+    >
+      {children}
+    </Screen>
   );
+
+  if (me.data === undefined && !online) return shell(<SettingsOfflineState />);
+  if (me.data !== undefined && !isAdmin) {
+    return shell(<AdminOnlyNote what="Indexer settings" testID="indexers-readonly-note" />);
+  }
+  if (isEdit && indexer === undefined) {
+    if (!online && q.data === undefined) return shell(<SettingsOfflineState />);
+    if (q.isLoading) {
+      return shell(
+        <View testID="edit-indexer-loading">
+          <Skeleton variant="card" height={220} />
+        </View>,
+      );
+    }
+    if (q.isError) {
+      return shell(
+        <EmptyState
+          layout="screen"
+          variant="err"
+          icon={AlertTriangle}
+          title="Couldn't load indexers"
+          body="The server didn't answer. Check your connection and try again."
+          actionLabel="Try again"
+          onAction={() => void q.refetch()}
+          actionTestID="edit-indexer-retry"
+          testID="edit-indexer-load-error"
+        />,
+      );
+    }
+    return shell(
+      <EmptyState
+        layout="screen"
+        variant="err"
+        icon={AlertTriangle}
+        title="Couldn't find that indexer"
+        body="It may have been deleted."
+        testID="edit-indexer-missing"
+      />,
+    );
+  }
+  return <EditIndexerForm indexer={indexer} />;
 }

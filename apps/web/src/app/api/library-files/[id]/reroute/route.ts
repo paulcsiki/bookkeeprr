@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { rerouteLibraryFile } from '@/server/importer/reroute';
+import { requireAdmin } from '@/server/auth/require-admin';
+import { rerouteLibraryFile, RerouteError } from '@/server/importer/reroute';
 import { LibraryFileRerouteBody } from '@/server/openapi/schemas/library';
 import { recordAuditEvent } from '@/server/audit/record';
 import { auditActor, auditContext } from '@/server/audit/request';
@@ -10,6 +11,14 @@ export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
 ): Promise<NextResponse> {
+  // Moves and renames a file on disk: admin-only, like rename-all and import.
+  const ctx = await requireAdmin(req);
+  if ('status' in ctx) {
+    return NextResponse.json(
+      { message: ctx.message, ...(ctx.status === 403 ? { code: 'forbidden' } : {}) },
+      { status: ctx.status },
+    );
+  }
   const { id: rawId } = await params;
   if (!/^\d+$/.test(rawId)) {
     return NextResponse.json({ error: 'invalid id' }, { status: 400 });
@@ -50,8 +59,17 @@ export async function POST(
     return NextResponse.json(result);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    if (/destination exists/i.test(message))
-      return NextResponse.json({ error: message }, { status: 409 });
+    if (err instanceof RerouteError) {
+      const status =
+        err.code === 'unit-not-allowed'
+          ? 400
+          : err.code === 'source-missing' ||
+              err.code === 'file-not-found' ||
+              err.code === 'series-not-found'
+            ? 404
+            : 409;
+      return NextResponse.json({ error: message, code: err.code }, { status });
+    }
     if (/not found/i.test(message)) return NextResponse.json({ error: message }, { status: 404 });
     return NextResponse.json({ error: message }, { status: 500 });
   }

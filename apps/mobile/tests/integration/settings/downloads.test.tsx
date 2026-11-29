@@ -1,15 +1,17 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 import { AuthProvider } from '@/auth/AuthContext';
-import { NavigationContainer } from '@react-navigation/native';
+import { KitPlatformProvider, type KitPlatform } from '@/components/kit';
 import Downloads from '@/screens/settings/Downloads';
 import { useConnectivity } from '@/state/connectivityStore';
 import { useToasts } from '@/state/toastStore';
 import { useReaderDownloads } from '@/state/readerDownloadsStore';
+import { loadOfflineSettings } from '@/features/reader/lib/offline-settings';
 import type { OfflineItem } from '@/features/reader/lib/useOfflineDownloads';
+import { UNDO_MS } from '@/features/downloads/usePendingRemoval';
 
-// Stable token so the screen's auth-dependent children find an AuthProvider.
 jest.mock('@/auth/token-store', () => ({
   tokenStore: {
     load: jest.fn().mockResolvedValue({
@@ -24,322 +26,410 @@ jest.mock('@/auth/token-store', () => ({
   },
 }));
 
-// ── Mockable Downloads data ────────────────────────────────────────────────
-// The screen's on-mount data comes ONLY from useOfflineDownloads (a disk scan,
-// no network) — mock it directly so no real request fires (SP1 reachability
-// trap). `useSeries` is mocked so "download rest of series" can enumerate
-// volumes; `downloadReadable` is mocked so we assert enqueue without touching
-// the network or the filesystem.
-const mockRemoveOne = jest.fn();
-const mockRemoveMany = jest.fn();
+// The screen's disk data comes only from useOfflineDownloads (a disk scan).
+const mockRemoveMany = jest.fn().mockResolvedValue(undefined);
 let mockItems: OfflineItem[] = [];
-
 jest.mock('@/features/reader/lib/useOfflineDownloads', () => ({
+  KEY: ['offline-downloads'],
   useOfflineDownloads: () => ({
     items: mockItems,
-    totalBytes: mockItems.reduce((s: number, it: OfflineItem) => s + it.bytes, 0),
-    byType: { manga: 0, comic: 0, novel: 0, ebook: 0, audio: 0 },
+    totalBytes: 0,
+    byType: {},
     isLoading: false,
     refetch: jest.fn(),
-    removeOne: mockRemoveOne,
+    removeOne: jest.fn(),
     removeMany: mockRemoveMany,
   }),
 }));
-jest.mock('@/features/reader/lib/offline-settings', () => ({
-  useOfflineSettings: () => ({
-    settings: { autoDownloadNext: true, wifiOnly: true },
-    setAutoDownloadNext: jest.fn(),
-    setWifiOnly: jest.fn(),
-  }),
-}));
-
-let mockSeriesData: { volumesList: unknown[] } | undefined;
-jest.mock('@/api/hooks/useSeries', () => ({
-  useSeries: () => ({ data: mockSeriesData }),
-}));
-
-const mockDownloadReadable = jest.fn().mockResolvedValue({ ok: true });
-jest.mock('@/state/readerDownloadsStore', () => {
-  const actual = jest.requireActual('@/state/readerDownloadsStore');
-  return { ...actual, downloadReadable: (...args: unknown[]) => mockDownloadReadable(...args) };
+jest.mock('@/features/reader/lib/offline-download', () => {
+  const actual = jest.requireActual('@/features/reader/lib/offline-download');
+  return { ...actual, diskSpace: jest.fn().mockResolvedValue({ free: 20 * GB, total: 64 * GB }) };
 });
 
-// A two-volume series group + a standalone single item.
-function seriesItem(): OfflineItem {
+const mockPause = jest.fn();
+const mockRetry = jest.fn().mockResolvedValue({ ok: true });
+const mockDiscard = jest.fn().mockResolvedValue(undefined);
+const mockDownload = jest.fn().mockResolvedValue({ ok: true });
+const mockResume = jest.fn().mockResolvedValue(undefined);
+jest.mock('@/state/readerDownloadsStore', () => {
+  const actual = jest.requireActual('@/state/readerDownloadsStore');
   return {
-    readableKey: 'page_file_1',
-    readableKeys: ['page_file_1', 'page_file_2'],
+    ...actual,
+    pauseDownload: (...a: unknown[]) => mockPause(...a),
+    pauseAllDownloads: jest.fn(),
+    retryDownload: (...a: unknown[]) => mockRetry(...a),
+    discardDownload: (...a: unknown[]) => mockDiscard(...a),
+    downloadReadable: (...a: unknown[]) => mockDownload(...a),
+    resumeInterruptedDownloads: (...a: unknown[]) => mockResume(...a),
+  };
+});
+
+const MB = 1024 * 1024;
+const GB = 1024 * MB;
+
+// Series 1 is the MSW fixture 'Vinland Saga' (25 volumes, 22 owned, vol 1 read).
+function vinland(): OfflineItem {
+  const vols = [1, 2].map((n) => ({
+    readableKey: `page_file_${999 + n}`,
+    title: `Vol. ${n}`,
+    bytes: 140 * MB,
+    broken: false,
+    downloadedAt: 1000 + n,
+  }));
+  return {
+    readableKey: vols[0]!.readableKey,
+    readableKeys: vols.map((v) => v.readableKey),
     volumeCount: 2,
-    title: 'Berserk Vol 1',
-    seriesName: 'Berserk',
+    title: 'Vinland Saga',
+    seriesName: 'Vinland Saga',
     contentType: 'manga',
-    coverUrl: 'file:///d/cover.img',
+    coverUrl: null,
     hue: 12,
-    seriesId: 5,
-    bytes: 3000,
-    lastReadAt: 10,
-    downloadedAt: 1000,
+    seriesId: 1,
+    bytes: 280 * MB,
+    lastReadAt: 0,
+    downloadedAt: 1001,
     resolved: true,
     broken: false,
-    volumes: [
-      { readableKey: 'page_file_1', title: 'Berserk Vol 1', bytes: 1000, broken: false, downloadedAt: 2000 },
-      { readableKey: 'page_file_2', title: 'Berserk Vol 2', bytes: 2000, broken: false, downloadedAt: 1000 },
-    ],
+    volumes: vols,
   };
 }
-
-function standaloneItem(): OfflineItem {
+function dune(): OfflineItem {
   return {
-    readableKey: 'page_file_99',
-    readableKeys: ['page_file_99'],
+    readableKey: 'page_file_77',
+    readableKeys: ['page_file_77'],
     volumeCount: 1,
-    title: 'A Standalone Book',
-    seriesName: 'A Standalone Book',
+    title: 'Dune',
+    seriesName: 'Dune',
     contentType: 'ebook',
     coverUrl: null,
     hue: 150,
     seriesId: null,
-    bytes: 500,
-    lastReadAt: 5,
+    bytes: 3 * MB,
+    lastReadAt: 0,
     downloadedAt: 5000,
     resolved: true,
     broken: false,
     volumes: [
-      { readableKey: 'page_file_99', title: 'A Standalone Book', bytes: 500, broken: false, downloadedAt: 5000 },
+      {
+        readableKey: 'page_file_77',
+        title: 'Dune',
+        bytes: 3 * MB,
+        broken: false,
+        downloadedAt: 5000,
+      },
     ],
   };
 }
 
-function setOnline(): void {
-  useConnectivity.setState({ deviceOnline: true, serverReachable: true, lastPingAt: 0 });
-}
-function setOffline(): void {
-  useConnectivity.setState({ deviceOnline: false, serverReachable: false, lastPingAt: 0 });
-}
-
-// Fix "now" so timeLeft is deterministic. 1000ms downloaded + 30d TTL - now.
-const NOW = 1000 + 5 * 24 * 60 * 60 * 1000; // 25 days remaining for the series row
-
-function renderDownloads() {
+async function renderDownloads(platform: KitPlatform = 'ios') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  await render(
     <ThemeProvider>
-      <AuthProvider>
-        <QueryClientProvider client={qc}>
-          <NavigationContainer>
-            <Downloads now={() => NOW} />
-          </NavigationContainer>
-        </QueryClientProvider>
-      </AuthProvider>
+      <KitPlatformProvider platform={platform}>
+        <AuthProvider>
+          <QueryClientProvider client={qc}>
+            <Downloads />
+          </QueryClientProvider>
+        </AuthProvider>
+      </KitPlatformProvider>
     </ThemeProvider>,
   );
 }
 
-beforeEach(() => {
+const lastToast = () => useToasts.getState().toasts.at(-1);
+
+beforeEach(async () => {
+  await AsyncStorage.clear();
   mockItems = [];
-  mockSeriesData = undefined;
-  mockRemoveOne.mockClear();
-  mockRemoveMany.mockClear();
-  mockDownloadReadable.mockClear();
-  // Reset the in-flight downloads store so active-section tests don't bleed.
+  jest.clearAllMocks();
   useReaderDownloads.setState({ downloads: {} });
-  setOnline();
-});
-
-it('renders the empty state when no downloads', async () => {
-  await renderDownloads();
-  await waitFor(() => expect(screen.getByText(/No downloads on this device/)).toBeTruthy());
-});
-
-it('renders the Downloads heading', async () => {
-  await renderDownloads();
-  await waitFor(() => expect(screen.getByText('Downloads')).toBeTruthy());
-});
-
-it('renders the Browse library button in the empty state', async () => {
-  await renderDownloads();
-  await waitFor(() => expect(screen.getByTestId('btn-browse-library')).toBeTruthy());
-});
-
-it('renders a series group row with the series name, volume count, and a time-left string', async () => {
-  mockItems = [seriesItem()];
-  await renderDownloads();
-  await waitFor(() => expect(screen.getByTestId('download-series-5')).toBeTruthy());
-  expect(screen.getByText('Berserk')).toBeTruthy();
-  expect(screen.getByText('2 volumes')).toBeTruthy();
-  // 25 days remaining → "25d left" on the series row's time-left text.
-  const tl = screen.getAllByTestId('download-time-left');
-  expect(tl.some((n) => n.props.children === '25d left')).toBe(true);
-});
-
-it('expands a series row on tap, revealing its per-volume rows', async () => {
-  mockItems = [seriesItem()];
-  await renderDownloads();
-  await waitFor(() => expect(screen.getByTestId('download-series-5')).toBeTruthy());
-  // Collapsed: no volume rows yet.
-  expect(screen.queryByTestId('download-volume-page_file_2')).toBeNull();
-  fireEvent.press(screen.getByTestId('download-series-expand-5'));
-  await waitFor(() => expect(screen.getByTestId('download-volume-page_file_1')).toBeTruthy());
-  expect(screen.getByTestId('download-volume-page_file_2')).toBeTruthy();
-  expect(screen.getByText('Berserk Vol 2')).toBeTruthy();
-});
-
-it('per-volume Remove calls removeMany with that single key', async () => {
-  mockItems = [seriesItem()];
-  await renderDownloads();
-  await waitFor(() => expect(screen.getByTestId('download-series-5')).toBeTruthy());
-  fireEvent.press(screen.getByTestId('download-series-expand-5'));
-  await waitFor(() => expect(screen.getByTestId('download-remove-volume-page_file_2')).toBeTruthy());
-  fireEvent.press(screen.getByTestId('download-remove-volume-page_file_2'));
-  expect(mockRemoveMany).toHaveBeenCalledWith(['page_file_2']);
-});
-
-it('per-series Remove all calls removeMany with every volume key', async () => {
-  mockItems = [seriesItem()];
-  await renderDownloads();
-  await waitFor(() => expect(screen.getByTestId('download-remove-series-5')).toBeTruthy());
-  fireEvent.press(screen.getByTestId('download-remove-series-5'));
-  expect(mockRemoveMany).toHaveBeenCalledWith(['page_file_1', 'page_file_2']);
-});
-
-it('offline: Download rest of series is gated — toasts and does not enqueue', async () => {
-  mockItems = [seriesItem()];
-  mockSeriesData = { volumesList: [{ libraryFileId: 3, title: 'Berserk Vol 3', coverUrl: null }] };
   useToasts.setState({ toasts: [] });
-  setOffline();
-  await renderDownloads();
-  await waitFor(() => expect(screen.getByTestId('download-series-download-5')).toBeTruthy());
-  fireEvent.press(screen.getByTestId('download-series-download-5'));
-  await waitFor(() =>
-    expect(useToasts.getState().toasts.at(-1)?.message).toBe('Unavailable offline'),
-  );
-  expect(mockDownloadReadable).not.toHaveBeenCalled();
+  useConnectivity.setState({ deviceOnline: true, serverReachable: true, onCellular: false });
 });
 
-it('offline: per-volume Redownload is gated — toasts and does not enqueue', async () => {
-  mockItems = [seriesItem()];
-  mockSeriesData = { volumesList: [{ libraryFileId: 3, title: 'Berserk Vol 3', coverUrl: null }] };
-  useToasts.setState({ toasts: [] });
-  setOffline();
-  await renderDownloads();
-  await waitFor(() => expect(screen.getByTestId('download-series-expand-5')).toBeTruthy());
-  fireEvent.press(screen.getByTestId('download-series-expand-5'));
-  await waitFor(() => expect(screen.getByTestId('download-volume-redownload-page_file_2')).toBeTruthy());
-  fireEvent.press(screen.getByTestId('download-volume-redownload-page_file_2'));
-  await waitFor(() =>
-    expect(useToasts.getState().toasts.at(-1)?.message).toBe('Unavailable offline'),
-  );
-  expect(mockDownloadReadable).not.toHaveBeenCalled();
-});
-
-it('online: Download rest of series enqueues only the volumes not already offline, with seriesName in meta', async () => {
-  mockItems = [seriesItem()];
-  // Vol 1 (file 1) + Vol 2 (file 2) are already offline (page_file_1/2); vol 3
-  // (file 3) is the only new one to enqueue.
-  mockSeriesData = {
-    volumesList: [
-      { libraryFileId: 1, title: 'Berserk Vol 1', coverUrl: null },
-      { libraryFileId: 2, title: 'Berserk Vol 2', coverUrl: null },
-      { libraryFileId: 3, title: 'Berserk Vol 3', coverUrl: 'http://c/3.jpg' },
-    ],
-  };
-  await renderDownloads();
-  await waitFor(() => expect(screen.getByTestId('download-series-download-5')).toBeTruthy());
-  fireEvent.press(screen.getByTestId('download-series-download-5'));
-  await waitFor(() => expect(mockDownloadReadable).toHaveBeenCalledTimes(1));
-  const [key, meta] = mockDownloadReadable.mock.calls[0]!;
-  expect(key).toBe('page:file:3');
-  expect(meta.seriesName).toBe('Berserk');
-  expect(meta.title).toBe('Berserk Vol 3');
-  expect(meta.contentType).toBe('manga');
-  expect(meta.serverUrl).toBe('https://srv');
-  expect(meta.token).toBe('t');
-});
-
-it('renders a standalone (non-series) item as its own row, keyed by readableKey', async () => {
-  mockItems = [standaloneItem()];
-  await renderDownloads();
-  // Standalone rows have no seriesId, so the testID falls back to readableKey.
-  await waitFor(() => expect(screen.getByTestId('download-series-page_file_99')).toBeTruthy());
-  expect(screen.getByText('A Standalone Book')).toBeTruthy();
-  fireEvent.press(screen.getByTestId('download-remove-series-page_file_99'));
-  expect(mockRemoveMany).toHaveBeenCalledWith(['page_file_99']);
-});
-
-// ── Paused / Resume / Retry ────────────────────────────────────────────────
-
-it('paused entry: renders a Paused badge + progress bar + Resume button', async () => {
-  // Seed the in-flight downloads store with a paused entry.
-  useReaderDownloads.setState({
-    downloads: {
-      'page:file:77': {
-        state: 'paused',
-        pct: 42,
-        bytes: 500_000,
-        title: 'Berserk Vol 7',
-        seriesName: 'Berserk',
-        contentType: 'manga',
-        coverUrl: null,
-        volumeLabel: 'Vol. 7',
-      },
-    },
+describe('empty', () => {
+  it('shows the empty state with Browse library and no settings list', async () => {
+    await renderDownloads();
+    await waitFor(() => expect(screen.getByTestId('downloads-empty')).toBeTruthy());
+    expect(screen.getByText('Nothing on this iPhone yet')).toBeTruthy();
+    expect(screen.getByTestId('btn-browse-library')).toBeTruthy();
+    expect(screen.queryByTestId('toggle-wifi-only')).toBeNull();
+    expect(screen.queryByTestId('downloads-more')).toBeNull();
   });
-  await renderDownloads();
-  // The "In progress" section must appear.
-  await waitFor(() => expect(screen.getByTestId('download-inprogress-page:file:77')).toBeTruthy());
-  // Paused badge is rendered.
-  expect(screen.getByText('Paused')).toBeTruthy();
-  // Progress bar % is shown (42%).
-  expect(screen.getByText(/42%/)).toBeTruthy();
-  // Resume button is rendered.
-  expect(screen.getByTestId('dl-resume-page:file:77')).toBeTruthy();
 });
 
-it('paused entry: pressing Resume calls downloadReadable with the key + creds + meta', async () => {
-  useReaderDownloads.setState({
-    downloads: {
-      'page:file:77': {
-        state: 'paused',
-        pct: 42,
-        bytes: 500_000,
-        title: 'Berserk Vol 7',
-        seriesName: 'Berserk',
-        contentType: 'manga',
-        coverUrl: null,
-        volumeLabel: 'Vol. 7',
+describe('populated', () => {
+  beforeEach(() => {
+    mockItems = [vinland(), dune()];
+    useReaderDownloads.setState({
+      downloads: {
+        'page:file:1002': {
+          state: 'downloading',
+          pct: 62,
+          bytes: 90 * MB,
+          seriesId: 1,
+          volumeLabel: 'Vol. 3',
+        },
+        'page:file:1003': {
+          state: 'error',
+          pct: 10,
+          bytes: MB,
+          seriesId: 1,
+          volumeLabel: 'Vol. 4',
+        },
       },
-    },
+    });
   });
-  await renderDownloads();
-  await waitFor(() => expect(screen.getByTestId('dl-resume-page:file:77')).toBeTruthy());
-  fireEvent.press(screen.getByTestId('dl-resume-page:file:77'));
-  await waitFor(() => expect(mockDownloadReadable).toHaveBeenCalledTimes(1));
-  const [key, meta] = mockDownloadReadable.mock.calls[0]!;
-  expect(key).toBe('page:file:77');
-  expect(meta.serverUrl).toBe('https://srv');
-  expect(meta.token).toBe('t');
-  expect(meta.title).toBe('Berserk Vol 7');
-  expect(meta.seriesName).toBe('Berserk');
-  expect(meta.contentType).toBe('manga');
-  expect(meta.volumeLabel).toBe('Vol. 7');
+
+  it('groups by series with storage totals and per-item states', async () => {
+    await renderDownloads();
+    await waitFor(() => expect(screen.getByTestId('download-group-s-1')).toBeTruthy());
+    expect(screen.getByTestId('downloads-storage-used')).toHaveTextContent('374 MB');
+    expect(screen.getByText('2 titles · 3 files · 2 in progress')).toBeTruthy();
+    expect(screen.getByText('2/4 · 371 MB')).toBeTruthy();
+    // Recent first: the group with work in progress is on top.
+    const toggles = screen.getAllByTestId(/^download-group-toggle-/);
+    expect(toggles[0]?.props.testID).toBe('download-group-toggle-s-1');
+
+    await fireEvent.press(screen.getByTestId('download-group-toggle-s-1'));
+    expect(screen.getByTestId('download-unit-state-page_file_1000')).toHaveTextContent(
+      'On this iPhone · 140 MB',
+    );
+    expect(screen.getByTestId('download-unit-state-page-file-1002')).toHaveTextContent(
+      'Downloading · 62% · 90 MB',
+    );
+    expect(screen.getByTestId('download-unit-state-page-file-1003')).toHaveTextContent(
+      "Couldn't finish · 10% · 1.0 MB",
+    );
+    // Finished mark from the server (vol 1 is read in the fixture).
+    await waitFor(() => expect(screen.getByLabelText('Finished')).toBeTruthy());
+    // 22 owned, 4 accounted for on the phone.
+    await waitFor(() => expect(screen.getByTestId('download-rest-s-1')).toBeTruthy());
+    expect(screen.getByText('Download rest of series · 18')).toBeTruthy();
+  });
+
+  it('a finished book with pages left to the server says so', async () => {
+    const d = dune();
+    mockItems = [{ ...d, volumes: [{ ...d.volumes[0]!, skippedPages: 2 }] }];
+    useReaderDownloads.setState({ downloads: {} });
+    await renderDownloads();
+    const toggle = await screen.findByTestId(/^download-group-toggle-/);
+    await fireEvent.press(toggle);
+    expect(screen.getByTestId('download-unit-skipped-page_file_77')).toHaveTextContent(
+      "2 pages couldn't be prepared offline and load from the server when you're online.",
+    );
+  });
+
+  it('a stopped download says why it could not be saved', async () => {
+    useReaderDownloads.setState({
+      downloads: {
+        'page:file:1002': {
+          state: 'paused',
+          pct: 40,
+          bytes: 9 * MB,
+          seriesId: 1,
+          volumeLabel: 'Vol. 3',
+          failReason: 'size-mismatch',
+        },
+        'page:file:1003': {
+          state: 'error',
+          pct: 10,
+          bytes: MB,
+          seriesId: 1,
+          volumeLabel: 'Vol. 4',
+          failReason: 'insufficient-storage',
+        },
+        'page:file:1004': {
+          state: 'paused',
+          pct: 5,
+          bytes: MB,
+          seriesId: 1,
+          volumeLabel: 'Vol. 5',
+          userPaused: true,
+        },
+      },
+    });
+    await renderDownloads();
+    await waitFor(() => expect(screen.getByTestId('download-group-s-1')).toBeTruthy());
+    await fireEvent.press(screen.getByTestId('download-group-toggle-s-1'));
+    expect(screen.getByTestId('download-unit-state-page-file-1002')).toHaveTextContent(
+      'Paused · resumes where it stopped · 40% · 9.0 MB',
+    );
+    expect(screen.getByTestId('download-unit-reason-page-file-1002')).toHaveTextContent(
+      "Couldn't save this book offline: The download was damaged. Try again.",
+    );
+    expect(screen.getByTestId('download-unit-reason-page-file-1003')).toHaveTextContent(
+      "Couldn't save this book offline: There is not enough storage on this device.",
+    );
+    // A pause the user asked for has nothing to explain.
+    expect(screen.queryByTestId('download-unit-reason-page-file-1004')).toBeNull();
+  });
+
+  it('pauses, retries and downloads the rest', async () => {
+    await renderDownloads();
+    await waitFor(() => expect(screen.getByTestId('download-group-s-1')).toBeTruthy());
+    await fireEvent.press(screen.getByTestId('download-group-toggle-s-1'));
+    await fireEvent.press(screen.getByTestId('download-unit-pause-page-file-1002'));
+    expect(mockPause).toHaveBeenCalledWith('page:file:1002');
+    await fireEvent.press(screen.getByTestId('download-unit-retry-page-file-1003'));
+    await waitFor(() =>
+      expect(mockRetry).toHaveBeenCalledWith(
+        'page:file:1003',
+        expect.objectContaining({ token: 't' }),
+      ),
+    );
+    await waitFor(() => expect(screen.getByTestId('download-rest-s-1')).toBeTruthy());
+    await fireEvent.press(screen.getByTestId('download-rest-s-1'));
+    expect(mockDownload).toHaveBeenCalledTimes(18);
+    expect(mockDownload).toHaveBeenCalledWith(
+      'page:file:1004',
+      expect.objectContaining({ seriesId: 1, volumeLabel: 'Vol. 5', seriesName: 'Vinland Saga' }),
+    );
+  });
+
+  it('sorts largest first', async () => {
+    mockItems = [dune(), vinland()];
+    useReaderDownloads.setState({ downloads: {} });
+    await renderDownloads();
+    await waitFor(() => expect(screen.getByTestId('downloads-sort')).toBeTruthy());
+    expect(screen.getAllByTestId(/^download-group-toggle-/)[0]?.props.testID).toBe(
+      'download-group-toggle-k-page_file_77',
+    );
+    await fireEvent.press(screen.getByTestId('downloads-sort'));
+    expect(screen.getByText('Largest first')).toBeTruthy();
+    expect(screen.getAllByTestId(/^download-group-toggle-/)[0]?.props.testID).toBe(
+      'download-group-toggle-s-1',
+    );
+  });
+
+  it('iOS: swipe action removes a title, Undo keeps the files', async () => {
+    jest.useFakeTimers();
+    try {
+      await renderDownloads('ios');
+      await waitFor(() => expect(screen.getByTestId('download-group-k-page_file_77')).toBeTruthy());
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('download-group-swipe-k-page_file_77-action'));
+        jest.advanceTimersByTime(300);
+      });
+      await waitFor(() => expect(screen.queryByTestId('download-group-k-page_file_77')).toBeNull());
+      expect(lastToast()?.message).toBe('Removed Dune from this iPhone');
+      await act(async () => lastToast()?.action?.onPress());
+      expect(screen.getByTestId('download-group-k-page_file_77')).toBeTruthy();
+      await act(async () => {
+        jest.advanceTimersByTime(UNDO_MS + 100);
+      });
+      expect(mockRemoveMany).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('iOS: Select, pick a title, confirm, and the files go after the Undo window', async () => {
+    jest.useFakeTimers();
+    try {
+      await renderDownloads('ios');
+      await waitFor(() => expect(screen.getByTestId('downloads-select')).toBeTruthy());
+      await fireEvent.press(screen.getByTestId('downloads-select'));
+      expect(screen.getByText('Select titles to remove')).toBeTruthy();
+      await fireEvent.press(screen.getByTestId('download-group-toggle-s-1'));
+      const bar = screen.getByTestId('downloads-select-bar');
+      expect(within(bar).getByText('1 title · 4 items')).toBeTruthy();
+      await fireEvent.press(screen.getByTestId('downloads-select-remove'));
+      expect(screen.getByText('Remove 1 title · 4 items?')).toBeTruthy();
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('downloads-confirm-remove'));
+      });
+      expect(screen.queryByTestId('download-group-s-1')).toBeNull();
+      await act(async () => {
+        jest.advanceTimersByTime(UNDO_MS + 100);
+      });
+      expect(mockDiscard).toHaveBeenCalledWith('page:file:1002');
+      expect(mockDiscard).toHaveBeenCalledWith('page:file:1003');
+      expect(mockRemoveMany).toHaveBeenCalledWith(['page_file_1000', 'page_file_1001']);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('Android: long-press enters the contextual selection bar', async () => {
+    await renderDownloads('android');
+    await waitFor(() => expect(screen.getByTestId('download-group-s-1')).toBeTruthy());
+    expect(screen.queryByTestId('downloads-select')).toBeNull();
+    expect(screen.queryByTestId('download-group-swipe-s-1-action')).toBeNull();
+    await fireEvent(screen.getByTestId('download-group-toggle-s-1'), 'longPress');
+    expect(screen.getByTestId('selection-bar')).toBeTruthy();
+    expect(screen.getByTestId('selection-bar-count')).toHaveTextContent('1 title · 4 items');
+    // Tapping the other title adds it.
+    await fireEvent.press(screen.getByTestId('download-group-toggle-k-page_file_77'));
+    expect(screen.getByTestId('selection-bar-count')).toHaveTextContent('2 titles · 5 items');
+    await fireEvent.press(screen.getByTestId('downloads-selection-remove'));
+    expect(screen.getByText('Remove 2 titles · 5 items?')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('selection-bar-close'));
+    expect(screen.queryByTestId('selection-bar')).toBeNull();
+  });
+
+  it('Android: More opens the drop menu with Remove all', async () => {
+    await renderDownloads('android');
+    await waitFor(() => expect(screen.getByTestId('downloads-more')).toBeTruthy());
+    await fireEvent.press(screen.getByTestId('downloads-more'));
+    expect(screen.getByTestId('menu-pause-all')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('menu-remove-all'));
+    expect(screen.getByText('Remove all downloads?')).toBeTruthy();
+  });
+
+  it('settings switches persist, including Remove when finished', async () => {
+    await renderDownloads();
+    await waitFor(() => expect(screen.getByTestId('toggle-auto-remove')).toBeTruthy());
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('toggle-auto-remove'));
+    });
+    await waitFor(async () => expect((await loadOfflineSettings()).autoRemoveFinished).toBe(true));
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('toggle-wifi-only'));
+    });
+    await waitFor(() => expect(mockResume).toHaveBeenCalled());
+    expect((await loadOfflineSettings()).wifiOnly).toBe(false);
+  });
 });
 
-it('error entry: renders a Retry button', async () => {
-  useReaderDownloads.setState({
-    downloads: {
-      'page:file:88': {
-        state: 'error',
-        pct: 10,
-        bytes: 100_000,
-        title: 'Berserk Vol 8',
-        seriesName: 'Berserk',
-        contentType: 'manga',
-        coverUrl: null,
-        volumeLabel: 'Vol. 8',
-      },
-    },
+describe('network', () => {
+  beforeEach(() => {
+    mockItems = [vinland()];
   });
-  await renderDownloads();
-  await waitFor(() => expect(screen.getByTestId('download-inprogress-page:file:88')).toBeTruthy());
-  expect(screen.getByTestId('dl-retry-page:file:88')).toBeTruthy();
+
+  it('offline: warns, keeps the list, and gates Retry', async () => {
+    useConnectivity.setState({ deviceOnline: false, serverReachable: false });
+    useReaderDownloads.setState({
+      downloads: { 'page:file:1003': { state: 'error', pct: 0, bytes: 0, seriesId: 1 } },
+    });
+    await renderDownloads();
+    await waitFor(() => expect(screen.getByTestId('downloads-offline')).toBeTruthy());
+    expect(screen.queryByTestId('download-rest-s-1')).toBeNull();
+    await fireEvent.press(screen.getByTestId('download-group-toggle-s-1'));
+    await fireEvent.press(screen.getByTestId('download-unit-retry-page-file-1003'));
+    expect(mockRetry).not.toHaveBeenCalled();
+    expect(lastToast()?.message).toBe('Unavailable offline');
+  });
+
+  it('mobile data with Wi-Fi only: queued work waits and can go over mobile data', async () => {
+    useConnectivity.setState({ onCellular: true });
+    useReaderDownloads.setState({
+      downloads: {
+        'page:file:1002': { state: 'queued', pct: 0, bytes: 0, seriesId: 1, volumeLabel: 'Vol. 3' },
+      },
+    });
+    await renderDownloads();
+    await waitFor(() => expect(screen.getByTestId('downloads-cellular')).toBeTruthy());
+    expect(screen.getByText(/1 download is waiting for Wi-Fi/)).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('download-group-toggle-s-1'));
+    expect(screen.getByTestId('download-unit-state-page-file-1002')).toHaveTextContent(
+      'Waiting for Wi-Fi · 0 MB',
+    );
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('downloads-cellular-allow'));
+    });
+    await waitFor(() => expect(mockResume).toHaveBeenCalled());
+    expect(screen.queryByTestId('downloads-cellular')).toBeNull();
+  });
 });

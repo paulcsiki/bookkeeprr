@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, ne } from 'drizzle-orm';
 import { getDb } from './client';
 import { mobilePushDevices, type MobilePushDeviceRow } from './schema';
 import { withWriteLock } from './write-lock';
@@ -14,6 +14,17 @@ export async function upsertPushDevice(args: UpsertPushDeviceInput): Promise<Mob
   return withWriteLock(async () => {
     const db = getDb();
     const now = new Date();
+    // A device token identifies one app install, and an install is signed in to
+    // one account at a time: registering it for this user removes it from any
+    // other account, so a shared phone never receives a previous account's pushes.
+    await db
+      .delete(mobilePushDevices)
+      .where(
+        and(
+          eq(mobilePushDevices.deviceToken, args.deviceToken),
+          ne(mobilePushDevices.userId, args.userId),
+        ),
+      );
     const existing = await db
       .select()
       .from(mobilePushDevices)
@@ -85,4 +96,14 @@ export async function listPushDeviceTokensForUsers(
     .from(mobilePushDevices)
     .where(inArray(mobilePushDevices.userId, userIds));
   return rows;
+}
+
+/** Whether any account on this server still has this device token registered. */
+export async function pushTokenRegistered(deviceToken: string): Promise<boolean> {
+  const rows = await getDb()
+    .select({ id: mobilePushDevices.id })
+    .from(mobilePushDevices)
+    .where(eq(mobilePushDevices.deviceToken, deviceToken))
+    .limit(1);
+  return rows.length > 0;
 }

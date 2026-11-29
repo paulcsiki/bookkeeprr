@@ -47,10 +47,7 @@ describe('POST /api/series enqueues a release search for a monitored series', ()
       }),
     );
     expect(res.status).toBe(201);
-    const rows = await getDb()
-      .select()
-      .from(jobs)
-      .where(eq(jobs.kind, 'series_release_search'));
+    const rows = await getDb().select().from(jobs).where(eq(jobs.kind, 'series_release_search'));
     expect(rows).toHaveLength(1);
     expect(JSON.parse(rows[0]!.payloadJson).seriesId).toBeTypeOf('number');
   });
@@ -68,10 +65,7 @@ describe('POST /api/series enqueues a release search for a monitored series', ()
       }),
     );
     expect(res.status).toBeLessThan(400);
-    const rows = await getDb()
-      .select()
-      .from(jobs)
-      .where(eq(jobs.kind, 'series_release_search'));
+    const rows = await getDb().select().from(jobs).where(eq(jobs.kind, 'series_release_search'));
     expect(rows).toHaveLength(1);
   });
 
@@ -92,11 +86,39 @@ describe('POST /api/series enqueues a release search for a monitored series', ()
       }),
     );
     expect(res.status).toBe(201);
-    const rows = await getDb()
-      .select()
-      .from(jobs)
-      .where(eq(jobs.kind, 'series_release_search'));
+    const rows = await getDb().select().from(jobs).where(eq(jobs.kind, 'series_release_search'));
     expect(rows).toHaveLength(1);
+  });
+
+  it('enqueues for an audiobook add (monitored)', async () => {
+    const res = await POST(
+      req({
+        contentType: 'audiobook',
+        asin: 'B08G9PRS1K',
+        title: 'Project Hail Mary',
+        author: 'Andy Weir',
+        qualityProfileId: qpId,
+        monitoring: 'all',
+      }),
+    );
+    expect(res.status).toBe(201);
+    const rows = await getDb().select().from(jobs).where(eq(jobs.kind, 'series_release_search'));
+    expect(rows).toHaveLength(1);
+  });
+
+  it('does NOT enqueue for an unmonitored audiobook add', async () => {
+    const res = await POST(
+      req({
+        contentType: 'audiobook',
+        title: 'Some Audiobook',
+        author: 'Someone',
+        qualityProfileId: qpId,
+        monitoring: 'none',
+      }),
+    );
+    expect(res.status).toBe(201);
+    const rows = await getDb().select().from(jobs).where(eq(jobs.kind, 'series_release_search'));
+    expect(rows).toHaveLength(0);
   });
 
   it('does NOT enqueue when monitoring is none', async () => {
@@ -115,10 +137,7 @@ describe('POST /api/series enqueues a release search for a monitored series', ()
       }),
     );
     expect(res.status).toBe(201);
-    const rows = await getDb()
-      .select()
-      .from(jobs)
-      .where(eq(jobs.kind, 'series_release_search'));
+    const rows = await getDb().select().from(jobs).where(eq(jobs.kind, 'series_release_search'));
     expect(rows).toHaveLength(0);
   });
 });

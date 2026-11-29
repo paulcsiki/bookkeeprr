@@ -1,5 +1,5 @@
 import cron, { type ScheduledTask } from 'node-cron';
-import { enqueueJob } from '../db/jobs';
+import { enqueueJob, recoverInterruptedJobs } from '../db/jobs';
 import { logger } from '../logger';
 import { runOnce, runUntilIdle } from './runner';
 import type { JobKindDescriptor } from './types';
@@ -40,10 +40,7 @@ import {
   type GoogleBooksHydrateResult,
 } from './kinds/googlebooks-hydrate';
 import { ebookHydrateDescriptor, type EbookHydrateResult } from './kinds/ebook-hydrate';
-import {
-  audiobookHydrateDescriptor,
-  type AudiobookHydrateResult,
-} from './kinds/audiobook-hydrate';
+import { audiobookHydrateDescriptor, type AudiobookHydrateResult } from './kinds/audiobook-hydrate';
 import {
   releaseMatchReplayDescriptor,
   type ReleaseMatchReplayResult,
@@ -66,6 +63,13 @@ import {
   bookSeriesDetectDescriptor,
   type BookSeriesDetectResult,
 } from './kinds/book-series-detect';
+import {
+  suwayomiLinkProposeDescriptor,
+  type SuwayomiLinkProposePayload,
+  type SuwayomiLinkProposeResult,
+} from './kinds/suwayomi-link-propose';
+import { volumeBundleDescriptor } from './kinds/volume-bundle';
+import type { BundleResult } from '@/server/bundling/volume-bundle';
 
 export type ScheduleEntry<P, R> = {
   cronExpression: string;
@@ -78,6 +82,28 @@ export type SchedulerHandle = {
   stop(): void;
 };
 
+/**
+ * Startup recovery: jobs still `running` from before this worker booted were
+ * orphaned by a restart or crash. Requeue them (or mark them `interrupted` when
+ * their kind's attempts are used up) so imports, hydrates and scans resume.
+ */
+export async function recoverInterruptedJobsAtStartup(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  entries: readonly ScheduleEntry<any, any>[],
+  bootedAt: Date,
+): Promise<{ requeued: number; interrupted: number }> {
+  const maxByKind = new Map<string, number>();
+  for (const e of entries) maxByKind.set(e.descriptor.kind, e.descriptor.retryPolicy.maxAttempts);
+  const result = await recoverInterruptedJobs(
+    bootedAt,
+    (kind) => maxByKind.get(kind) ?? DEFAULT_RETRY_POLICY.maxAttempts,
+  );
+  if (result.requeued > 0 || result.interrupted > 0) {
+    logger().child({ component: 'scheduler' }).warn(result, 'recovered jobs left running');
+  }
+  return result;
+}
+
 export function startScheduler(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   entries: readonly ScheduleEntry<any, any>[],
@@ -86,22 +112,31 @@ export function startScheduler(
   const tasks: ScheduledTask[] = [];
 
   for (const entry of entries) {
+    // A tick that finds the previous one of the same entry still running skips
+    // (node-cron lets ticks overlap), so one kind never runs twice at once.
+    let tickRunning = false;
     const task = cron.schedule(entry.cronExpression, async () => {
-      if (entry.enqueuePayload) {
-        try {
-          await enqueueJob(entry.descriptor.kind, entry.enqueuePayload());
-        } catch (err) {
-          log.error({ err, kind: entry.descriptor.kind }, 'scheduler enqueue failed');
-        }
-      }
+      if (tickRunning) return;
+      tickRunning = true;
       try {
-        if (entry.drain) {
-          await runUntilIdle(entry.descriptor);
-        } else {
-          await runOnce(entry.descriptor);
+        if (entry.enqueuePayload) {
+          try {
+            await enqueueJob(entry.descriptor.kind, entry.enqueuePayload());
+          } catch (err) {
+            log.error({ err, kind: entry.descriptor.kind }, 'scheduler enqueue failed');
+          }
         }
-      } catch (err) {
-        log.error({ err, kind: entry.descriptor.kind }, 'scheduler run failed');
+        try {
+          if (entry.drain) {
+            await runUntilIdle(entry.descriptor);
+          } else {
+            await runOnce(entry.descriptor);
+          }
+        } catch (err) {
+          log.error({ err, kind: entry.descriptor.kind }, 'scheduler run failed');
+        }
+      } finally {
+        tickRunning = false;
       }
     });
     tasks.push(task);
@@ -278,10 +313,7 @@ export const ebookHydrateEntry: ScheduleEntry<{ seriesId: number }, EbookHydrate
 // Event-driven (enqueued by the audiobook add / refresh-metadata path); no cron
 // pre-enqueue. The entry exists so the scheduler drains pending
 // audiobook_hydrate jobs.
-export const audiobookHydrateEntry: ScheduleEntry<
-  { seriesId: number },
-  AudiobookHydrateResult
-> = {
+export const audiobookHydrateEntry: ScheduleEntry<{ seriesId: number }, AudiobookHydrateResult> = {
   cronExpression: '* * * * *',
   descriptor: audiobookHydrateDescriptor,
   drain: true,
@@ -316,8 +348,10 @@ export const releaseMatchReplayEntry: ScheduleEntry<
   drain: true,
 };
 
+// Ticks hourly; the handler's frequency gate (hourly / daily / weekly / off)
+// decides whether a tick actually fetches.
 export const updatesCheckEntry: ScheduleEntry<Record<string, never>, UpdatesCheckResult> = {
-  cronExpression: '17 3 * * *',
+  cronExpression: '17 * * * *',
   descriptor: updatesCheckDescriptor,
   enqueuePayload: () => ({}),
 };
@@ -332,10 +366,7 @@ export const cloudKeyRotationEntry: ScheduleEntry<Record<string, never>, CloudKe
 
 // On-demand only (no cron pre-enqueue): triggered by POST /api/library/rename-all.
 // The entry exists so the scheduler drains pending library_rename_all jobs.
-export const libraryRenameAllEntry: ScheduleEntry<
-  Record<string, never>,
-  LibraryRenameAllResult
-> = {
+export const libraryRenameAllEntry: ScheduleEntry<Record<string, never>, LibraryRenameAllResult> = {
   cronExpression: '* * * * *',
   descriptor: libraryRenameAllDescriptor,
   drain: true,
@@ -366,5 +397,27 @@ export const prowlarrSyncEntry: ScheduleEntry<Record<string, never>, unknown> = 
 export const bookSeriesDetectEntry: ScheduleEntry<{ seriesId: number }, BookSeriesDetectResult> = {
   cronExpression: '* * * * *',
   descriptor: bookSeriesDetectDescriptor,
+  drain: true,
+};
+
+// Event-driven (enqueued on manga/comic add, monitoring turned on, Suwayomi's
+// first enable and POST /api/suwayomi/links/{seriesId}/propose); no cron
+// pre-enqueue. The entry exists so the scheduler drains pending
+// suwayomi_link_propose jobs each minute.
+export const suwayomiLinkProposeEntry: ScheduleEntry<
+  SuwayomiLinkProposePayload,
+  SuwayomiLinkProposeResult
+> = {
+  cronExpression: '* * * * *',
+  descriptor: suwayomiLinkProposeDescriptor,
+  drain: true,
+};
+
+// Event-driven (enqueued after an import into a volume-granularity series and
+// after a MangaDex chapter sync); no cron pre-enqueue. The entry exists so the
+// scheduler drains pending volume_bundle jobs each minute.
+export const volumeBundleEntry: ScheduleEntry<{ seriesId: number }, BundleResult> = {
+  cronExpression: '* * * * *',
+  descriptor: volumeBundleDescriptor,
   drain: true,
 };

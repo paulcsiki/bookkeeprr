@@ -1,0 +1,111 @@
+appId: com.bookkeeprr.app
+# Tablet readers on a REAL tablet-size device (harness --tablet) against the
+# seeded real server:
+#   comics (series 2): Contents / Bookmark / Display in the top bar, the
+#     leading Contents panel, the Display surface with pages per screen, and
+#     rotation inside the reader keeping the page (no remount).
+# The EPUB and audiobook readers are reader-epub-real.yaml and
+# reader-audio-real.yaml (one flow for all three outran the harness's
+# 360 s per-flow watchdog).
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+
+# --- comics ---
+- scrollUntilVisible:
+    element: { id: 'grid-card-2' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-2' }
+- extendedWaitUntil:
+    visible: { id: 'screen-series-overview' }
+    timeout: 15000
+- tapOn: { id: 'btn-volumes' }
+- scrollUntilVisible:
+    element: { id: 'vol-2' }
+    timeout: 10000
+    centerElement: true
+- tapOn: { id: 'vol-2' }
+# Tablet: a volume tap opens the press-point menu (phone: the action sheet).
+- extendedWaitUntil:
+    visible: { id: 'ctx-read|volume-action-read' }
+    timeout: 10000
+- tapOn: { id: 'ctx-read|volume-action-read' }
+- extendedWaitUntil:
+    visible: { id: 'reader-comics' }
+    timeout: 20000
+- extendedWaitUntil:
+    visible: 'Page . of 3'
+    timeout: 20000
+# The reader hides the shell.
+- assertNotVisible: { id: 'shell-activity-button' }
+- runFlow:
+    when:
+      notVisible: { id: 'reader-chrome-top' }
+    commands:
+      - tapOn: { id: 'reader-tap-overlay' }
+- assertVisible: { id: 'reader-toc-btn' }
+- assertVisible: { id: 'reader-bookmark-btn' }
+- assertVisible: { id: 'reader-settings-btn' }
+- takeScreenshot: reader-land-comics
+- tapOn: { id: 'reader-toc-btn' }
+- extendedWaitUntil:
+    visible: { id: 'reader-toc-panel' }
+    timeout: 5000
+- takeScreenshot: reader-land-comics-contents
+- tapOn: { id: 'reader-toc-panel-scrim' }
+- assertNotVisible: { id: 'reader-toc-panel' }
+- runFlow:
+    when:
+      notVisible: { id: 'reader-chrome-top' }
+    commands:
+      - tapOn: { id: 'reader-tap-overlay' }
+- tapOn: { id: 'reader-settings-btn' }
+# iPad: a popover; Android: a side sheet. Assert the content.
+- extendedWaitUntil:
+    visible: { id: 'reader-pages-per-screen-double' }
+    timeout: 5000
+- takeScreenshot: reader-land-comics-display
+# Two pages per screen (a spread) in landscape.
+- tapOn: { id: 'reader-pages-per-screen-double' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - pressKey: back
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'reader-settings-sheet-backdrop' }
+- assertNotVisible: { id: 'reader-pages-per-screen-double' }
+# Rotate inside the reader: still the reader, still 3 pages, no reload.
+- setOrientation: PORTRAIT
+- waitForAnimationToEnd: { timeout: 5000 }
+- assertVisible: { id: 'reader-comics' }
+- assertNotVisible: { id: 'reader-error' }
+- extendedWaitUntil:
+    visible: 'Page . of 3'
+    timeout: 10000
+- takeScreenshot: reader-port-comics
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- assertVisible: { id: 'reader-comics' }
+- runFlow:
+    when:
+      notVisible: { id: 'reader-back' }
+    commands:
+      - tapOn: { id: 'reader-tap-overlay' }
+- tapOn: { id: 'reader-back' }
+- extendedWaitUntil:
+    visible: { id: 'screen-series-overview' }
+    timeout: 10000
+- assertVisible: { id: 'shell-activity-button' }

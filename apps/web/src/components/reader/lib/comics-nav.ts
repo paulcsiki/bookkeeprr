@@ -51,3 +51,43 @@ export function prevIndex(idx: number, count: number, step: number): number {
 export function pagePair(idx: number, rtl: boolean): [number, number] {
   return rtl ? [idx + 1, idx] : [idx, idx + 1];
 }
+
+/**
+ * The facing-page pairs of a two-page spread, as 0-based page indices in
+ * reading order. With `coverAlone` (the default, like a printed volume) the
+ * cover stands on its own and every later pair starts on an odd index, so
+ * two-page art lines up; otherwise pairs start at page 0. A trailing odd page
+ * stands alone.
+ */
+export function spreadPairs(count: number, coverAlone: boolean): number[][] {
+  const out: number[][] = [];
+  if (count <= 0) return out;
+  let p = 0;
+  if (coverAlone) {
+    out.push([0]);
+    p = 1;
+  }
+  for (; p < count; p += 2) out.push(p + 1 < count ? [p, p + 1] : [p]);
+  return out;
+}
+
+/** Index of the pair containing page `idx` (clamped to the pair list). */
+export function pairIndexOf(pairs: number[][], idx: number): number {
+  const i = pairs.findIndex((pair) => pair.includes(idx));
+  if (i !== -1) return i;
+  return idx < 0 ? 0 : Math.max(0, pairs.length - 1);
+}
+
+/**
+ * Where each page of a visible spread sits inside its half of the stage.
+ * Two pages meet at the gutter: the left-hand page hugs the right edge of its
+ * slot and the right-hand page hugs the left edge. A lone page is centred.
+ * `slot` is the on-screen position (0 = left), not the reading order.
+ */
+export function spreadSlotJustify(
+  slot: number,
+  shown: number,
+): 'flex-end' | 'flex-start' | 'center' {
+  if (shown < 2) return 'center';
+  return slot === 0 ? 'flex-end' : 'flex-start';
+}

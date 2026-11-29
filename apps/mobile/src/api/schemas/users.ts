@@ -18,6 +18,7 @@ export const UserRow = z.preprocess(
     role: z.enum(['admin', 'user']),
     source: z.enum(USER_SOURCES),
     disabled: z.boolean(),
+    mustChangePassword: z.boolean().optional(),
     avatarUrl: z.string().nullable().optional(),
     createdAt: z.union([z.string(), z.number()]).nullable().optional(),
     lastLoginAt: z.union([z.string(), z.number()]).nullable().optional(),

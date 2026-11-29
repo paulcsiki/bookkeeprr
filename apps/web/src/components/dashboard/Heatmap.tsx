@@ -44,7 +44,7 @@ export function Heatmap({
   const accent = `var(${accentVar})`;
 
   const levelColor = (level: number): string => {
-    if (level === 0) return 'var(--color-elevated)';
+    if (level === 0) return 'var(--color-muted)';
     return `color-mix(in srgb, ${accent} ${Math.round(LEVEL_ALPHA[level]! * 100)}%, transparent)`;
   };
 

@@ -1,13 +1,35 @@
 'use client';
 
 import { useState } from 'react';
-import Link from 'next/link';
-import { Card } from '@/components/ui/card';
+import {
+  ArrowUpRight,
+  Box,
+  CalendarClock,
+  Check,
+  CircleCheck,
+  CircleHelp,
+  History,
+  Loader2,
+  RefreshCw,
+  Rocket,
+  Tags,
+  X,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Switch } from '@/components/ui/switch';
-import { SettingsSection, SettingRow } from '@/components/shell/SettingsSection';
+import { RelativeTime } from '@/components/RelativeTime';
 import { VersionHistoryDialog } from '@/components/VersionHistoryDialog';
+import {
+  Cards,
+  PageHead,
+  Row,
+  SegEnd,
+  SettingsCard,
+  StatusPill,
+  ToggleEnd,
+} from '@/components/settings/ui';
 import { apiFetch } from '@/lib/api-fetch';
+import { errorMessage, readJson } from '@/lib/api-error';
+import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 
 export function formatUptime(seconds: number): string {
@@ -52,33 +74,32 @@ type Props = {
   };
 };
 
-const FREQUENCY_OPTIONS: { value: Frequency; label: string }[] = [
-  { value: 'off', label: 'Off' },
-  { value: 'hourly', label: 'Hourly' },
-  { value: 'daily', label: 'Daily' },
-  { value: 'weekly', label: 'Weekly' },
+const FREQUENCY_OPTIONS: { v: Frequency; l: string }[] = [
+  { v: 'off', l: 'Off' },
+  { v: 'hourly', l: 'Hourly' },
+  { v: 'daily', l: 'Daily' },
+  { v: 'weekly', l: 'Weekly' },
 ];
 
-const BEHAVIOR_OPTIONS: { value: Behavior; label: string }[] = [
-  { value: 'notify', label: 'Notify' },
-  { value: 'auto-download', label: 'Auto-download' },
-  { value: 'auto-install', label: 'Auto-install' },
+const BEHAVIOR_OPTIONS: { v: Behavior; l: string }[] = [
+  { v: 'notify', l: 'Notify' },
+  { v: 'auto-download', l: 'Auto-download' },
+  { v: 'auto-install', l: 'Auto-install' },
 ];
 
-const SEGMENT_BASE =
-  'rounded px-2.5 py-1 text-xs font-medium transition-colors';
-const SEGMENT_ACTIVE = 'bg-primary text-primary-foreground';
-const SEGMENT_IDLE = 'bg-muted text-muted-foreground hover:bg-muted/70';
+const MODE_OPTIONS: { v: 'auto' | 'docker' | 'kubernetes'; l: string }[] = [
+  { v: 'auto', l: 'Detect' },
+  { v: 'docker', l: 'Docker' },
+  { v: 'kubernetes', l: 'Kubernetes' },
+];
 
-// Update status → label + status-token classes. Solid card background with a
-// status-tinted text + border (mirrors <ContentTypePill>); never translucent.
-type UpdateStatus = 'current' | 'update' | 'error' | 'unknown';
-const STATUS_META: Record<UpdateStatus, { label: string; cls: string }> = {
-  current: { label: 'Up to date', cls: 'text-ok border-ok/40' },
-  update: { label: 'Update available', cls: 'text-warn border-warn/40' },
-  error: { label: 'Unknown', cls: 'text-err border-err/40' },
-  unknown: { label: 'Unknown', cls: 'text-muted-foreground border-border' },
-};
+const CHANNELS: { name: string; desc: string; current: boolean }[] = [
+  { name: 'Stable', desc: 'Tagged releases on GitHub. Recommended.', current: true },
+  { name: 'Beta', desc: 'Release candidates. Help test before stable cuts.', current: false },
+  { name: 'Nightly', desc: 'Builds from main. Things will break.', current: false },
+];
+
+type UpdateStatus = 'checking' | 'current' | 'update' | 'error' | 'unknown';
 
 export function UpdatesForm({ initial }: Props): React.JSX.Element {
   const [config, setConfig] = useState(initial.config);
@@ -120,15 +141,23 @@ export function UpdatesForm({ initial }: Props): React.JSX.Element {
     try {
       const r = await apiFetch('/api/updates/check', { method: 'POST' });
       if (r.status === 429) {
-        const body = (await r.json()) as { retryAfterSeconds: number };
-        toast.warning(`Already checked recently — try again in ${body.retryAfterSeconds}s`);
+        const body = await readJson<{ retryAfterSeconds?: number }>(r);
+        toast.warning(
+          typeof body?.retryAfterSeconds === 'number'
+            ? `Already checked recently, try again in ${body.retryAfterSeconds}s`
+            : 'Already checked recently, try again shortly',
+        );
         return;
       }
       if (!r.ok) {
-        toast.error(`Check failed: ${await r.text()}`);
+        toast.error(await errorMessage(r, 'Check failed'));
         return;
       }
-      const body = (await r.json()) as { state: typeof initial.state };
+      const body = await readJson<{ state?: typeof initial.state }>(r);
+      if (body?.state === undefined) {
+        toast.error(`Check failed (HTTP ${r.status})`);
+        return;
+      }
       setState(body.state);
       toast.success('Update check complete');
     } finally {
@@ -139,264 +168,269 @@ export function UpdatesForm({ initial }: Props): React.JSX.Element {
   const updateAvailable =
     state.latestVersion !== null && state.latestVersion !== `v${initial.buildInfo.version}`;
 
-  const status: UpdateStatus = state.fetchError
-    ? 'error'
-    : updateAvailable
-      ? 'update'
-      : state.latestVersion !== null
-        ? 'current'
-        : 'unknown';
+  const status: UpdateStatus = busy
+    ? 'checking'
+    : state.fetchError
+      ? 'error'
+      : updateAvailable
+        ? 'update'
+        : state.latestVersion !== null
+          ? 'current'
+          : 'unknown';
+
+  const heroTitle: Record<UpdateStatus, string> = {
+    checking: 'Checking GitHub...',
+    update: `${state.latestVersion ?? ''} is available`,
+    error: "Couldn't check for updates",
+    current: "You're up to date",
+    unknown: 'Not checked yet',
+  };
+  const HeroIcon =
+    status === 'checking'
+      ? Loader2
+      : status === 'update'
+        ? Rocket
+        : status === 'error'
+          ? X
+          : status === 'current'
+            ? CircleCheck
+            : CircleHelp;
+  const heroTone =
+    status === 'update'
+      ? 'bg-primary text-primary-foreground'
+      : status === 'error'
+        ? 'bg-err text-background'
+        : status === 'current'
+          ? 'bg-ok text-background'
+          : 'bg-elevated-2 text-muted-foreground';
+
+  const runningLine = (
+    <>
+      Running v{initial.buildInfo.version} ({initial.buildInfo.commit})
+      {state.fetchedAt ? (
+        <>
+          {' · last checked '}
+          <RelativeTime date={state.fetchedAt} />
+        </>
+      ) : (
+        ' · no successful check yet'
+      )}
+    </>
+  );
+
+  const buildFacts: [string, string][] = [
+    ['Version', `v${initial.buildInfo.version}`],
+    ['Commit', initial.buildInfo.commit],
+    ['Built', initial.buildInfo.builtAt],
+    ['Runtime', initial.buildInfo.runtime],
+    ['Channel', initial.buildInfo.channel],
+    ['Uptime', formatUptime(initial.buildInfo.uptime)],
+  ];
 
   return (
-    <div className="space-y-7">
-      <div className="flex justify-end">
-        <Button onClick={checkNow} disabled={busy} variant="outline" size="sm">
-          Check now
-        </Button>
-      </div>
-
-      {updateAvailable ? (
-        <Card className="space-y-3 border-primary/40 p-4">
-          <div className="text-sm">
-            <span className="font-medium">{state.latestVersion}</span> available
-          </div>
-          <div className="flex items-center gap-3">
-            {state.latestReleaseUrl ? (
-              <Link
+    <>
+      <PageHead
+        title="Updates"
+        desc="bookkeeprr checks GitHub for new releases. It never installs itself; when an update is out you get the right command for how you run it."
+        actions={
+          <>
+            <Button variant="outline" onClick={() => setHistoryOpen(true)}>
+              <History aria-hidden /> Release notes
+            </Button>
+            <Button variant="outline" onClick={() => void checkNow()} disabled={busy}>
+              {busy ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
+              Check now
+            </Button>
+          </>
+        }
+      />
+      <Cards>
+        <section
+          aria-label="Update status"
+          className={cn(
+            'overflow-hidden rounded-2xl border bg-card',
+            status === 'update' ? 'border-primary' : 'border-border',
+          )}
+        >
+          <div className="flex flex-wrap items-center gap-4 p-5">
+            <span className={cn('grid size-12 shrink-0 place-items-center rounded-2xl', heroTone)}>
+              <HeroIcon
+                className={cn('size-6', status === 'checking' && 'animate-spin')}
+                aria-hidden
+              />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="font-display text-[22px] font-semibold">{heroTitle[status]}</div>
+              <div className="mt-0.5 break-words font-mono text-[12.5px] text-muted-foreground">
+                {status === 'error' ? state.fetchError : runningLine}
+              </div>
+            </div>
+            {status === 'update' && state.latestReleaseUrl ? (
+              <a
                 href={state.latestReleaseUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-xs text-primary underline-offset-4 hover:underline"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-elevated px-3 text-[13px] font-medium hover:bg-hover"
               >
-                Read on GitHub &rarr;
-              </Link>
+                Read on GitHub <ArrowUpRight className="size-3.5" aria-hidden />
+              </a>
             ) : null}
-            <Button variant="outline" size="sm" onClick={() => setHistoryOpen(true)}>
-              View changelog
-            </Button>
           </div>
-          <div className="space-y-1 border-t border-border pt-3 text-xs">
-            <div className="font-medium">How to install</div>
-            {initial.effectiveMode === 'docker' ? (
-              <pre className="whitespace-pre-wrap break-all rounded bg-muted/30 p-2 font-mono text-xs">
-                docker compose pull &amp;&amp; docker compose up -d
-              </pre>
-            ) : initial.effectiveMode === 'kubernetes' ? (
-              <p className="text-muted-foreground">
-                Update via your orchestrator (Helm, ArgoCD, kubectl set image, etc.). bookkeeprr
-                does not self-install in Kubernetes.
-              </p>
-            ) : (
-              <p className="text-muted-foreground">
-                Update method depends on how you deployed bookkeeprr. Pull the new image and restart
-                your container.
-              </p>
-            )}
-          </div>
-        </Card>
-      ) : null}
-
-      <SettingsSection
-        name="Release channel"
-        description="Only the stable channel is selectable today. Beta and Nightly will come when versioned releases ship."
-      >
-        <div className="grid grid-cols-3 gap-2">
-          <div className="space-y-1 rounded border border-primary/40 bg-primary/5 p-3">
-            <div className="text-sm font-medium">Stable</div>
-            <div className="text-xs text-muted-foreground">
-              Production-ready. Tagged releases on GitHub.
-            </div>
-            <div className="font-mono text-[10px] uppercase tracking-wider text-primary">
-              Current
-            </div>
-          </div>
-          <div className="space-y-1 rounded border border-border p-3 opacity-50">
-            <div className="text-sm font-medium">Beta</div>
-            <div className="text-xs text-muted-foreground">
-              Release candidates. Help test before stable cuts.
-            </div>
-            <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-              Coming soon
-            </div>
-          </div>
-          <div className="space-y-1 rounded border border-border p-3 opacity-50">
-            <div className="text-sm font-medium">Nightly</div>
-            <div className="text-xs text-muted-foreground">
-              Builds from main. Things will break.
-            </div>
-            <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-              Coming soon
-            </div>
-          </div>
-        </div>
-      </SettingsSection>
-
-      <SettingsSection
-        name="Behavior"
-        description="When and how bookkeeprr checks GitHub for new releases."
-      >
-        <SettingRow
-          label="Check for updates"
-          help="How often to poll GitHub Releases."
-          control={
-            <div className="flex gap-1">
-              {FREQUENCY_OPTIONS.map(({ value, label }) => (
-                <button
-                  key={value}
-                  type="button"
-                  data-testid={`freq-${value}`}
-                  onClick={() => void patchConfig({ frequency: value })}
-                  className={[
-                    SEGMENT_BASE,
-                    config.frequency === value ? SEGMENT_ACTIVE : SEGMENT_IDLE,
-                  ].join(' ')}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          }
-        />
-        <div className="space-y-1">
-          <SettingRow
-            label="When an update is ready"
-            help="What to do when a newer release is detected."
-            control={
-              <div className="flex gap-1">
-                {BEHAVIOR_OPTIONS.map(({ value, label }) => (
-                  <button
-                    key={value}
-                    type="button"
-                    data-testid={`behavior-${value}`}
-                    onClick={() => void patchConfig({ behavior: value })}
-                    className={[
-                      SEGMENT_BASE,
-                      config.behavior === value ? SEGMENT_ACTIVE : SEGMENT_IDLE,
-                    ].join(' ')}
-                  >
-                    {label}
-                  </button>
-                ))}
+          {status === 'update' ? (
+            <div className="border-t border-border bg-elevated p-5">
+              <div className="mb-2 font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
+                How to install · {initial.effectiveMode}
               </div>
-            }
-          />
-          {config.behavior !== 'notify' ? (
-            <p className="pl-0 text-xs text-muted-foreground">
-              Auto-{config.behavior === 'auto-download' ? 'download' : 'install'} is not yet
-              supported on this deployment &mdash; falls back to notify.
-            </p>
-          ) : null}
-        </div>
-        <SettingRow
-          label="Show changelog on first launch"
-          help='Auto-opens "What&apos;s new" once after each version bump.'
-          control={
-            <Switch
-              checked={config.showChangelogOnFirstLaunch}
-              onCheckedChange={(v) => void patchConfig({ showChangelogOnFirstLaunch: Boolean(v) })}
-            />
-          }
-        />
-        <SettingRow
-          label="Notify on integrations"
-          help="Post update announcements to Discord and Apprise."
-          control={
-            <Switch
-              checked={config.notifyOnIntegrations}
-              onCheckedChange={(v) => void patchConfig({ notifyOnIntegrations: Boolean(v) })}
-            />
-          }
-        />
-      </SettingsSection>
-
-      <SettingsSection
-        name="Deployment mode"
-        description={
-          <>
-            <span className="block">
-              Detected: <span className="font-mono">{initial.detected}</span>
-            </span>
-            <span className="block">
-              Effective: <span className="font-mono">{initial.effectiveMode}</span>
-            </span>
-          </>
-        }
-      >
-        <div className="space-y-2">
-          <div className="flex flex-wrap gap-2">
-            {(['auto', 'docker', 'kubernetes'] as const).map((m) => (
+              {initial.effectiveMode === 'docker' ? (
+                <pre className="overflow-x-auto rounded-xl border border-border bg-sunken p-4 font-mono text-[12.5px] leading-relaxed text-foreground">
+                  <code>docker compose pull &amp;&amp; docker compose up -d</code>
+                </pre>
+              ) : initial.effectiveMode === 'kubernetes' ? (
+                <p className="text-[13px] text-muted-foreground">
+                  Update via your orchestrator (Helm, ArgoCD, kubectl set image, etc.). bookkeeprr
+                  does not self-install in Kubernetes.
+                </p>
+              ) : (
+                <p className="text-[13px] text-muted-foreground">
+                  Update method depends on how you deployed bookkeeprr. Pull the new image and
+                  restart your container.
+                </p>
+              )}
               <Button
-                key={m}
-                variant={override.mode === m ? 'default' : 'outline'}
+                variant="outline"
                 size="sm"
-                onClick={() => void setMode(m)}
+                className="mt-3"
+                onClick={() => setHistoryOpen(true)}
               >
-                {m}
+                View changelog
               </Button>
+            </div>
+          ) : null}
+        </section>
+
+        <SettingsCard
+          title="Release channel"
+          desc="Only stable releases are published today."
+          icon={Tags}
+        >
+          <div className="grid gap-3 p-5 md:grid-cols-3">
+            {CHANNELS.map((c) => (
+              <div
+                key={c.name}
+                aria-disabled={!c.current || undefined}
+                className={cn(
+                  'rounded-xl border p-4',
+                  c.current ? 'border-primary bg-elevated' : 'border-border opacity-50',
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[14.5px] font-semibold">{c.name}</span>
+                  {c.current ? (
+                    <StatusPill tone="primary" icon={Check}>
+                      Current
+                    </StatusPill>
+                  ) : (
+                    <StatusPill tone="muted">Coming soon</StatusPill>
+                  )}
+                </div>
+                <p className="mt-1 text-[13px] text-muted-foreground">{c.desc}</p>
+              </div>
             ))}
           </div>
-          <p className="text-xs text-muted-foreground">
-            <span className="font-mono">auto</span> detects via{' '}
-            <span className="font-mono">/.dockerenv</span> and{' '}
-            <span className="font-mono">KUBERNETES_SERVICE_HOST</span>.{' '}
-            {initial.detected === 'standalone'
-              ? 'It reads as “standalone” here because bookkeeprr isn’t running inside a recognized container orchestrator (e.g. local/dev or bare-metal). Force a mode to get the matching install instructions.'
-              : 'Override only if detection is wrong.'}
-          </p>
-        </div>
-      </SettingsSection>
+        </SettingsCard>
 
-      <SettingsSection
-        name="Build & runtime"
-        description="The image bookkeeprr is currently running."
-      >
-        <div className="space-y-1 text-xs">
-          <div className="flex gap-3">
-            <span className="w-24 font-mono text-muted-foreground">VERSION</span>
-            <span className="font-mono">v{initial.buildInfo.version}</span>
+        <SettingsCard
+          title="Checking and notices"
+          desc="Changes save as you make them."
+          icon={CalendarClock}
+        >
+          <Row label="Check for updates" help="How often to ask GitHub for new releases.">
+            <SegEnd
+              label="Check frequency"
+              value={config.frequency}
+              onChange={(v) => void patchConfig({ frequency: v })}
+              options={FREQUENCY_OPTIONS}
+            />
+          </Row>
+          <Row
+            label="When an update is ready"
+            help={
+              config.behavior !== 'notify'
+                ? `Auto-${config.behavior === 'auto-download' ? 'download' : 'install'} is not yet supported on this deployment and falls back to notify.`
+                : 'What to do when a newer release is detected. Installing is always up to you.'
+            }
+          >
+            <SegEnd
+              label="When an update is ready"
+              value={config.behavior}
+              onChange={(v) => void patchConfig({ behavior: v })}
+              options={BEHAVIOR_OPTIONS}
+            />
+          </Row>
+          <Row
+            label={`Show "What's new" after updating`}
+            help="Opens the release notes once, the first time someone visits after an update."
+          >
+            <ToggleEnd
+              label="Show what's new after updating"
+              on={config.showChangelogOnFirstLaunch}
+              onChange={(v) => void patchConfig({ showChangelogOnFirstLaunch: v })}
+            />
+          </Row>
+          <Row
+            label="Announce updates on Discord and Apprise"
+            help="Uses the channels set up under Notifications."
+          >
+            <ToggleEnd
+              label="Announce updates on integrations"
+              on={config.notifyOnIntegrations}
+              onChange={(v) => void patchConfig({ notifyOnIntegrations: v })}
+            />
+          </Row>
+        </SettingsCard>
+
+        <SettingsCard
+          title="How bookkeeprr is running"
+          desc="Decides which update instructions you see."
+          icon={Box}
+        >
+          <Row
+            label="Deployment"
+            help={
+              <>
+                Detected <span className="font-mono text-foreground">{initial.detected}</span> via{' '}
+                <span className="font-mono">/.dockerenv</span> and{' '}
+                <span className="font-mono">KUBERNETES_SERVICE_HOST</span>; effective mode{' '}
+                <span className="font-mono text-foreground">{initial.effectiveMode}</span>.{' '}
+                {initial.detected === 'standalone'
+                  ? "It reads as standalone because bookkeeprr isn't running inside a recognized container orchestrator (e.g. local/dev or bare-metal). Force a mode to get the matching install instructions."
+                  : 'Override only if detection is wrong.'}
+              </>
+            }
+          >
+            <SegEnd
+              label="Deployment mode"
+              value={override.mode === 'unknown' ? 'auto' : override.mode}
+              onChange={(v) => void setMode(v)}
+              options={MODE_OPTIONS}
+            />
+          </Row>
+          <div className="grid grid-cols-2 gap-x-8 gap-y-3 px-5 py-4 sm:grid-cols-3 lg:grid-cols-6">
+            {buildFacts.map(([k, v]) => (
+              <div key={k} className="min-w-0">
+                <div className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground">
+                  {k}
+                </div>
+                <div className="mt-1 truncate font-mono text-[13.5px] text-foreground" title={v}>
+                  {v}
+                </div>
+              </div>
+            ))}
           </div>
-          <div className="flex gap-3">
-            <span className="w-24 font-mono text-muted-foreground">COMMIT</span>
-            <span className="font-mono">{initial.buildInfo.commit}</span>
-          </div>
-          <div className="flex gap-3">
-            <span className="w-24 font-mono text-muted-foreground">BUILT</span>
-            <span className="font-mono">{initial.buildInfo.builtAt}</span>
-          </div>
-          <div className="flex gap-3">
-            <span className="w-24 font-mono text-muted-foreground">RUNTIME</span>
-            <span className="font-mono">{initial.buildInfo.runtime}</span>
-          </div>
-          <div className="flex gap-3">
-            <span className="w-24 font-mono text-muted-foreground">CHANNEL</span>
-            <span className="font-mono">{initial.buildInfo.channel}</span>
-          </div>
-          <div className="flex gap-3">
-            <span className="w-24 font-mono text-muted-foreground">UPTIME</span>
-            <span className="font-mono">{formatUptime(initial.buildInfo.uptime)}</span>
-          </div>
-          <div className="mt-2 flex items-center gap-3 border-t border-border pt-2">
-            <span className="w-24 font-mono text-muted-foreground">STATUS</span>
-            <span
-              className={`inline-flex items-center rounded-full border bg-card px-2.5 py-0.5 text-xs font-medium ${STATUS_META[status].cls}`}
-              title={
-                state.fetchError ??
-                (status === 'unknown' ? 'No successful update check yet' : undefined)
-              }
-            >
-              {STATUS_META[status].label}
-            </span>
-          </div>
-          {state.fetchedAt ? (
-            <div className="flex gap-3">
-              <span className="w-24 font-mono text-muted-foreground">LAST CHECK</span>
-              <span className="font-mono">{new Date(state.fetchedAt).toLocaleString()}</span>
-            </div>
-          ) : null}
-        </div>
-      </SettingsSection>
+        </SettingsCard>
+      </Cards>
 
       <VersionHistoryDialog open={historyOpen} onClose={() => setHistoryOpen(false)} />
-    </div>
+    </>
   );
 }

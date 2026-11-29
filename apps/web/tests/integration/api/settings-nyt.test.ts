@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
+import { requestWith, sessionCookie } from '../helpers/sessions';
 import { expectShape } from '../../helpers/assert-spec';
-import { ErrorResponse } from '@/server/openapi/schemas/common';
+import { ErrorResponse, MessageResponse } from '@/server/openapi/schemas/common';
 import { NytSettingsResponse, SettingsOkResponse } from '@/server/openapi/schemas/settings';
 import { nytApiKeySetting } from '@/server/db/settings/nyt';
 import { GET, PUT } from '@/app/api/settings/nyt/route';
@@ -40,14 +41,14 @@ async function userCookie(): Promise<string> {
 describe('GET/PUT /api/settings/nyt', () => {
   it('GET returns redacted apiKey when set', async () => {
     await nytApiKeySetting.set('secret-key');
-    const res = await GET();
+    const res = await GET(requestWith(await sessionCookie('admin', 'reader-admin')));
     await expectShape(NytSettingsResponse, res, 'GET /api/settings/nyt');
     const body = await res.json();
     expect(body.apiKey).toBe('****');
   });
 
   it('GET returns empty string when not set', async () => {
-    const res = await GET();
+    const res = await GET(requestWith(await sessionCookie('admin', 'reader-admin')));
     const body = await res.json();
     expect(body.apiKey).toBe('');
   });
@@ -128,5 +129,19 @@ describe('GET/PUT /api/settings/nyt', () => {
     );
     expect(res.status).toBe(400);
     await expectShape(ErrorResponse, res, 'PUT /api/settings/nyt (400)');
+  });
+});
+
+describe('GET /api/settings/nyt is admin-only', () => {
+  it('401 without a session', async () => {
+    const res = await GET(requestWith(null));
+    expect(res.status).toBe(401);
+    await expectShape(MessageResponse, res, 'GET /api/settings/nyt (401)');
+  });
+
+  it('403 for a member', async () => {
+    const res = await GET(requestWith(await sessionCookie('user', 'reader-member')));
+    expect(res.status).toBe(403);
+    await expectShape(MessageResponse, res, 'GET /api/settings/nyt (403)');
   });
 });

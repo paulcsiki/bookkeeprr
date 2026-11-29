@@ -26,7 +26,11 @@ export const WIDGET_META: Record<WidgetId, { label: string; desc: string; span: 
   continue: { label: 'Continue reading', desc: 'Pick up where you left off', span: 'full' },
   personal: { label: 'Your reading stats', desc: 'Time, units, books & streak', span: 'wide' },
   goals: { label: 'Reading goals', desc: 'Yearly & weekly progress rings', span: 'rail' },
-  leaderboard: { label: 'Household leaderboard', desc: 'Friendly ranking of members', span: 'wide' },
+  leaderboard: {
+    label: 'Household leaderboard',
+    desc: 'Friendly ranking of members',
+    span: 'wide',
+  },
   format: { label: 'By format', desc: 'Breakdown by media type', span: 'rail' },
   feed: { label: 'Household activity', desc: 'What everyone is reading', span: 'wide' },
   releases: { label: 'Upcoming releases', desc: 'New volumes on the way', span: 'rail' },
@@ -111,9 +115,7 @@ const PERIODS: readonly StatsPeriod[] = ['week', 'month', 'year', 'all'];
 /** Parse a `?range=` query value into a StatsPeriod, defaulting to `week`. */
 export function periodFromQuery(raw: string | string[] | undefined): StatsPeriod {
   const value = Array.isArray(raw) ? raw[0] : raw;
-  return (PERIODS as readonly string[]).includes(value ?? '')
-    ? (value as StatsPeriod)
-    : 'week';
+  return (PERIODS as readonly string[]).includes(value ?? '') ? (value as StatsPeriod) : 'week';
 }
 
 /** Mono note for a period, e.g. "this week". */

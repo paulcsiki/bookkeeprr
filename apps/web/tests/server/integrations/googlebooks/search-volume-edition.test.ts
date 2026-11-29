@@ -8,7 +8,11 @@ import {
 afterEach(() => __resetGoogleBooksForTests());
 
 function resp(body: unknown) {
-  return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(body)) });
+  return Promise.resolve({
+    ok: true,
+    status: 200,
+    text: () => Promise.resolve(JSON.stringify(body)),
+  });
 }
 
 describe('searchVolumeEdition', () => {

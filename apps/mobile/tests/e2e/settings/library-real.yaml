@@ -1,0 +1,261 @@
+appId: com.bookkeeprr.app
+# Harness real-server flow: the admin Library pages on a live server. Storage
+# (folder category + after-import mode saved and read back), Naming (template
+# edit saved), Library sync (Calibre address saved), Housekeeping (stepper
+# saved, Run now), plus Release matching, Automatic grabbing and Import from
+# disk rendering. Sign-in is ../onboarding/connected-real-server.yaml.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 10000
+
+# ---- Storage
+- scrollUntilVisible:
+    element: { id: 'row-storage' }
+    centerElement: true
+- tapOn: { id: 'row-storage' }
+- extendedWaitUntil:
+    visible: { id: 'storage-folders' }
+    timeout: 15000
+- takeScreenshot: library-01-storage
+- tapOn: { id: 'storage-folder-manga' }
+- extendedWaitUntil:
+    visible: { id: 'storage-manga-category' }
+    timeout: 10000
+- tapOn: { id: 'storage-manga-category' }
+# A retry finds the value the last attempt saved: clear it first.
+- eraseText: 80
+- inputText: 'harness-manga'
+- takeScreenshot: library-02-storage-folder-sheet
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      # iOS 27 reports a stale frame for a keyboard-lifted sheet for some seconds
+      # (an id tap lands on the keyboard); with the keyboard put away the Done
+      # tap lands. Probed on 27.2: Return works, hideKeyboard does not.
+      - pressKey: Enter
+      - waitForAnimationToEnd: { timeout: 3000 }
+- tapOn: { id: 'sheet-done' }
+# After import sits below the folders, under the save bar: scroll it up.
+- scrollUntilVisible:
+    element: { id: 'storage-cleanup-after_ratio' }
+    centerElement: true
+- tapOn: { id: 'storage-cleanup-after_ratio' }
+- scrollUntilVisible:
+    element: { id: 'storage-ratio' }
+    centerElement: true
+- assertVisible: { id: 'save-bar' }
+- takeScreenshot: library-03-storage-dirty
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'save-bar-save' }
+- extendedWaitUntil:
+    notVisible: { id: 'save-bar' }
+    timeout: 15000
+- tapOn: { id: 'back-button' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 10000
+- tapOn: { id: 'row-storage' }
+- extendedWaitUntil:
+    visible: { id: 'storage-folders' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'storage-ratio' }
+    centerElement: true
+- assertNotVisible: { id: 'save-bar' }
+- takeScreenshot: library-04-storage-reloaded
+- scrollUntilVisible:
+    element: { id: 'storage-cache' }
+    centerElement: true
+- takeScreenshot: library-05-storage-cache
+- tapOn: { id: 'back-button' }
+
+# ---- Naming
+- scrollUntilVisible:
+    element: { id: 'row-naming' }
+    centerElement: true
+- tapOn: { id: 'row-naming' }
+- extendedWaitUntil:
+    visible: { id: 'naming-example' }
+    timeout: 15000
+- takeScreenshot: library-06-naming
+- tapOn: { id: 'naming-ct-ebook' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: library-07-naming-ebook
+- tapOn: { id: 'naming-ct-manga' }
+# Start from the shipped templates so a retry (which finds the edit saved by
+# the failed attempt) behaves like the first run: Reset, and save only when
+# that changed anything.
+- scrollUntilVisible:
+    element: { id: 'naming-reset' }
+    centerElement: true
+- tapOn: { id: 'naming-reset' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn:
+    id: 'save-bar-save'
+    optional: true
+- extendedWaitUntil:
+    notVisible: { id: 'save-bar' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'naming-input-series_folder' }
+    centerElement: true
+# Tap the right end so the text lands after the template, not inside a token.
+- tapOn: { id: 'naming-input-series_folder', point: '97%,50%' }
+- inputText: ' H'
+- assertVisible: { id: 'save-bar' }
+- takeScreenshot: library-08-naming-savebar-keyboard
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'save-bar-save' }
+- extendedWaitUntil:
+    notVisible: { id: 'save-bar' }
+    timeout: 15000
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+# iOS: Maestro cannot hide the keyboard here; Return puts it away.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+# The template change leaves the seeded manga files misnamed: the Rename files
+# prompt opens Rename all (nothing is renamed until Apply).
+- extendedWaitUntil:
+    visible: { id: 'toast-action' }
+    timeout: 15000
+- takeScreenshot: library-08b-rename-prompt
+- tapOn: { id: 'toast-action' }
+- extendedWaitUntil:
+    visible: { id: 'rename-all-sheet' }
+    timeout: 10000
+# Android Back closes the phone sheet, and on iOS a
+# tap on the dimmed area above it does (the scrim's tap is covered by a Jest
+# test; Maestro's id tap would hit the middle of the full-screen scrim).
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - pressKey: back
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { point: '60%,11%' }
+- extendedWaitUntil:
+    notVisible: { id: 'rename-all-sheet' }
+    timeout: 10000
+# Put the shipped templates back for the flows that run after this one.
+- tapOn: { id: 'naming-reset' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'save-bar-save' }
+- extendedWaitUntil:
+    notVisible: { id: 'save-bar' }
+    timeout: 15000
+- tapOn: { id: 'back-button' }
+
+# ---- Library sync
+- scrollUntilVisible:
+    element: { id: 'row-library-sync' }
+    centerElement: true
+- tapOn: { id: 'row-library-sync' }
+- extendedWaitUntil:
+    visible: { id: 'abs-card' }
+    timeout: 15000
+- takeScreenshot: library-09-sync
+- scrollUntilVisible:
+    element: { id: 'cal-enabled' }
+    centerElement: true
+- tapOn: { id: 'cal-enabled' }
+- tapOn: { id: 'cal-baseurl' }
+# A retry finds the value the last attempt saved: clear it first.
+- eraseText: 80
+- inputText: 'http://calibre.invalid:8080'
+- assertVisible: { id: 'save-bar' }
+- takeScreenshot: library-10-sync-savebar-keyboard
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'save-bar-save' }
+- extendedWaitUntil:
+    notVisible: { id: 'save-bar' }
+    timeout: 15000
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+# iOS: Maestro cannot hide the keyboard here; Return puts it away.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+- takeScreenshot: library-11-sync-saved
+- tapOn: { id: 'back-button' }
+
+# ---- Housekeeping
+- scrollUntilVisible:
+    element: { id: 'row-housekeeping' }
+    centerElement: true
+- tapOn: { id: 'row-housekeeping' }
+- extendedWaitUntil:
+    visible: { id: 'hk-backups' }
+    timeout: 15000
+- takeScreenshot: library-12-housekeeping
+- tapOn: { id: 'hk-backups-daily-inc' }
+- assertVisible: { id: 'save-bar' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'save-bar-save' }
+- extendedWaitUntil:
+    notVisible: { id: 'save-bar' }
+    timeout: 15000
+- tapOn: { id: 'housekeeping-run' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: library-13-housekeeping-run
+- tapOn: { id: 'back-button' }
+
+# ---- Release matching and Automatic grabbing
+- scrollUntilVisible:
+    element: { id: 'row-matcher' }
+    direction: UP
+    centerElement: true
+- tapOn: { id: 'row-matcher' }
+- extendedWaitUntil:
+    visible: { id: 'screen-matcher' }
+    timeout: 15000
+- takeScreenshot: library-14-matcher
+- tapOn: { id: 'back-button' }
+- scrollUntilVisible:
+    element: { id: 'row-auto-grab' }
+    centerElement: true
+- tapOn: { id: 'row-auto-grab' }
+- extendedWaitUntil:
+    visible: { id: 'autograb-card' }
+    timeout: 15000
+- tapOn: { id: 'autograb-dryrun' }
+- assertVisible: { id: 'autograb-dryrun-note' }
+- takeScreenshot: library-15-autograb-dryrun
+- tapOn: { id: 'save-bar-discard' }
+- tapOn: { id: 'back-button' }
+
+# ---- Import from disk
+- scrollUntilVisible:
+    element: { id: 'row-library-scan' }
+    direction: UP
+    centerElement: true
+- tapOn: { id: 'row-library-scan' }
+- extendedWaitUntil:
+    visible: { id: 'import-options' }
+    timeout: 15000
+- takeScreenshot: library-16-import-from-disk

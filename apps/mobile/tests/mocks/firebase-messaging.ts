@@ -26,6 +26,9 @@ const state = {
   backgroundHandler: null as BackgroundHandler | null,
   onNotificationOpenedListeners: [] as Listener[],
   initialNotification: null as unknown,
+  onTokenRefreshListeners: [] as ((token: string) => void)[],
+  deletedTokens: 0,
+  holdDelete: false,
 };
 
 export function __resetFirebaseMessaging(): void {
@@ -35,6 +38,25 @@ export function __resetFirebaseMessaging(): void {
   state.backgroundHandler = null;
   state.onNotificationOpenedListeners = [];
   state.initialNotification = null;
+  state.onTokenRefreshListeners = [];
+  state.deletedTokens = 0;
+  state.holdDelete = false;
+}
+
+/** Make `deleteToken()` hang (offline FCM) until the next reset. */
+export function __holdDeleteToken(): void {
+  state.holdDelete = true;
+}
+
+/** Fire an FCM token rotation to every `onTokenRefresh` listener. */
+export function __emitTokenRefresh(token: string): void {
+  state.token = token;
+  state.onTokenRefreshListeners.forEach((l) => l(token));
+}
+
+/** How many times `deleteToken()` ran since the last reset. */
+export function __deletedTokenCount(): number {
+  return state.deletedTokens;
 }
 
 export function __setPermissionStatus(s: PermissionStatus): void {
@@ -83,7 +105,16 @@ function messagingMock() {
         : AuthorizationStatus.DENIED,
     ),
     getToken: jest.fn(async () => state.token),
-    deleteToken: jest.fn(async () => undefined),
+    deleteToken: jest.fn(() => {
+      state.deletedTokens += 1;
+      return state.holdDelete ? new Promise<void>(() => undefined) : Promise.resolve();
+    }),
+    onTokenRefresh: jest.fn((l: (token: string) => void) => {
+      state.onTokenRefreshListeners.push(l);
+      return () => {
+        state.onTokenRefreshListeners = state.onTokenRefreshListeners.filter((x) => x !== l);
+      };
+    }),
     onMessage: jest.fn((l: Listener) => {
       state.onMessageListeners.push(l);
       return () => {

@@ -104,11 +104,11 @@ export async function moveSeriesToGroup(seriesId: number, groupId: number | null
 }
 
 /** seriesCount RECURSIVE (incl. subgroups), subgroupCount direct children. */
-export async function groupCounts(): Promise<Map<number, { seriesCount: number; subgroupCount: number }>> {
+export async function groupCounts(): Promise<
+  Map<number, { seriesCount: number; subgroupCount: number }>
+> {
   const groups = await listGroups();
-  const memberRows = await getDb()
-    .select({ id: series.id, groupId: series.groupId })
-    .from(series);
+  const memberRows = await getDb().select({ id: series.id, groupId: series.groupId }).from(series);
   const children = new Map<number | null, number[]>();
   for (const g of groups) {
     const list = children.get(g.parentId) ?? [];

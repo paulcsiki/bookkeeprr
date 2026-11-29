@@ -6,9 +6,7 @@ import { auditActor, auditContext } from '@/server/audit/request';
 
 export const dynamic = 'force-dynamic';
 
-async function resolveUserId(
-  req: Request,
-): Promise<{ userId: number } | NextResponse> {
+async function resolveUserId(req: Request): Promise<{ userId: number } | NextResponse> {
   const result = await authenticateRequest(req as Parameters<typeof authenticateRequest>[0]);
   if (result.kind !== 'authenticated' || result.actor === 'system') {
     return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });

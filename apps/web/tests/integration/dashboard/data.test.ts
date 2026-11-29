@@ -22,10 +22,20 @@ const YESTERDAY = shiftDay(TODAY, -1);
 beforeEach(async () => {
   h = await seedDb();
   paul = (
-    await insertUser({ username: 'paul', passwordHash: 'x', role: 'admin', mustChangePassword: false })
+    await insertUser({
+      username: 'paul',
+      passwordHash: 'x',
+      role: 'admin',
+      mustChangePassword: false,
+    })
   ).id;
   maya = (
-    await insertUser({ username: 'maya', passwordHash: 'x', role: 'user', mustChangePassword: false })
+    await insertUser({
+      username: 'maya',
+      passwordHash: 'x',
+      role: 'user',
+      mustChangePassword: false,
+    })
   ).id;
 });
 afterEach(() => h.cleanup());
@@ -33,8 +43,20 @@ afterEach(() => h.cleanup());
 describe('loadDashboardData — populated install', () => {
   beforeEach(async () => {
     // Paul reads manga today + yesterday (streak 2), finishes a book.
-    await addReadingTime({ userId: paul, day: TODAY, seconds: 3600, units: 40, contentType: 'manga' });
-    await addReadingTime({ userId: paul, day: YESTERDAY, seconds: 1800, units: 20, contentType: 'ebook' });
+    await addReadingTime({
+      userId: paul,
+      day: TODAY,
+      seconds: 3600,
+      units: 40,
+      contentType: 'manga',
+    });
+    await addReadingTime({
+      userId: paul,
+      day: YESTERDAY,
+      seconds: 1800,
+      units: 20,
+      contentType: 'ebook',
+    });
     await upsertProgress({
       userId: paul,
       readableKey: 'manga:vol:7',
@@ -53,7 +75,13 @@ describe('loadDashboardData — populated install', () => {
       position: 0.42,
     });
     // Maya reads, for the leaderboard / server totals.
-    await addReadingTime({ userId: maya, day: TODAY, seconds: 7200, units: 80, contentType: 'manga' });
+    await addReadingTime({
+      userId: maya,
+      day: TODAY,
+      seconds: 7200,
+      units: 80,
+      contentType: 'manga',
+    });
     await setGoals(paul, { yearlyBooks: 52, weeklyMinutes: 600 });
     await recordActivity({ userId: maya, kind: 'finished', seriesId: h.seriesId });
   });
@@ -127,7 +155,12 @@ describe('loadDashboardData — empty install', () => {
     h.cleanup();
     empty = await seedDb({ skipDefaultSeries: true });
     solo = (
-      await insertUser({ username: 'solo', passwordHash: 'x', role: 'admin', mustChangePassword: false })
+      await insertUser({
+        username: 'solo',
+        passwordHash: 'x',
+        role: 'admin',
+        mustChangePassword: false,
+      })
     ).id;
   });
   afterEach(() => empty.cleanup());

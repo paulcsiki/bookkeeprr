@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/auth/AuthContext';
 import { createApiClient } from '@/api/client';
+import { invalidateDiscover } from './invalidateDiscover';
 import type { DiscoverSettings } from '@/api/schemas/library';
 
 export function useSaveDiscover() {
@@ -12,6 +13,9 @@ export function useSaveDiscover() {
       const client = createApiClient(state.creds, { onAuthFail: () => signOut() });
       await client.put('/api/settings/discover', body);
     },
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['discover'] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['discover'] });
+      invalidateDiscover(qc);
+    },
   });
 }

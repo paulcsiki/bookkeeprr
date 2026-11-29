@@ -1,0 +1,51 @@
+appId: com.bookkeeprr.app
+# Device check (Android), real server with the extra device-check rows, run by
+# hand: a download that is running its import can't join a bulk Remove.
+# Rows: download 1 'Seed Manga v03' downloading (the e2e seed) and download 2
+# 'Seed Chapters c003' importing (added to the seeded DB by hand, see the
+# device-check notes in the mobile fix ledger).
+#
+#   1. Long-press the downloading row: selection mode, 1 selected.
+#   2. Tap the importing row: a toast says why, and it is not selected.
+#   3. Remove: the sheet removes only the downloading row; confirm.
+---
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - runFlow: { file: subflows/sign-in.yaml }
+      - tapOn:
+          id: 'tab-home'
+          repeat: 2
+      - extendedWaitUntil:
+          visible: { id: 'home-activity-button' }
+          timeout: 10000
+      - tapOn: { id: 'home-activity-button' }
+      - extendedWaitUntil:
+          visible: { id: 'queue-row-2' }
+          timeout: 15000
+      - assertVisible: { id: 'queue-row-1' }
+      - assertVisible: { id: 'queue-state-2' }
+      - assertVisible: 'Importing'
+      - longPressOn: { id: 'queue-open-1' }
+      - extendedWaitUntil:
+          visible: { id: 'selection-bar' }
+          timeout: 10000
+      - assertVisible: { id: 'selection-bar-count', text: '.*1.*' }
+      - tapOn: { id: 'queue-open-2' }
+      - extendedWaitUntil:
+          visible: ".*can't be removed until the import finishes.*"
+          timeout: 10000
+      - assertVisible: { id: 'selection-bar-count', text: '.*1.*' }
+      - takeScreenshot: activity-selection-01-guard
+      - tapOn: { id: 'selection-remove' }
+      - extendedWaitUntil:
+          visible: { id: 'remove-confirm' }
+          timeout: 10000
+      - takeScreenshot: activity-selection-02-remove-sheet
+      - tapOn: { id: 'remove-confirm' }
+      - extendedWaitUntil:
+          notVisible: { id: 'queue-row-1' }
+          timeout: 20000
+      - assertVisible: { id: 'queue-row-2' }
+      - takeScreenshot: activity-selection-03-removed

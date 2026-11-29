@@ -5,6 +5,7 @@ import { Folder } from 'lucide-react';
 import { hueGradient } from '@/app/(app)/discover/hue-gradient';
 import { proxiedSrc } from '@/components/Cover';
 import { cn } from '@/lib/utils';
+import { formatLibraryCounts, type LibraryContentCounts } from '@bookkeeprr/logic';
 import type { GroupNode } from './lib';
 
 /**
@@ -28,6 +29,12 @@ type Props = {
   group: GroupNode;
   /** Up to 3 recursive member covers for the fan (extra entries are ignored). */
   fanCovers: FanCover[];
+  /**
+   * What the group holds, with book-series members collapsed into their book
+   * series (see libraryContentCounts). Falls back to the server's raw
+   * seriesCount when omitted.
+   */
+  counts?: LibraryContentCounts;
   onOpen: (id: number) => void;
   dropState: 'idle' | 'hot';
   /** Spread onto the card so it acts as a drop target. */
@@ -58,20 +65,29 @@ function Fan({ coverUrl, seed }: FanCover): React.JSX.Element {
  * Matches the design's `.lib-folder` pattern: folder glyph top-left, fan of
  * up to 3 member covers, drop-hot state with dashed primary border + solid
  * soft background + "Drop to move here" hint.
- * Token reference: docs/design/bookkeeprr-design-system.html ~636-705, ~6740.
  *
  * Forwards refs + extra div props so it can be a Radix `asChild` trigger
  * (the group context menu wraps it).
  */
 export const FolderCard = forwardRef<HTMLDivElement, Props>(function FolderCard(
-  { group, fanCovers, onOpen, dropState, dropHandlers, menuSlot, testId, className, ...rest },
+  {
+    group,
+    fanCovers,
+    counts,
+    onOpen,
+    dropState,
+    dropHandlers,
+    menuSlot,
+    testId,
+    className,
+    ...rest
+  },
   ref,
 ): React.JSX.Element {
-  const folders =
-    group.subgroupCount > 0
-      ? `${group.subgroupCount} ${group.subgroupCount === 1 ? 'folder' : 'folders'} · `
-      : '';
-  const counts = `${folders}${group.seriesCount} series`;
+  const countsLine = formatLibraryCounts({
+    folders: group.subgroupCount,
+    ...(counts ?? { bookSeries: 0, series: group.seriesCount }),
+  });
 
   return (
     <div
@@ -112,7 +128,7 @@ export const FolderCard = forwardRef<HTMLDivElement, Props>(function FolderCard(
         <div className="title" title={group.name}>
           {group.name}
         </div>
-        <div className="sub">{counts.toUpperCase()}</div>
+        <div className="sub">{countsLine.toUpperCase()}</div>
       </div>
     </div>
   );

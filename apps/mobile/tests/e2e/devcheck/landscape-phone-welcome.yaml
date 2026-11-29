@@ -1,0 +1,21 @@
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+---
+# Device check: Welcome in landscape scrolls and keeps its logo and headline;
+# the server-address form with the keyboard up leaves room for the field and
+# the action. Look at the lpw-* screenshots.
+- launchApp: { clearState: true }
+- setOrientation: LANDSCAPE_LEFT
+- assertVisible: { id: 'screen-welcome' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: lpw-01-welcome
+- scrollUntilVisible:
+    element: { id: 'btn-get-started' }
+- takeScreenshot: lpw-02-welcome-bottom
+- tapOn: { id: 'btn-get-started' }
+- assertVisible: { id: 'screen-server-url' }
+- tapOn: { id: 'input-server-url' }
+- waitForAnimationToEnd
+- takeScreenshot: lpw-03-server-url-keyboard
+- setOrientation: PORTRAIT

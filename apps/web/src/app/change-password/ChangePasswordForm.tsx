@@ -1,10 +1,16 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { Loader2 } from 'lucide-react';
+import { Logo } from '@bookkeeprr/ui';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Card } from '@/components/ui/card';
-import { Field } from '@/components/ui/field';
+import { hardNavigate } from '@/lib/hard-navigate';
+import {
+  AuthAlert,
+  AuthField,
+  PasswordInput,
+  PasswordStrength,
+} from '@/components/auth/AuthFields';
 
 export function ChangePasswordForm(): React.JSX.Element {
   const [forced, setForced] = useState<boolean | null>(null);
@@ -19,16 +25,13 @@ export function ChangePasswordForm(): React.JSX.Element {
       .then((r) => r.json())
       .then((body: { user: { mustChangePassword: boolean } | null }) =>
         setForced(body.user?.mustChangePassword ?? false),
-      );
+      )
+      .catch(() => setForced(false));
   }, []);
 
   async function onSubmit(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     setError(null);
-    if (newPassword !== confirm) {
-      setError('Passwords do not match');
-      return;
-    }
     setPending(true);
     try {
       const body: Record<string, unknown> = { newPassword };
@@ -39,72 +42,90 @@ export function ChangePasswordForm(): React.JSX.Element {
         body: JSON.stringify(body),
       });
       if (!r.ok) {
-        const rj = (await r.json()) as { message: string };
-        setError(rj.message);
+        const rj = (await r.json().catch(() => ({}))) as { message?: string };
+        setError(rj.message ?? 'Could not save the password.');
         return;
       }
-      window.location.href = '/';
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      hardNavigate('/');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setPending(false);
     }
   }
 
-  if (forced === null) {
-    return <div className="text-sm text-muted-foreground text-center">Loading…</div>;
-  }
+  const mismatch = confirm.length > 0 && confirm !== newPassword;
+  const ready =
+    newPassword.length >= 8 &&
+    newPassword === confirm &&
+    (forced === true || currentPassword.length > 0);
 
   return (
-    <Card className="p-6">
-      <form onSubmit={onSubmit} className="space-y-4">
-        {error !== null && (
-          <div className="text-xs text-[var(--color-err)]" role="alert">
-            {error}
+    <div className="login-card">
+      <div className="mb-8">
+        <Logo size={30} />
+      </div>
+      {forced === null ? (
+        <div className="flex justify-center py-10" role="status" aria-label="Loading">
+          <Loader2 className="size-6 animate-spin text-primary" aria-hidden />
+        </div>
+      ) : (
+        <form onSubmit={(e) => void onSubmit(e)} className="flex flex-col gap-5">
+          <div>
+            <h1 className="font-display text-[26px] font-semibold leading-tight tracking-[-0.02em]">
+              {forced ? 'Choose your password' : 'Change your password'}
+            </h1>
+            <p className="mt-1.5 text-[14.5px] text-muted-foreground">
+              {forced
+                ? 'An admin gave you a temporary password. Pick one only you know before continuing.'
+                : 'Saving a new password signs you out on your other devices.'}
+            </p>
           </div>
-        )}
-        {forced && (
-          <div className="text-xs text-muted-foreground">
-            An admin reset your password. Set a new password to continue.
-          </div>
-        )}
-        {!forced && (
-          <Field label="Current password" htmlFor="current" required>
-            <Input
-              id="current"
-              type="password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              autoComplete="current-password"
-              required
+          {error !== null && <AuthAlert>{error}</AuthAlert>}
+          {!forced && (
+            <AuthField label="Current password" htmlFor="current">
+              <PasswordInput
+                id="current"
+                value={currentPassword}
+                onChange={setCurrentPassword}
+                autoFocus
+              />
+            </AuthField>
+          )}
+          <AuthField label="New password" htmlFor="new">
+            <PasswordInput
+              id="new"
+              value={newPassword}
+              onChange={setNewPassword}
+              autoFocus={forced}
+              autoComplete="new-password"
             />
-          </Field>
-        )}
-        <Field label="New password" htmlFor="new" required hint="Minimum 8 characters.">
-          <Input
-            id="new"
-            type="password"
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            autoComplete="new-password"
-            required
-            minLength={8}
-          />
-        </Field>
-        <Field label="Confirm new password" htmlFor="confirm" required>
-          <Input
-            id="confirm"
-            type="password"
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-            autoComplete="new-password"
-            required
-          />
-        </Field>
-        <Button type="submit" disabled={pending} className="w-full">
-          {pending ? 'Updating…' : 'Update password'}
-        </Button>
-      </form>
-    </Card>
+            <PasswordStrength password={newPassword} />
+          </AuthField>
+          <AuthField
+            label="Confirm new password"
+            htmlFor="confirm"
+            error={mismatch ? "Doesn't match." : null}
+          >
+            <PasswordInput
+              id="confirm"
+              value={confirm}
+              onChange={setConfirm}
+              invalid={mismatch}
+              autoComplete="new-password"
+            />
+          </AuthField>
+          <Button
+            type="submit"
+            size="lg"
+            loading={pending}
+            disabled={!ready}
+            className="w-full rounded-xl text-[15px] font-semibold"
+          >
+            Save and continue
+          </Button>
+        </form>
+      )}
+    </div>
   );
 }

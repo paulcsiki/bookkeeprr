@@ -123,6 +123,46 @@ describe('IndexerForm — edit mode', () => {
     await waitFor(() => expect(screen.getByText('Edit Test Nyaa')).toBeTruthy());
   });
 
+  function torznab(secretStored: boolean): Record<string, unknown> {
+    return {
+      id: 43,
+      kind: 'torznab',
+      name: 'Keyed',
+      baseUrl: 'http://prowlarr/1/api',
+      enabled: true,
+      secretStored,
+      configJson: JSON.stringify({
+        kind: 'torznab',
+        queryTemplate: '{title}',
+        contentTypes: ['manga'],
+        categoryByContentType: { manga: '7030' },
+        apiKey: '',
+        pollIntervalSeconds: 900,
+      }),
+      lastRssAt: null,
+    };
+  }
+
+  it('shows the API key as saved only when the server reports one', async () => {
+    renderForm(<IndexerForm mode="edit" id={43} />, {
+      key: ['indexers'],
+      data: [torznab(true)],
+    });
+    await waitFor(() => expect(screen.getByText('Edit Keyed')).toBeTruthy());
+    expect(screen.getByText('Saved on the server')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Replace API key' })).toBeTruthy();
+  });
+
+  it('offers an empty API key input when none is stored', async () => {
+    renderForm(<IndexerForm mode="edit" id={43} />, {
+      key: ['indexers'],
+      data: [torznab(false)],
+    });
+    await waitFor(() => expect(screen.getByText('Edit Keyed')).toBeTruthy());
+    expect(screen.queryByText('Saved on the server')).toBeNull();
+    expect(screen.getByLabelText('API key')).toBeTruthy();
+  });
+
   it('submits PATCH /api/indexers/:id and navigates back', async () => {
     const { apiFetch } = await import('@/lib/api-fetch');
     (apiFetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(

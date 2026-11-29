@@ -2,6 +2,7 @@ import { type NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireUserId } from '@/server/auth/require-user';
 import { getGoals, setGoals } from '@/server/db/reading-goals';
+import { getYearBooksFinished } from '@/app/(app)/dashboard/goals-helpers';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,7 +21,11 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   if (userId === null) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
 
   const goals = await getGoals(userId);
-  return NextResponse.json(goals, { status: 200 });
+  // Books finished this calendar year (UTC), so clients can draw the yearly
+  // goal progress without a second round trip. PUT does not echo this field.
+  const today = new Date().toISOString().slice(0, 10);
+  const yearBooksDone = await getYearBooksFinished(userId, `${today.slice(0, 4)}-01-01`, today);
+  return NextResponse.json({ ...goals, yearBooksDone }, { status: 200 });
 }
 
 export async function PUT(req: NextRequest): Promise<NextResponse> {

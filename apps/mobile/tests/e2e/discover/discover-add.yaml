@@ -1,0 +1,97 @@
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+# Discover add flows (fetch mock): the detail sheet with Add options (monitoring
+# + Add into a group) -> Add; quick add from a card; a title already in the
+# library offers Open in library; See all pushes the shelf grid.
+# Screenshots: disc-06 .. disc-09.
+- runFlow: { file: ../onboarding/connected.yaml }
+- tapOn: { id: 'btn-go-library' }
+- assertVisible: { id: 'screen-library-grid' }
+- tapOn:
+    id: 'tab-discover'
+    repeat: 2
+- extendedWaitUntil:
+    visible: { id: 'discover-row-trending' }
+    timeout: 15000
+
+# Detail sheet -> Add options -> Add.
+- tapOn: { id: 'discover-add-101517' }
+- extendedWaitUntil:
+    visible: { id: 'discover-detail-add' }
+    timeout: 10000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: disc-06-detail
+- tapOn: { id: 'discover-add-options' }
+- extendedWaitUntil:
+    visible: { id: 'discover-monitor-all' }
+    timeout: 10000
+# The options open below the fold: elements under the sticky footer still
+# report as visible, so a tap there would hit "Add to library". Scroll the
+# sheet body first (short swipes inside it, never across the scrim).
+- swipe:
+    start: '50%,72%'
+    end: '50%,30%'
+- waitForAnimationToEnd: { timeout: 3000 }
+- tapOn: { id: 'discover-monitor-all' }
+- swipe:
+    start: '50%,72%'
+    end: '50%,30%'
+- waitForAnimationToEnd: { timeout: 3000 }
+- tapOn: { id: 'discover-group-1' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: disc-07-add-options
+- tapOn: { id: 'discover-detail-add' }
+- extendedWaitUntil:
+    notVisible: { id: 'discover-detail-add' }
+    timeout: 10000
+- extendedWaitUntil:
+    visible: { id: 'discover-inlib-101517' }
+    timeout: 10000
+
+# Quick add from a card.
+- tapOn: { id: 'discover-quickadd-108556' }
+- extendedWaitUntil:
+    visible: { id: 'discover-inlib-108556' }
+    timeout: 10000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: disc-08-added
+
+# Already in the library: the sheet offers Open in library.
+- tapOn: { id: 'discover-add-105778' }
+- extendedWaitUntil:
+    visible: { id: 'btn-open-in-library' }
+    timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      # Tall sheets have no X (the hero is the header): tap the scrim above
+      # (below the status bar, which swallows taps).
+      - tapOn:
+          point: '50%,16%'
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- extendedWaitUntil:
+    notVisible: { id: 'btn-open-in-library' }
+    timeout: 10000
+
+# See all.
+- tapOn: { id: 'see-all-trending' }
+- extendedWaitUntil:
+    visible: { id: 'screen-discover-shelf' }
+    timeout: 10000
+- extendedWaitUntil:
+    visible: { id: 'discover-add-30021' }
+    timeout: 10000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: disc-09-see-all
+- tapOn: { id: 'back-button' }
+- extendedWaitUntil:
+    visible: { id: 'discover-row-trending' }
+    timeout: 10000

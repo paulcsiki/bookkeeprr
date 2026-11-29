@@ -47,4 +47,34 @@ describe('previewFor', () => {
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.preview).toBe('');
   });
+
+  // Each content type renders its own sample (extension and title), matching web.
+  it.each([
+    ['manga', 'Chainsaw Man', 'cbz'],
+    ['comic', 'Saga', 'cbz'],
+    ['light_novel', 'Overlord', 'epub'],
+    ['ebook', 'Project Hail Mary', 'epub'],
+    ['audiobook', 'Project Hail Mary', 'm4b'],
+  ] as const)('renders the %s sample (%s .%s)', (type, title, ext) => {
+    const r = previewFor('volume', '{series_title}.{ext}', type);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.preview).toBe(`${title}.${ext}`);
+  });
+
+  it('takes the volume and chapter from the content type sample', () => {
+    const v = previewFor('volume', 'v{volume}', 'light_novel');
+    const c = previewFor('chapter', 'c{chapter}', 'comic');
+    expect(v.ok && v.preview).toBe('v14');
+    expect(c.ok && c.preview).toBe('c54');
+  });
+
+  it('renders {group_path} grouped by default and empty when ungrouped', () => {
+    const g = previewFor('series_folder', '{group_path}/{series_title}', 'ebook');
+    expect(g.ok && g.preview).toBe('Engineering/Architecture/Project Hail Mary');
+    const u = previewFor('series_folder', '{group_path}/{series_title}', 'ebook', {
+      ungrouped: true,
+    });
+    expect(u.ok && u.preview).toContain('Project Hail Mary');
+    expect(u.ok && u.preview).not.toContain('Engineering');
+  });
 });

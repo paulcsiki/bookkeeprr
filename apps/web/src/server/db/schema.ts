@@ -48,6 +48,8 @@ export const qualityProfiles = sqliteTable('quality_profiles', {
   preferredLanguagesJson: text('preferred_languages_json').notNull().default('["en"]'),
   minSizeMb: integer('min_size_mb'),
   maxSizeMb: integer('max_size_mb'),
+  /** @deprecated Never used by matching or scoring; kept only so old rows and
+   *  clients stay valid. Not exposed by the API. */
   preferOriginals: integer('prefer_originals', { mode: 'boolean' }).notNull().default(false),
   isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
 });
@@ -65,10 +67,7 @@ export const libraryGroups = sqliteTable(
   (table) => ({
     // SQLite treats NULLs as distinct — root-level uniqueness is enforced in
     // the DAL; this constraint covers same-parent siblings.
-    parentNameUnique: uniqueIndex('library_groups_parent_name_uniq').on(
-      table.parentId,
-      table.name,
-    ),
+    parentNameUnique: uniqueIndex('library_groups_parent_name_uniq').on(table.parentId, table.name),
   }),
 );
 
@@ -113,6 +112,27 @@ export const series = sqliteTable(
     granularity: text('granularity', { enum: ['volume', 'chapter'] })
       .notNull()
       .default('volume'),
+    /** Chapter-granularity series switched from unmapped volumes: every known
+     *  chapter numbered <= this counts as owned (covered by volume files). */
+    ownedThroughChapter: real('owned_through_chapter'),
+    /** Set when the series was added with the `auto` monitoring choice and its
+     *  monitoring has not been changed since: metadata that reveals the series
+     *  finished or is a single book re-resolves it to `all`. Cleared by any
+     *  later monitoring change. */
+    monitoringAuto: integer('monitoring_auto', { mode: 'boolean' }).notNull().default(false),
+    /** `future` monitoring: units numbered above this are grab targets; null = none yet. */
+    futureFloor: real('future_floor'),
+    /** When `future` monitoring was switched to `none` automatically (the series
+     *  finished or turned out to be a single book); cleared on a manual change. */
+    monitoringAutoDisabledAt: integer('monitoring_auto_disabled_at', { mode: 'timestamp_ms' }),
+    /** Set when a user removes the title from its collection, so automatic
+     *  collection detection leaves it out; cleared by a manual assign. */
+    collectionOptOut: integer('collection_opt_out', { mode: 'boolean' }).notNull().default(false),
+    /** The user who added the series (may manage it like an admin); null for
+     *  series added before this was tracked, or by a system / API-key caller. */
+    addedByUserId: integer('added_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
     qualityProfileId: integer('quality_profile_id')
       .notNull()
       .references(() => qualityProfiles.id),
@@ -189,24 +209,31 @@ export const bookSeries = sqliteTable('book_series', {
   }).notNull(),
   externalId: text('external_id'),
   externalIdsJson: text('external_ids_json'),
-  createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull().$defaultFn(() => new Date()),
-  updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull().$defaultFn(() => new Date()),
+  createdAt: integer('created_at', { mode: 'timestamp_ms' })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  updatedAt: integer('updated_at', { mode: 'timestamp_ms' })
+    .notNull()
+    .$defaultFn(() => new Date()),
 });
 
 export const bookSeriesMembers = sqliteTable(
   'book_series_members',
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
-    bookSeriesId: integer('book_series_id').notNull()
+    bookSeriesId: integer('book_series_id')
+      .notNull()
       .references(() => bookSeries.id, { onDelete: 'cascade' }),
-    seriesId: integer('series_id').notNull()
+    seriesId: integer('series_id')
+      .notNull()
       .references(() => series.id, { onDelete: 'cascade' }),
     position: real('position'),
     linkSource: text('link_source', { enum: ['manual', 'auto'] }).notNull(),
   },
   (table) => ({
     bsSeriesUnique: uniqueIndex('book_series_members_bs_series_uniq').on(
-      table.bookSeriesId, table.seriesId,
+      table.bookSeriesId,
+      table.seriesId,
     ),
     seriesIdx: index('book_series_members_series_idx').on(table.seriesId),
   }),
@@ -216,7 +243,8 @@ export const bookSeriesEntries = sqliteTable(
   'book_series_entries',
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
-    bookSeriesId: integer('book_series_id').notNull()
+    bookSeriesId: integer('book_series_id')
+      .notNull()
       .references(() => bookSeries.id, { onDelete: 'cascade' }),
     position: real('position'),
     title: text('title').notNull(),
@@ -225,7 +253,8 @@ export const bookSeriesEntries = sqliteTable(
   },
   (table) => ({
     bsRefUnique: uniqueIndex('book_series_entries_bs_ref_uniq').on(
-      table.bookSeriesId, table.externalRef,
+      table.bookSeriesId,
+      table.externalRef,
     ),
   }),
 );
@@ -283,6 +312,9 @@ export const releases = sqliteTable(
     // release. Unlike grab-backoff, rejection has no expiry.
     rejectedAt: integer('rejected_at', { mode: 'timestamp_ms' }),
     rejectionReason: text('rejection_reason'),
+    // Times a download of this release stalled. The second stall rejects the
+    // release. Preserved across upserts like the columns above.
+    stallCount: integer('stall_count').notNull().default(0),
   },
   (table) => ({
     indexerGuidUnique: uniqueIndex('releases_indexer_guid_uniq').on(
@@ -300,7 +332,14 @@ export const downloads = sqliteTable(
     releaseId: integer('release_id')
       .notNull()
       .references(() => releases.id, { onDelete: 'cascade' }),
-    qbtHash: text('qbt_hash').notNull(),
+    client: text('client', { enum: ['qbittorrent', 'suwayomi', 'rtorrent'] })
+      .notNull()
+      .default('qbittorrent'),
+    clientRef: text('client_ref').notNull(),
+    /** Fractional progress 0..1 as the client reports it. Suwayomi's stall
+     *  detection runs on it; torrents stall-detect on bytesDownloaded and keep
+     *  this for display (it covers only the files selected for download). */
+    progress: real('progress'),
     status: text('status', {
       enum: ['queued', 'downloading', 'completed', 'importing', 'imported', 'failed', 'superseded'],
     })
@@ -324,9 +363,12 @@ export const downloads = sqliteTable(
      *  stalled. Initialized to `addedAt` so the 5-minute window starts at grab
      *  time rather than the epoch. */
     lastProgressAt: integer('last_progress_at', { mode: 'timestamp_ms' }),
+    /** Set when a torrent-client switch removed this row's torrent from the old
+     *  client. Detached rows are ignored by cleanup, retry and delete-with-files. */
+    detachedAt: integer('detached_at', { mode: 'timestamp_ms' }),
   },
   (table) => ({
-    qbtHashUnique: uniqueIndex('downloads_qbt_hash_uniq').on(table.qbtHash),
+    clientRefUnique: uniqueIndex('downloads_client_ref_uniq').on(table.client, table.clientRef),
   }),
 );
 
@@ -352,6 +394,9 @@ export const libraryFiles = sqliteTable(
     sourceReleaseId: integer('source_release_id').references(() => releases.id, {
       onDelete: 'set null',
     }),
+    /** For a volume CBZ bookkeeprr bundled from chapter files: JSON array of the
+     *  chapter ids whose pages it contains. Null for every other file. */
+    bundledChapterIdsJson: text('bundled_chapter_ids_json'),
   },
   (table) => ({
     pathUnique: uniqueIndex('library_files_path_uniq').on(table.path),
@@ -441,6 +486,13 @@ export const readingProgress = sqliteTable(
      * "Chrome on macOS" or "Paul's iPhone". Nullable for the same reason.
      */
     deviceName: text('device_name'),
+    /**
+     * True while the row is still the untouched "up next" placeholder that
+     * finishing the previous volume created (queue-next.ts). It holds no real
+     * reading, so a replayed offline write is never judged stale against it.
+     * Any real save clears it.
+     */
+    upNextPlaceholder: integer('up_next_placeholder', { mode: 'boolean' }).notNull().default(false),
     createdAt: integer('created_at', { mode: 'timestamp_ms' })
       .notNull()
       .$defaultFn(() => new Date()),
@@ -455,14 +507,41 @@ export const readingProgress = sqliteTable(
      * deviceId/deviceName columns record the device that last wrote it (for the
      * handoff card). (Superseded the old per-device unique index in 0035.)
      */
-    userKeyUniq: uniqueIndex('reading_progress_user_key_uniq').on(
-      table.userId,
-      table.readableKey,
-    ),
+    userKeyUniq: uniqueIndex('reading_progress_user_key_uniq').on(table.userId, table.readableKey),
     userUpdatedIdx: index('reading_progress_user_updated_idx').on(table.userId, table.updatedAt),
   }),
 );
 export type ReadingProgressRow = typeof readingProgress.$inferSelect;
+
+/**
+ * Per-user reader bookmarks. One row per saved place in a readable (a paged
+ * file or an audio volume, addressed by the same `readable_key` the progress
+ * row uses). `position` / `locator_json` mirror the progress coordinates so a
+ * bookmark jump is a progress seek. Shared across the user's devices.
+ */
+export const readerBookmarks = sqliteTable(
+  'reader_bookmarks',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    readableKey: text('readable_key').notNull(),
+    position: real('position').notNull(),
+    locatorJson: text('locator_json').notNull().default('null'),
+    label: text('label').notNull(),
+    excerpt: text('excerpt'),
+    note: text('note'),
+    deviceName: text('device_name'),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => ({
+    userKeyIdx: index('reader_bookmarks_user_key_idx').on(table.userId, table.readableKey),
+  }),
+);
+export type ReaderBookmarkRow = typeof readerBookmarks.$inferSelect;
 
 export const readingStatsDaily = sqliteTable(
   'reading_stats_daily',
@@ -517,7 +596,10 @@ export const chapterRead = sqliteTable(
       .$defaultFn(() => new Date()),
   },
   (table) => ({
-    userChapterUniq: uniqueIndex('chapter_read_user_chapter_uniq').on(table.userId, table.chapterId),
+    userChapterUniq: uniqueIndex('chapter_read_user_chapter_uniq').on(
+      table.userId,
+      table.chapterId,
+    ),
     userIdx: index('chapter_read_user_idx').on(table.userId),
   }),
 );
@@ -580,9 +662,23 @@ export const users = sqliteTable(
     lastLoginAt: integer('last_login_at', { mode: 'timestamp_ms' }),
     lastSeenChangelogVersion: text('last_seen_changelog_version'),
     avatarPath: text('avatar_path'),
+    /** When the avatar file last changed; versions its URL (see avatarUrlFor). Not touched by sign-ins or other account edits. */
+    avatarUpdatedAt: integer('avatar_updated_at', { mode: 'timestamp_ms' }),
     totpSecretEncrypted: text('totp_secret_encrypted'),
     totpEnabledAt: integer('totp_enabled_at', { mode: 'timestamp_ms' }),
     totpRecoveryCodesHashed: text('totp_recovery_codes_hashed'),
+    /**
+     * The 30-second TOTP time step (counter) of the last code accepted for
+     * this user. A code whose step is not after it is refused, so a code
+     * cannot be replayed inside its validity window. Null until a code is used.
+     */
+    totpLastStep: integer('totp_last_step'),
+    /**
+     * Bumped by "sign out everywhere" (and every path that calls it). Pending
+     * TOTP challenges and known-device tokens carry the value they were
+     * issued under and stop working once it moves on.
+     */
+    credentialEpoch: integer('credential_epoch').notNull().default(0),
   },
   (table) => ({
     usernameUnique: uniqueIndex('users_username_uniq').on(table.username),
@@ -609,6 +705,10 @@ export const sessions = sqliteTable(
       .$defaultFn(() => new Date()),
     userAgent: text('user_agent'),
     ipAddress: text('ip_address'),
+    // "Keep me signed in" as chosen at sign-in: true = 30-day persistent
+    // cookie, false = browser-session cookie. Re-issuing the cookie (password
+    // change) keeps the same persistence.
+    remember: integer('remember', { mode: 'boolean' }).notNull().default(true),
   },
   (table) => ({
     userExpiresIdx: index('sessions_user_expires_idx').on(table.userId, table.expiresAt),
@@ -719,8 +819,37 @@ export const mobileTokens = sqliteTable(
       .$defaultFn(() => new Date()),
     lastUsedAt: integer('last_used_at', { mode: 'timestamp_ms' }),
     label: text('label'),
+    /**
+     * One id per app install (sign-in), carried across refresh-token
+     * rotations: a refresh replaces the row but not the install. Keys the
+     * install's own known-device budget (see mobileKnownDeviceIfMissing).
+     * Null on rows from before it existed; see mobileInstallId.
+     */
+    installId: text('install_id'),
+    /**
+     * The refresh token this row was rotated away from, and when. A replay of
+     * it within a short window (a lost response) gets a fresh pair; a later
+     * replay is reuse and signs the install out. See rotateRefreshToken.
+     */
+    previousRefreshHash: text('previous_refresh_hash'),
+    rotatedAt: integer('rotated_at', { mode: 'timestamp_ms' }),
+    /**
+     * JSON `[{ h, w }]`, newest first: every refresh hash this install has
+     * rotated away from (a short history, for reuse detection). `w` marks the
+     * ones still replayable inside the grace window (the current rotation's
+     * chain). See rotateRefreshToken.
+     */
+    spentRefreshHashes: text('spent_refresh_hashes'),
+    /**
+     * When the current token pair was first used (a bearer request with it),
+     * null while it has not been. The previous refresh token stays redeemable
+     * past the grace window until then (the phone may never have received the
+     * pair). Cleared by every rotation. See rotateRefreshToken.
+     */
+    successorUsedAt: integer('successor_used_at', { mode: 'timestamp_ms' }),
   },
   (table) => ({
+    previousRefreshIdx: index('mobile_tokens_previous_refresh_idx').on(table.previousRefreshHash),
     tokenHashUnique: uniqueIndex('mobile_tokens_token_hash_uniq').on(table.tokenHash),
     refreshHashUnique: uniqueIndex('mobile_tokens_refresh_hash_uniq').on(table.refreshTokenHash),
     userIdx: index('mobile_tokens_user_idx').on(table.userId),
@@ -788,7 +917,17 @@ export const userNotificationPreferences = sqliteTable('user_notification_prefer
   eventUpdateAvailable: integer('event_update_available', { mode: 'boolean' })
     .notNull()
     .default(false),
-  channel: text('channel', { enum: ['email', 'push', 'webhook'] }).notNull().default('email'),
+  channel: text('channel', { enum: ['email', 'push', 'webhook'] })
+    .notNull()
+    .default('email'),
+  // Which events this user's paired phones get a push for. Independent of the
+  // server's Discord / Apprise event toggles.
+  pushGrabSuccess: integer('push_grab_success', { mode: 'boolean' }).notNull().default(true),
+  pushImportSuccess: integer('push_import_success', { mode: 'boolean' }).notNull().default(true),
+  pushFailure: integer('push_failure', { mode: 'boolean' }).notNull().default(true),
+  pushUpdateAvailable: integer('push_update_available', { mode: 'boolean' })
+    .notNull()
+    .default(true),
 });
 
 export type UserNotificationPreferencesRow = typeof userNotificationPreferences.$inferSelect;
@@ -801,11 +940,15 @@ export const personalApiKeys = sqliteTable(
   'personal_api_keys',
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
-    userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     keyHash: text('key_hash').notNull(),
     keyPrefix: text('key_prefix').notNull(),
-    createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull().$defaultFn(() => new Date()),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' })
+      .notNull()
+      .$defaultFn(() => new Date()),
     lastUsedAt: integer('last_used_at', { mode: 'timestamp_ms' }),
   },
   (table) => ({
@@ -892,3 +1035,142 @@ export const activityEvents = sqliteTable(
 );
 
 export type ActivityEventRow = typeof activityEvents.$inferSelect;
+
+/**
+ * One Suwayomi manga linked to a bookkeeprr series (at most one per series).
+ * `proposed` rows come from the link-proposal job and wait for the user;
+ * `confirmed` rows drive the Suwayomi indexer poll; `rejected` stops further
+ * proposals for the series until the user links it by hand; `broken` means the
+ * linked manga can no longer be fetched (no grabs while broken).
+ */
+export const suwayomiLinks = sqliteTable(
+  'suwayomi_links',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    seriesId: integer('series_id')
+      .notNull()
+      .references(() => series.id, { onDelete: 'cascade' }),
+    sourceId: text('source_id').notNull(),
+    sourceName: text('source_name').notNull(),
+    mangaId: integer('manga_id').notNull(),
+    mangaTitle: text('manga_title').notNull(),
+    mangaUrl: text('manga_url').notNull(),
+    thumbnailUrl: text('thumbnail_url'),
+    chapterCount: integer('chapter_count'),
+    status: text('status', { enum: ['proposed', 'confirmed', 'rejected', 'broken'] }).notNull(),
+    /** Match confidence 0..1 from the proposal job; null for a manual pick. */
+    score: real('score'),
+    /** Why the link is `broken` (null otherwise). */
+    brokenReason: text('broken_reason'),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' })
+      .notNull()
+      .$defaultFn(() => new Date()),
+    confirmedAt: integer('confirmed_at', { mode: 'timestamp_ms' }),
+    lastCheckedAt: integer('last_checked_at', { mode: 'timestamp_ms' }),
+  },
+  (table) => ({
+    seriesUnique: uniqueIndex('suwayomi_links_series_uniq').on(table.seriesId),
+    statusIdx: index('suwayomi_links_status_idx').on(table.status),
+  }),
+);
+
+export type SuwayomiLinkRow = typeof suwayomiLinks.$inferSelect;
+export type SuwayomiLinkStatus = SuwayomiLinkRow['status'];
+
+// MCP / OAuth agent access
+export const oauthClients = sqliteTable(
+  'oauth_clients',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    clientId: text('client_id').notNull(),
+    clientName: text('client_name').notNull(),
+    redirectUrisJson: text('redirect_uris_json').notNull(),
+    clientUri: text('client_uri'),
+    logoUri: text('logo_uri'),
+    isManual: integer('is_manual', { mode: 'boolean' }).notNull().default(false),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' })
+      .notNull()
+      .$defaultFn(() => new Date()),
+    lastUsedAt: integer('last_used_at', { mode: 'timestamp_ms' }),
+  },
+  (table) => ({
+    clientIdUnique: uniqueIndex('oauth_clients_client_id_uniq').on(table.clientId),
+  }),
+);
+
+export type OauthClientRow = typeof oauthClients.$inferSelect;
+
+export const oauthGrants = sqliteTable(
+  'oauth_grants',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    clientId: integer('client_id')
+      .notNull()
+      .references(() => oauthClients.id, { onDelete: 'cascade' }),
+    access: text('access', { enum: ['full', 'read'] }).notNull(),
+    expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' })
+      .notNull()
+      .$defaultFn(() => new Date()),
+    lastUsedAt: integer('last_used_at', { mode: 'timestamp_ms' }),
+    revokedAt: integer('revoked_at', { mode: 'timestamp_ms' }),
+    label: text('label'),
+  },
+  (table) => ({
+    userIdx: index('oauth_grants_user_idx').on(table.userId),
+  }),
+);
+
+export type OauthGrantRow = typeof oauthGrants.$inferSelect;
+
+export const oauthAuthCodes = sqliteTable(
+  'oauth_auth_codes',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    codeHash: text('code_hash').notNull(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    clientId: integer('client_id')
+      .notNull()
+      .references(() => oauthClients.id, { onDelete: 'cascade' }),
+    redirectUri: text('redirect_uri').notNull(),
+    codeChallenge: text('code_challenge').notNull(),
+    access: text('access', { enum: ['full', 'read'] }).notNull(),
+    days: integer('days').notNull(),
+    resource: text('resource'),
+    expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
+    usedAt: integer('used_at', { mode: 'timestamp_ms' }),
+  },
+  (table) => ({
+    codeHashUnique: uniqueIndex('oauth_auth_codes_code_hash_uniq').on(table.codeHash),
+  }),
+);
+
+export type OauthAuthCodeRow = typeof oauthAuthCodes.$inferSelect;
+
+export const oauthTokens = sqliteTable(
+  'oauth_tokens',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    grantId: integer('grant_id')
+      .notNull()
+      .references(() => oauthGrants.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['access', 'refresh'] }).notNull(),
+    tokenHash: text('token_hash').notNull(),
+    expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
+    rotatedAt: integer('rotated_at', { mode: 'timestamp_ms' }),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => ({
+    tokenHashUnique: uniqueIndex('oauth_tokens_token_hash_uniq').on(table.tokenHash),
+    grantIdx: index('oauth_tokens_grant_idx').on(table.grantId),
+  }),
+);
+
+export type OauthTokenRow = typeof oauthTokens.$inferSelect;

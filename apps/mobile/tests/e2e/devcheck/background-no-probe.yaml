@@ -1,0 +1,63 @@
+appId: com.bookkeeprr.app
+# Device check (Android), real server behind the fault proxy, run by hand
+# (setup as in server-down-recovery.yaml).
+#
+# With the server unreachable and the device online, the app re-probes
+# /api/health on a backoff while it is in the foreground. In the background
+# it must stop: no /api/health request reaches the proxy for 3 minutes. Back
+# in the foreground it probes again at once.
+---
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - runScript: { file: scripts/proxy.js, env: { DC: 'reset' } }
+      - runFlow:
+          file: subflows/sign-in.yaml
+          env:
+            BK_SERVER_URL: '${BK_PROXY_URL}'
+      - extendedWaitUntil:
+          visible: { id: 'grid-card-.*' }
+          timeout: 20000
+      - runScript: { file: scripts/proxy.js, env: { DC: 'set?mode=down' } }
+      - swipe: { start: '50%,30%', end: '50%,80%' }
+      - extendedWaitUntil:
+          visible: { id: 'library-offline-banner' }
+          timeout: 60000
+      # Foreground: the backoff probes reach the proxy.
+      - runScript: { file: scripts/proxy.js, env: { DC: 'now', DC_KEY: 't0' } }
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 20000
+          optional: true
+      - runScript:
+          file: scripts/proxy.js
+          env: { DC: 'count?prefix=/api/health&since=${output.t0.now}', DC_KEY: 'fg' }
+      - assertTrue: ${output.fg.count > 0}
+      # Background for 3 minutes (after a 5 s grace for in-flight requests).
+      - pressKey: Home
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 5000
+          optional: true
+      - runScript: { file: scripts/proxy.js, env: { DC: 'now', DC_KEY: 't1' } }
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 180000
+          optional: true
+      - runScript:
+          file: scripts/proxy.js
+          env: { DC: 'count?prefix=/api/health&since=${output.t1.now}', DC_KEY: 'bg' }
+      - assertTrue: ${output.bg.count == 0}
+      # Foreground again: a probe goes out at once.
+      - runScript: { file: scripts/proxy.js, env: { DC: 'now', DC_KEY: 't2' } }
+      - launchApp: { clearState: false, stopApp: false }
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 5000
+          optional: true
+      - runScript:
+          file: scripts/proxy.js
+          env: { DC: 'count?prefix=/api/health&since=${output.t2.now}', DC_KEY: 'back' }
+      - assertTrue: ${output.back.count > 0}
+      - runScript: { file: scripts/proxy.js, env: { DC: 'reset' } }

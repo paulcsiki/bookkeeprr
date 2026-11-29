@@ -27,7 +27,10 @@ class FakeFoliateView extends HTMLElement {
     },
     setAttribute: () => {},
     next: () => Promise.resolve(),
+    /** foliate's paginator: last page of the last section. */
+    atEnd: false,
   };
+  nextCalls = 0;
   async open(file: unknown) {
     opened.push(file);
     lastInstance = this; // eslint-disable-line @typescript-eslint/no-this-alias
@@ -38,7 +41,9 @@ class FakeFoliateView extends HTMLElement {
   async goTo(href: string) {
     goToCalls.push(href);
   }
-  async next() {}
+  async next() {
+    this.nextCalls += 1;
+  }
   async prev() {}
   close() {}
   /** Test helper: dispatch a foliate relocate event carrying a fraction. */
@@ -86,11 +91,11 @@ function mobiManifest() {
   };
 }
 
-function renderReader() {
+function renderReader(onFinished?: () => void) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   return render(
     <QueryClientProvider client={qc}>
-      <TextReader manifest={mobiManifest() as never} />
+      <TextReader manifest={mobiManifest() as never} onFinished={onFinished} />
     </QueryClientProvider>,
   );
 }
@@ -141,10 +146,11 @@ describe('TextReader — foliate (mobi/azw3) branch', () => {
     });
 
     // Theme/font are injected into foliate's content document via setStyles
-    // (shared reader settings reuse — not a separate styling path).
+    // (shared reader settings reuse, not a separate styling path). The default
+    // font is "Book" (the book's own fonts), which adds no font-family rule.
     await waitFor(() => {
       expect(setStylesCalls.length).toBeGreaterThan(0);
-      expect(setStylesCalls.some((css) => css.includes('font-family'))).toBe(true);
+      expect(setStylesCalls.some((css) => css.includes('font-family'))).toBe(false);
     });
 
     // A relocate event commits progress as a `{ frac }` locator.
@@ -188,11 +194,9 @@ describe('TextReader — foliate (mobi/azw3) branch', () => {
     expect(await screen.findByTestId('foliate-surface')).toBeTruthy();
     await waitFor(() => expect(lastInstance).toBeTruthy());
 
-    // Open the shared chrome's Contents panel (the TOC button is labelled
-    // "Contents"). Multiple instances may render across breakpoints; click all.
-    await waitFor(() => expect(screen.getAllByLabelText('Contents').length).toBeGreaterThan(0));
+    // Open the side panel (Contents tab is the default for text books).
     await act(async () => {
-      for (const btn of screen.getAllByLabelText('Contents')) fireEvent.click(btn);
+      fireEvent.click(screen.getByLabelText('Contents and bookmarks'));
     });
 
     // The flattened, depth-tagged TOC renders (top-level + nested subitem).
@@ -209,5 +213,34 @@ describe('TextReader — foliate (mobi/azw3) branch', () => {
     await waitFor(() => {
       expect(goToCalls).toContain('ch1');
     });
+  });
+
+  it('end of book comes from foliate: Next turns the page until the renderer is at its end', async () => {
+    const onFinished = vi.fn();
+    renderReader(onFinished);
+    expect(await screen.findByTestId('foliate-surface')).toBeTruthy();
+    await waitFor(() => expect(lastInstance).toBeTruthy());
+
+    // Deep in the book, but foliate is not at its end: a page turn whose
+    // relocate has not arrived yet must not count as the end.
+    await act(async () => {
+      lastInstance!.fireRelocate(0.97);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'ArrowRight' });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(lastInstance!.nextCalls).toBe(1);
+    expect(onFinished).not.toHaveBeenCalled();
+
+    // On the last page foliate reports atEnd: Next finishes the book.
+    lastInstance!.renderer.atEnd = true;
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'ArrowRight' });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(onFinished).toHaveBeenCalledTimes(1);
+    expect(lastInstance!.nextCalls).toBe(1);
   });
 });

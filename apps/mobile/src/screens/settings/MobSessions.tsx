@@ -1,312 +1,240 @@
-// Settings → Active sessions screen.
+// Settings > Devices: sign in another device (QR), the browsers signed in as
+// you, and "Sign out everywhere".
 //
-// Lists sessions returned by GET /api/auth/sessions.
-// The current session is marked with a "current" badge and cannot be revoked.
-// Other sessions can be revoked via DELETE /api/auth/sessions/:id.
+// The browser list is GET /api/auth/sessions (a phone signs in with a Bearer
+// token, so none of the rows is this phone and the server does not list
+// phones). Each row signs out with DELETE /api/auth/sessions/:id; "Sign out
+// all browsers" does them all. "Sign out everywhere" (POST /api/auth/logout/all)
+// also signs out every phone (this one too), paired device and AI agent.
 
-import { useState, useCallback, useMemo } from 'react';
-import { View, Text, ScrollView, Pressable, Alert, ActivityIndicator } from 'react-native';
-import { useNavigation, useFocusEffect } from '@react-navigation/native';
-import { ArrowLeft, Monitor, Trash2 } from 'lucide-react-native';
-import { ScreenContainer } from '@/components/ScreenContainer';
-import { useAuth } from '@/auth/AuthContext';
-import { createApiClient, ApiError } from '@/api/client';
+import { useCallback } from 'react';
+import { Alert, Pressable, Text, View } from 'react-native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { AlertTriangle, ChevronRight, LogOut, Monitor, Smartphone } from 'lucide-react-native';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  ListGroup,
+  ListRow,
+  OfflineBanner,
+  RowAction,
+  Screen,
+  Skeleton,
+  deviceNounTitle,
+  toast,
+  useDeviceNoun,
+} from '@/components/kit';
 import { useTokens } from '@/theme/ThemeProvider';
 import { fonts, text } from '@/theme/typography';
-import { withAlpha } from '@/theme/color';
+import { isSignedOut401, notRenewedMessage } from '@/api/client';
+import { useRevokeSessions, useSessions } from '@/api/hooks';
 import { useIsOnline, useOnlineGate } from '@/features/system/online';
 import { SettingsOfflineState } from '@/features/settings/SettingsOfflineState';
+import { activeLabel, describeUserAgent } from '@/features/settings/devices/model';
+import {
+  signOutEverywhereDesc,
+  useSignOutEverywhere,
+} from '@/features/settings/account/useSignOutEverywhere';
+import type { SettingsStackParamList } from '@/navigation/types';
 
-interface SessionEntry {
-  id: string;
-  createdAt: string;
-  lastSeenAt: string;
-  userAgent: string | null;
-  ipAddress: string | null;
-  current: boolean;
-}
-
-function fmtDate(iso: string): string {
-  try {
-    const d = new Date(iso);
-    const now = Date.now();
-    const diff = now - d.getTime();
-    const secs = Math.floor(diff / 1000);
-    if (secs < 60) return 'just now';
-    const mins = Math.floor(secs / 60);
-    if (mins < 60) return `${mins}m ago`;
-    const hours = Math.floor(mins / 60);
-    if (hours < 24) return `${hours}h ago`;
-    const days = Math.floor(hours / 24);
-    return `${days}d ago`;
-  } catch {
-    return iso;
-  }
-}
+type Nav = NativeStackNavigationProp<SettingsStackParamList>;
 
 export function MobSessions() {
   const t = useTokens();
-  const navigation = useNavigation();
-  const { state, signOut } = useAuth();
-
-  const [sessions, setSessions] = useState<SessionEntry[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loaded, setLoaded] = useState(false);
-  const [revoking, setRevoking] = useState<string | null>(null);
+  const device = useDeviceNoun();
+  const navigation = useNavigation<Nav>();
   const online = useIsOnline();
   const { gate } = useOnlineGate();
+  const sessions = useSessions();
+  const revoke = useRevokeSessions();
+  const everywhere = useSignOutEverywhere();
+  const list = sessions.data ?? [];
+  const others = list.filter((s) => !s.current);
 
-  // Memoized so the screen's own state updates don't rebuild the client —
-  // a fresh client identity re-arms the focus effect below and refires the
-  // fetch mid-flight (the "two error alerts" bug).
-  const client = useMemo(
-    () =>
-      state.status === 'authenticated'
-        ? createApiClient(state.creds, { onAuthFail: () => signOut() })
-        : null,
-    [state, signOut],
-  );
-
-  const loadSessions = useCallback(async () => {
-    if (!client) return;
-    setLoading(true);
-    try {
-      const j = await client.get<{ sessions: SessionEntry[] }>('/api/auth/sessions');
-      setSessions(j.sessions);
-      setLoaded(true);
-    } catch (err) {
-      // A 401 already signed us out via onAuthFail — the reset to onboarding
-      // IS the UX; an extra alert would float over the welcome screen.
-      if (!(err instanceof ApiError && err.status === 401)) {
-        Alert.alert('Error', 'Could not load sessions');
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [client]);
-
+  const { refetch } = sessions;
   useFocusEffect(
     useCallback(() => {
-      void loadSessions();
-    }, [loadSessions]),
+      void refetch();
+    }, [refetch]),
   );
 
-  const otherSessions = sessions.filter((s) => !s.current);
-  const [revokingAll, setRevokingAll] = useState(false);
+  async function signOutOne(id: string, name: string) {
+    try {
+      await revoke.mutateAsync([id]);
+      toast({ message: `Signed out ${name}` });
+    } catch (err) {
+      // A 401 means this phone's own token died: the sign-out already ran. A
+      // renewal that failed for now is still signed in: say why.
+      if (!isSignedOut401(err)) {
+        const why = notRenewedMessage(err);
+        toast({
+          message: 'Could not sign that browser out.',
+          ...(why ? { sub: why } : {}),
+          tone: 'err',
+        });
+      }
+    }
+  }
 
-  async function revokeAllOthers(): Promise<void> {
+  function signOutBrowsers() {
     Alert.alert(
-      'Sign out of all other sessions',
-      `This signs out ${otherSessions.length} session${otherSessions.length === 1 ? '' : 's'}.`,
+      'Sign out all browsers?',
+      `This signs out ${others.length} browser session${others.length === 1 ? '' : 's'}. ${deviceNounTitle(device)} stays signed in.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Sign out',
           style: 'destructive',
-          onPress: async () => {
-            if (!client) return;
-            setRevokingAll(true);
-            try {
-              for (const s of otherSessions) {
-                await client.delete(`/api/auth/sessions/${s.id}`);
-              }
-              await loadSessions();
-            } catch (err) {
-              // A 401 means THIS device's session died mid-flight — onAuthFail
-              // has already signed out and reset to the login screen.
-              if (!(err instanceof ApiError && err.status === 401)) {
-                Alert.alert('Error', 'Could not sign out of all other sessions');
-              }
-            } finally {
-              setRevokingAll(false);
-            }
+          onPress: () => {
+            void revoke.mutateAsync(others.map((s) => s.id)).then(
+              () => toast({ message: 'Signed out all browsers' }),
+              (err: unknown) => {
+                if (!isSignedOut401(err)) {
+                  const why = notRenewedMessage(err);
+                  toast({
+                    message: 'Could not sign out all browsers.',
+                    ...(why ? { sub: why } : {}),
+                    tone: 'err',
+                  });
+                }
+              },
+            );
           },
         },
       ],
     );
   }
-
-  async function revokeSession(id: string): Promise<void> {
-    Alert.alert(
-      'Revoke session',
-      'Are you sure you want to revoke this session?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Revoke',
-          style: 'destructive',
-          onPress: async () => {
-            if (!client) return;
-            setRevoking(id);
-            try {
-              await client.delete(`/api/auth/sessions/${id}`);
-              setSessions((prev) => prev.filter((s) => s.id !== id));
-            } catch (err) {
-              if (!(err instanceof ApiError && err.status === 401)) {
-                Alert.alert('Error', 'Could not revoke session');
-              }
-            } finally {
-              setRevoking(null);
-            }
-          },
-        },
-      ],
-    );
-  }
-
-  const card = {
-    backgroundColor: t.surface,
-    borderWidth: 1,
-    borderColor: t.border,
-    borderRadius: 12,
-    overflow: 'hidden' as const,
-  };
 
   return (
-    <ScreenContainer testID="screen-mob-sessions">
-      <ScrollView contentContainerStyle={{ paddingVertical: 16, gap: 16 }}>
-        {/* Header */}
-        <View
-          style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 4 }}
-        >
-          <Pressable onPress={() => navigation.goBack()} hitSlop={8} testID="btn-back-sessions">
-            <ArrowLeft size={22} color={t.text} strokeWidth={1.75} />
-          </Pressable>
-          <Text style={[text.displayMd, { flex: 1, color: t.text }]}>Sessions</Text>
-          {otherSessions.length > 0 ? (
-            <Pressable
-              testID="btn-signout-others"
-              onPress={gate(() => {
-                if (!revokingAll) void revokeAllOthers();
-              })}
-              disabled={revokingAll}
-              hitSlop={8}
-              style={{
-                paddingHorizontal: 10,
-                paddingVertical: 5,
-                borderRadius: 8,
-                borderWidth: 1,
-                borderColor: withAlpha(t.err, 0.5),
-                opacity: online ? 1 : 0.5,
-              }}
-            >
-              {revokingAll ? (
-                <ActivityIndicator size="small" color={t.err} />
-              ) : (
-                <Text style={{ fontFamily: fonts.sans.medium, fontSize: 12, color: t.err }}>
-                  Sign out of all other sessions
-                </Text>
-              )}
-            </Pressable>
-          ) : null}
+    <Screen
+      testID="screen-mob-sessions"
+      title="Devices"
+      back={{ label: 'Settings', onPress: () => navigation.goBack() }}
+      banner={
+        online ? undefined : <OfflineBanner message="Devices open again when you reconnect." />
+      }
+    >
+      <Pressable
+        testID="row-mob-pair-device"
+        accessibilityRole="button"
+        accessibilityLabel="Sign in another device"
+        onPress={() => navigation.navigate('MobPairDevice')}
+        style={({ pressed }) => ({
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 12,
+          padding: 14,
+          borderRadius: 16,
+          borderWidth: 1,
+          borderStyle: 'dashed',
+          borderColor: t.border,
+          backgroundColor: pressed ? t.hover : 'transparent',
+        })}
+      >
+        <Smartphone size={20} color={t.primary} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={{ fontFamily: fonts.sans.medium, fontSize: 15, color: t.text }}>
+            Sign in another device
+          </Text>
+          <Text style={[text.rowSub, { fontSize: 13, color: t.textMuted }]}>
+            Show a QR code to scan with the other phone.
+          </Text>
         </View>
+        <ChevronRight size={16} color={t.textMuted} />
+      </Pressable>
 
-        {!online && !loaded ? (
-          <SettingsOfflineState />
-        ) : loading ? (
-          <View style={{ paddingTop: 32, alignItems: 'center' }}>
-            <ActivityIndicator color={t.primary} />
-          </View>
-        ) : sessions.length === 0 ? (
-          <Text style={[text.bodySm, { color: t.textMuted }]}>No active sessions found.</Text>
-        ) : (
-          <View style={card}>
-            {sessions.map((s, idx) => (
-              <View
-                key={s.id}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 12,
-                  padding: 14,
-                  borderBottomWidth: idx < sessions.length - 1 ? 1 : 0,
-                  borderBottomColor: t.border,
-                }}
-              >
-                <View
-                  style={{
-                    width: 30,
-                    height: 30,
-                    borderRadius: 8,
-                    backgroundColor: t.surfaceMuted,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <Monitor size={14} color={t.text} strokeWidth={1.75} />
-                </View>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <Text
-                      style={{ fontFamily: fonts.mono.regular, fontSize: 12, color: t.text }}
-                    >
-                      {s.id}
-                    </Text>
-                    {s.current ? (
-                      <View
-                        style={{
-                          borderRadius: 99,
-                          borderWidth: 1,
-                          borderColor: withAlpha(t.primary, 0.4),
-                          paddingHorizontal: 5,
-                          paddingVertical: 1,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            fontFamily: fonts.mono.regular,
-                            fontSize: 9,
-                            color: t.primary,
-                          }}
-                        >
-                          current
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      fontFamily: fonts.mono.regular,
-                      fontSize: 10.5,
-                      color: t.textMuted,
-                      marginTop: 2,
-                    }}
-                  >
-                    {s.userAgent ?? 'Unknown device'}
-                  </Text>
-                  <Text
-                    style={{
-                      fontFamily: fonts.mono.regular,
-                      fontSize: 10,
-                      color: t.textMuted,
-                      marginTop: 1,
-                    }}
-                  >
-                    {s.ipAddress ? `${s.ipAddress} · ` : ''}Last seen {fmtDate(s.lastSeenAt)}
-                  </Text>
-                </View>
-                {!s.current ? (
-                  <Pressable
-                    testID={`btn-revoke-${s.id}`}
-                    onPress={gate(() => void revokeSession(s.id))}
-                    disabled={revoking === s.id}
-                    hitSlop={8}
-                    style={{ padding: 4, opacity: online ? 1 : 0.5 }}
-                  >
-                    {revoking === s.id ? (
-                      <ActivityIndicator size="small" color={t.err} />
+      {!online && !sessions.data ? (
+        <SettingsOfflineState />
+      ) : sessions.isLoading ? (
+        <View testID="sessions-loading" style={{ marginTop: 24 }}>
+          <Skeleton variant="card" height={140} />
+        </View>
+      ) : sessions.isError && !sessions.data ? (
+        <EmptyState
+          layout="screen"
+          variant="err"
+          icon={AlertTriangle}
+          title="Couldn't load your devices"
+          body="The server didn't answer. Check your connection and try again."
+          actionLabel="Try again"
+          onAction={() => void sessions.refetch()}
+          actionTestID="sessions-retry"
+          testID="sessions-error"
+        />
+      ) : list.length === 0 ? (
+        <Text
+          testID="sessions-empty"
+          style={[text.body, { marginTop: 24, textAlign: 'center', color: t.textMuted }]}
+        >
+          No browsers are signed in.
+        </Text>
+      ) : (
+        <>
+          <ListGroup title={`Browsers signed in · ${list.length}`} testID="sessions-list">
+            {list.map((s) => {
+              const name = describeUserAgent(s.userAgent);
+              return (
+                <ListRow
+                  key={s.id}
+                  testID={`session-${s.id}`}
+                  icon={Monitor}
+                  label={name}
+                  sub={`${s.ipAddress ? `${s.ipAddress} · ` : ''}${activeLabel(s.lastSeenAt)}`}
+                  trailing={
+                    s.current ? (
+                      <Badge tone="neutral">THIS DEVICE</Badge>
                     ) : (
-                      <Trash2 size={15} color={t.err} strokeWidth={1.75} />
-                    )}
-                  </Pressable>
-                ) : null}
-              </View>
-            ))}
-          </View>
-        )}
-      </ScrollView>
-    </ScreenContainer>
+                      <RowAction
+                        testID={`btn-revoke-${s.id}`}
+                        label="Sign out"
+                        disabled={!online}
+                        loading={revoke.isPending && revoke.variables?.includes(s.id) === true}
+                        onPress={gate(() => void signOutOne(s.id, name))}
+                      />
+                    )
+                  }
+                />
+              );
+            })}
+          </ListGroup>
+          {others.length > 0 ? (
+            <View style={{ marginTop: 12 }}>
+              <Button
+                testID="btn-signout-others"
+                label="Sign out all browsers"
+                variant="secondary"
+                disabled={!online}
+                loading={revoke.isPending && (revoke.variables?.length ?? 0) > 1}
+                onPress={gate(signOutBrowsers)}
+              />
+            </View>
+          ) : null}
+        </>
+      )}
+
+      <View style={{ marginTop: 20 }}>
+        <Card
+          title="Sign out everywhere"
+          desc={signOutEverywhereDesc(device)}
+          tone="danger"
+          testID="card-signout-everywhere"
+        >
+          <Button
+            testID="btn-signout-everywhere"
+            label="Sign out everywhere"
+            variant="danger"
+            size="lg"
+            icon={LogOut}
+            disabled={!online}
+            loading={everywhere.pending}
+            onPress={everywhere.confirm}
+          />
+        </Card>
+      </View>
+    </Screen>
   );
 }
 

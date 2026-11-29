@@ -20,3 +20,22 @@ env:
 - extendedWaitUntil:
     visible: { id: 'grid-card-1' }
     timeout: 10000
+# Card status rule: fixtures carry a new release (Vinland Saga), new +
+# unmonitored (The Expanse), downloading (Chainsaw Man) and error (Re:Zero).
+# Nested testIDs collapse into the card on iOS, so the shot is the check.
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: library-grid-status
+# Usability pass: the Read button is its own element beside the card (a
+# sibling, so it is assertable on iOS too).
+- assertVisible: { id: 'grid-card-read-1' }
+# Small covers (4 columns) + Title A-Z: the letter index appears (iOS rail,
+# Android fast-scroll thumb). Screenshot only; the index is drawn over content.
+- tapOn: { id: 'btn-filter' }
+- tapOn: { id: 'filter-cover-size-s' }
+- tapOn:
+    id: 'filter-sort-title:asc'
+    optional: true
+- tapOn: { id: 'btn-filter-apply' }
+- assertVisible: { id: 'screen-library-grid' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: library-grid-small-az

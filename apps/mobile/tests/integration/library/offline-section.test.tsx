@@ -3,9 +3,12 @@ import { ThemeProvider } from '@/theme/ThemeProvider';
 import { OfflineSection } from '@/features/system/OfflineSection';
 
 it('renders the title and optional sub copy', async () => {
-  render(
+  await render(
     <ThemeProvider>
-      <OfflineSection title="Stats & releases are back online" sub="Reconnect to see your reading stats." />
+      <OfflineSection
+        title="Stats & releases are back online"
+        sub="Reconnect to see your reading stats."
+      />
     </ThemeProvider>,
   );
   await waitFor(() => expect(screen.getByTestId('offline-section')).toBeTruthy());
@@ -14,7 +17,7 @@ it('renders the title and optional sub copy', async () => {
 });
 
 it('renders without a sub line', async () => {
-  render(
+  await render(
     <ThemeProvider>
       <OfflineSection title="Offline" />
     </ThemeProvider>,

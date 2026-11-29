@@ -1,6 +1,6 @@
-import { render } from '@testing-library/react-native';
+import { fireEvent, render } from '@testing-library/react-native';
 import { ThemeProvider } from '@/theme/ThemeProvider';
-import { Avatar } from '@/components/Avatar';
+import { Avatar, avatarSource } from '@/components/Avatar';
 
 // The blob-util mock sets DocumentDir to '/mock/Documents' (see tests/mocks/blob-util.ts).
 
@@ -29,7 +29,11 @@ it('prefers the locally-cached image over Gravatar (offline-safe) — absolute p
   const { getByTestId } = await render(
     <ThemeProvider>
       {/* Absolute path that matches the current mock DocumentDir — resolveOffline passes it through as-is. */}
-      <Avatar email="maya@example.com" name="Maya Chen" avatarLocalPath="/mock/Documents/profile/avatar" />
+      <Avatar
+        email="maya@example.com"
+        name="Maya Chen"
+        avatarLocalPath="/mock/Documents/profile/avatar"
+      />
     </ThemeProvider>,
   );
   const av = getByTestId('avatar-image');
@@ -70,4 +74,34 @@ it('re-bases a stale absolute path from an old container UUID to the current Doc
   expect(JSON.stringify(av.props)).toContain('file:///mock/Documents/profile/avatar');
   expect(JSON.stringify(av.props)).not.toContain('OLD-UUID-1234');
   expect(JSON.stringify(av.props)).not.toContain('gravatar.com');
+});
+
+describe('server avatars (auth-gated)', () => {
+  const creds = { serverUrl: 'https://srv.example/', token: 'tok' };
+
+  it('a relative /api/auth/me/avatar URL is resolved and sent with the bearer', () => {
+    expect(avatarSource('/api/auth/me/avatar/3', creds)).toEqual({
+      uri: 'https://srv.example/api/auth/me/avatar/3',
+      headers: { Authorization: 'Bearer tok' },
+    });
+  });
+
+  it('a same-origin absolute URL gets the bearer; another origin never does', () => {
+    expect(avatarSource('https://srv.example/api/auth/me/avatar/3', creds).headers).toEqual({
+      Authorization: 'Bearer tok',
+    });
+    expect(avatarSource('https://srv.example.evil/a.png', creds).headers).toBeUndefined();
+    expect(avatarSource('https://cdn.example/a.png', creds).headers).toBeUndefined();
+  });
+
+  it('a custom avatar that fails falls back to Gravatar before the initials', async () => {
+    const { getByTestId } = await render(
+      <ThemeProvider>
+        <Avatar email="maya@example.com" name="Maya Chen" avatarUrl="https://cdn.example/a.png" />
+      </ThemeProvider>,
+    );
+    expect(JSON.stringify(getByTestId('avatar-image').props)).toContain('cdn.example/a.png');
+    await fireEvent(getByTestId('avatar-image'), 'error');
+    expect(JSON.stringify(getByTestId('avatar-image').props)).toContain('gravatar.com');
+  });
 });

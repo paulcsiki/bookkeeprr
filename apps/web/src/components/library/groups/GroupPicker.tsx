@@ -69,9 +69,7 @@ export function GroupPicker({
                 <Folder size={14} className="text-muted-foreground shrink-0" />
               )}
               {/* Group names are user labels → body font; mono is for facts only. */}
-              <span>
-                {opt.name}
-              </span>
+              <span>{opt.name}</span>
             </span>
           </SelectItem>
         ))}

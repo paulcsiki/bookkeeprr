@@ -24,7 +24,11 @@ export type Membership = { bookSeriesId: number; seriesId: number };
 export type BookSeriesWithCount = BookSeriesRow & { memberCount: number };
 
 export type SeriesCard = { kind: 'series'; series: SeriesRow };
-export type BookSeriesCard = { kind: 'bookSeries'; bookSeries: BookSeriesWithCount; matchedTitle?: string };
+export type BookSeriesCard = {
+  kind: 'bookSeries';
+  bookSeries: BookSeriesWithCount;
+  matchedTitle?: string;
+};
 export type LibraryCard = SeriesCard | BookSeriesCard;
 
 export type CollapseOptions = {

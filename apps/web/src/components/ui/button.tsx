@@ -48,7 +48,9 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         disabled={disabled || loading}
         {...props}
       >
-        {asChild ? children : (
+        {asChild ? (
+          children
+        ) : (
           <>
             {loading && <Spinner size="sm" />}
             {children}

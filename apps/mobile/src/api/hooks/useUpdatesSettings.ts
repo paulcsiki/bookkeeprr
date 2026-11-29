@@ -3,10 +3,11 @@ import { useAuth } from '@/auth/AuthContext';
 import { createApiClient } from '@/api/client';
 import { UpdatesOverview } from '@/api/schemas';
 
-export function useUpdatesSettings() {
+/** `enabled: false` skips the request (members cannot read the overview). */
+export function useUpdatesSettings({ enabled = true }: { enabled?: boolean } = {}) {
   const { state, signOut } = useAuth();
   return useQuery({
-    enabled: state.status === 'authenticated',
+    enabled: enabled && state.status === 'authenticated',
     queryKey: ['updates-overview'],
     queryFn: async () => {
       if (state.status !== 'authenticated') throw new Error('unauthenticated');

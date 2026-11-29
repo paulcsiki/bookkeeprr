@@ -8,8 +8,14 @@ const HEARTBEAT_URL = '/api/reader/stats/heartbeat';
 function posts(): Array<{ seconds: number; units: number }> {
   const fetchMock = fetch as unknown as ReturnType<typeof vi.fn>;
   return fetchMock.mock.calls
-    .filter(([url, init]) => url === HEARTBEAT_URL && (init as RequestInit | undefined)?.method === 'POST')
-    .map(([, init]) => JSON.parse((init as RequestInit).body as string) as { seconds: number; units: number });
+    .filter(
+      ([url, init]) =>
+        url === HEARTBEAT_URL && (init as RequestInit | undefined)?.method === 'POST',
+    )
+    .map(
+      ([, init]) =>
+        JSON.parse((init as RequestInit).body as string) as { seconds: number; units: number },
+    );
 }
 
 describe('useReadingHeartbeat', () => {

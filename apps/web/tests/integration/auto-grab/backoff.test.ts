@@ -6,11 +6,8 @@ import { seedDb, type SeedHandle } from '../helpers/seed';
 import { runAutoGrabForSeries } from '@/server/auto-grab/run';
 import { autoGrabSetting } from '@/server/db/settings/auto-grab';
 import { getSeries, updateSeriesMetadata } from '@/server/db/series';
-import {
-  upsertReleaseByGuid,
-  getRelease,
-  markReleaseRejected,
-} from '@/server/db/releases';
+import { updateQualityProfile } from '@/server/db/quality-profiles';
+import { upsertReleaseByGuid, getRelease, markReleaseRejected } from '@/server/db/releases';
 import * as grabber from '@/server/grabber';
 import * as notifications from '@/server/notifications';
 
@@ -21,7 +18,7 @@ beforeEach(async () => {
   h = await seedDb();
   tmpConfig = mkdtempSync(join(tmpdir(), 'bk-grab-backoff-'));
   process.env.BOOKKEEPRR_CONFIG_DIR = tmpConfig;
-  await autoGrabSetting.set({ dryRun: false });
+  await autoGrabSetting.set({ dryRun: false, stallTimeoutMinutes: 30 });
 });
 afterEach(() => {
   delete process.env.BOOKKEEPRR_CONFIG_DIR;
@@ -76,17 +73,20 @@ describe('runAutoGrabForSeries — grab-failure backoff', () => {
   });
 
   it('skips the release while inside the backoff window — no grab, no notify', async () => {
-    const series = await getSeries(h.seriesId);
     await seedRelease(h.seriesId);
+    const series = await getSeries(h.seriesId);
 
     // First cycle: fail + record backoff.
-    vi.spyOn(grabber, 'grabRelease').mockResolvedValue(FAIL);
+    const firstGrab = vi.spyOn(grabber, 'grabRelease').mockResolvedValue(FAIL);
     vi.spyOn(notifications, 'safeNotifyFailure').mockResolvedValue();
     await runAutoGrabForSeries(series!);
+    expect(firstGrab).toHaveBeenCalledTimes(1);
 
     // Second cycle immediately after — still inside the 5-minute window.
     const grabSpy = vi.spyOn(grabber, 'grabRelease').mockResolvedValue(FAIL);
     const notifySpy = vi.spyOn(notifications, 'safeNotifyFailure').mockResolvedValue();
+    grabSpy.mockClear();
+    notifySpy.mockClear();
     const result = await runAutoGrabForSeries(series!);
 
     expect(grabSpy).not.toHaveBeenCalled();
@@ -103,7 +103,7 @@ describe('runAutoGrabForSeries — grab-failure backoff', () => {
     vi.spyOn(notifications, 'safeNotifyFailure').mockResolvedValue();
     await runAutoGrabForSeries(series!);
     vi.restoreAllMocks();
-    await autoGrabSetting.set({ dryRun: false });
+    await autoGrabSetting.set({ dryRun: false, stallTimeoutMinutes: 30 });
 
     // Force the backoff window to have elapsed by back-dating grabFailedAt.
     const { getDb } = await import('@/server/db/client');
@@ -139,7 +139,7 @@ describe('runAutoGrabForSeries — grab-failure backoff', () => {
     await runAutoGrabForSeries(series!);
     expect((await getRelease(releaseId))?.grabAttempts).toBe(1);
     vi.restoreAllMocks();
-    await autoGrabSetting.set({ dryRun: false });
+    await autoGrabSetting.set({ dryRun: false, stallTimeoutMinutes: 30 });
 
     // Back-date so it's eligible again, then succeed.
     const { getDb } = await import('@/server/db/client');
@@ -153,7 +153,7 @@ describe('runAutoGrabForSeries — grab-failure backoff', () => {
 
     vi.spyOn(grabber, 'grabRelease').mockResolvedValue({
       ok: true,
-      result: { downloadId: 1, qbtHash: 'abc' },
+      result: { downloadId: 1, clientRef: 'abc', qbtHash: 'abc' },
     });
     const result = await runAutoGrabForSeries(series!);
     expect(result.succeeded).toBe(1);
@@ -199,7 +199,7 @@ describe('runAutoGrabForSeries — rejected blacklist', () => {
 
     const grabSpy = vi.spyOn(grabber, 'grabRelease').mockResolvedValue({
       ok: true,
-      result: { downloadId: 1, qbtHash: 'abc' },
+      result: { downloadId: 1, clientRef: 'abc', qbtHash: 'abc' },
     });
     vi.spyOn(notifications, 'safeNotifyFailure').mockResolvedValue();
 
@@ -220,12 +220,34 @@ describe('runAutoGrabForSeries — rejected blacklist', () => {
 
     const grabSpy = vi.spyOn(grabber, 'grabRelease').mockResolvedValue({
       ok: true,
-      result: { downloadId: 1, qbtHash: 'abc' },
+      result: { downloadId: 1, clientRef: 'abc', qbtHash: 'abc' },
     });
 
     const result = await runAutoGrabForSeries(series!);
 
     expect(result.decisions).toBe(0);
+    expect(grabSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('runAutoGrabForSeries - current quality profile', () => {
+  it('ignores a stored release that now exceeds the profile maximum size', async () => {
+    await seedRelease(h.seriesId);
+    await updateQualityProfile(h.qpId, { maxSizeMb: 50 });
+    const series = await getSeries(h.seriesId);
+    const grabSpy = vi.spyOn(grabber, 'grabRelease').mockResolvedValue(FAIL);
+    vi.spyOn(notifications, 'safeNotifyFailure').mockResolvedValue();
+    await runAutoGrabForSeries(series!);
+    expect(grabSpy).not.toHaveBeenCalled();
+  });
+
+  it('ignores a stored release whose language the profile no longer prefers', async () => {
+    await seedRelease(h.seriesId);
+    await updateQualityProfile(h.qpId, { preferredLanguagesJson: '["jp"]' });
+    const series = await getSeries(h.seriesId);
+    const grabSpy = vi.spyOn(grabber, 'grabRelease').mockResolvedValue(FAIL);
+    vi.spyOn(notifications, 'safeNotifyFailure').mockResolvedValue();
+    await runAutoGrabForSeries(series!);
     expect(grabSpy).not.toHaveBeenCalled();
   });
 });

@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
 import { POST } from '@/app/api/jobs/run/route';
 import { insertUser } from '@/server/db/users';
 import { createSession } from '@/server/db/sessions';
 import { hashPassword } from '@/server/auth/password';
-import { listJobsByKind } from '@/server/db/jobs';
+import { enqueueJob, listJobsByKind } from '@/server/db/jobs';
 import { expectShape } from '../../helpers/assert-spec';
 import { ErrorResponse, MessageResponse } from '@/server/openapi/schemas/common';
 import { JobRunResponse } from '@/server/openapi/schemas/jobs';
@@ -73,6 +73,22 @@ describe('POST /api/jobs/run', () => {
     await expectShape(ErrorResponse, res, 'POST /api/jobs/run');
   });
 
+  it('answers before the work finishes and drains in the background', async () => {
+    // A slow import must not hold the request open: the route counts the
+    // due jobs, kicks the drain and returns.
+    await enqueueJob('import', { downloadId: 999_999 });
+    const res = await POST(req(await adminCookie(), { kind: 'import' }));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ran: number };
+    expect(body.ran).toBe(1);
+    // The background drain picks the job up (it may fail and back off: the
+    // download does not exist).
+    await vi.waitFor(async () => {
+      const rows = await listJobsByKind('import');
+      expect(rows[0]!.attempt).toBeGreaterThanOrEqual(1);
+    });
+  });
+
   it('self-enqueues and drains qbt_watch when no jobs are pending', async () => {
     // qBit is unconfigured in the seeded DB, so qbt-watch returns the
     // "not-configured" skip — it still drains successfully (no failure).
@@ -86,13 +102,14 @@ describe('POST /api/jobs/run', () => {
     const body = (await res.json()) as { ok: boolean; kind: string; ran: number };
     expect(body.ok).toBe(true);
     expect(body.kind).toBe('qbt_watch');
-    // The route self-enqueues one job for cron-driven kinds; the runner
-    // drains it.
+    // The route self-enqueues one job for cron-driven kinds and kicks the
+    // drain in the background.
     expect(body.ran).toBeGreaterThanOrEqual(1);
 
-    const after = await listJobsByKind('qbt_watch');
-    const pendingAfter = after.filter((j) => j.status === 'pending').length;
-    expect(pendingAfter).toBe(0);
+    await vi.waitFor(async () => {
+      const after = await listJobsByKind('qbt_watch');
+      expect(after.filter((j) => j.status === 'pending' || j.status === 'running')).toHaveLength(0);
+    });
   });
 
   it('returns ran=0 for non-self-enqueueable kinds with no pending jobs', async () => {

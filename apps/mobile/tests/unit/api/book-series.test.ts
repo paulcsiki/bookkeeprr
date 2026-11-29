@@ -256,7 +256,19 @@ describe('useAssignToBookSeries', () => {
   });
 
   it('omits position when not provided', async () => {
-    const fetchMock = mockFetch({ ok: true });
+    // The server answers with the refreshed detail (plus `moved`).
+    const fetchMock = mockFetch({
+      id: 3,
+      name: 'Test',
+      contentType: 'ebook',
+      coverUrl: null,
+      totalBooks: null,
+      memberCount: 1,
+      source: 'manual',
+      description: null,
+      books: [],
+      moved: [],
+    });
 
     const { result } = await renderHook(() => useAssignToBookSeries(), { wrapper });
     await waitFor(() => expect(result.current.mutateAsync).toBeDefined(), WAIT_OPTS);

@@ -35,15 +35,19 @@ export function logLoginSuccess(input: {
   });
 }
 
+/** Longest attempted username kept in logs and the audit trail. */
+const MAX_LOGGED_USERNAME = 320;
+
 export function logLoginFailure(input: {
   username: string;
   ipAddress: string | null;
   reason: LoginFailureReason;
 }): void {
+  const username = input.username.slice(0, MAX_LOGGED_USERNAME);
   logger().child({ component: 'auth' }).warn(
     {
       event: 'login_failure',
-      username: input.username,
+      username,
       ipAddress: input.ipAddress,
       reason: input.reason,
     },
@@ -52,7 +56,7 @@ export function logLoginFailure(input: {
   void recordAuditEvent({
     actor: { kind: 'anonymous' },
     action: 'auth.login_failure',
-    metadata: { reason: input.reason, attemptedUsername: input.username },
+    metadata: { reason: input.reason, attemptedUsername: username },
     context: {
       peerIp: null,
       clientIp: input.ipAddress,
@@ -109,7 +113,8 @@ export type OidcLoginFailureReason =
   | 'discovery_failed'
   | 'no_allowed_group'
   | 'username_conflict'
-  | 'auto_create_disabled';
+  | 'auto_create_disabled'
+  | 'user_disabled';
 
 export function logOidcLoginSuccess(input: {
   userId: number;
@@ -199,10 +204,7 @@ export function logOidcRoleRecompute(input: {
 }
 
 export type ForwardAuthLoginFailureReason =
-  | 'no_allowed_group'
-  | 'username_conflict'
-  | 'auto_create_disabled'
-  | 'user_disabled';
+  'no_allowed_group' | 'username_conflict' | 'auto_create_disabled' | 'user_disabled';
 
 export function logForwardAuthLoginSuccess(input: {
   userId: number;

@@ -17,7 +17,16 @@
       "startDate": { "year": 2018 },
       "description": "Denji has a simple dream—to live a happy and peaceful life.",
       "volumes": 16,
-      "chapters": 175
+      "chapters": 175,
+      "genres": ["Action", "Comedy", "Supernatural"],
+      "staff": {
+        "edges": [
+          {
+            "role": "Story & Art",
+            "node": { "name": { "full": "Tatsuki Fujimoto", "native": "藤本タツキ" } }
+          }
+        ]
+      }
     }
   }
 }

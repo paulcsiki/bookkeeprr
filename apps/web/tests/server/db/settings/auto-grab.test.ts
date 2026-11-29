@@ -17,7 +17,7 @@ describe('autoGrabSetting', () => {
   });
 
   it('round-trips a save', async () => {
-    await autoGrabSetting.set({ dryRun: true });
+    await autoGrabSetting.set({ dryRun: true, stallTimeoutMinutes: 30 });
     const cfg = await autoGrabSetting.get();
     expect(cfg.dryRun).toBe(true);
   });
@@ -25,11 +25,11 @@ describe('autoGrabSetting', () => {
 
 describe('AutoGrabSchema bounds', () => {
   it('accepts {dryRun: true}', () => {
-    expect(AutoGrabSchema.parse({ dryRun: true })).toEqual({ dryRun: true });
+    expect(AutoGrabSchema.parse({ dryRun: true })).toEqual({ dryRun: true, stallTimeoutMinutes: 30 });
   });
 
   it('accepts {dryRun: false}', () => {
-    expect(AutoGrabSchema.parse({ dryRun: false })).toEqual({ dryRun: false });
+    expect(AutoGrabSchema.parse({ dryRun: false })).toEqual({ dryRun: false, stallTimeoutMinutes: 30 });
   });
 
   it('rejects non-boolean dryRun', () => {

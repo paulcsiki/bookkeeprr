@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ArrowRight, FolderTree, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -35,11 +35,25 @@ function DiffRow({ current, proposed }: { current: string; proposed: string }): 
  *
  * Opening the dialog runs a server-side dry-run (GET /api/library/rename-all)
  * that reuses the per-series `computeRenamePlan` to gather every planned folder
- * and file move — nothing is written to disk. The user reviews the grouped list
+ * and file move - nothing is written to disk. The user reviews the grouped list
  * and only then confirms, which POSTs to enqueue the background job.
  */
-export function RenameAllButton(): React.JSX.Element {
+export function RenameAllButton({
+  autoOpen = false,
+  onAutoOpened,
+}: {
+  /** Open the preview dialog on mount (the `?action=rename-all` deep link). */
+  autoOpen?: boolean;
+  /** Called once after an auto-open, e.g. to strip the deep-link param. */
+  onAutoOpened?: () => void;
+} = {}): React.JSX.Element {
   const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!autoOpen) return;
+    setOpen(true);
+    onAutoOpened?.();
+  }, [autoOpen, onAutoOpened]);
 
   const preview = useQuery({
     queryKey: ['library-rename-preview'],
@@ -67,7 +81,7 @@ export function RenameAllButton(): React.JSX.Element {
     },
     onSuccess: () => {
       toast.success('Rename started', {
-        description: 'Re-applying naming to every series — track it in Activity.',
+        description: 'Re-applying naming to every series - track it in Activity.',
       });
       setOpen(false);
     },
@@ -104,10 +118,10 @@ export function RenameAllButton(): React.JSX.Element {
                 </DialogPrimitive.Title>
                 <p className="mt-0.5 text-[13px] text-muted-foreground">
                   {preview.isPending
-                    ? 'Building a preview — nothing has been changed yet.'
+                    ? 'Building a preview - nothing has been changed yet.'
                     : nothingToDo
                       ? 'Re-apply the naming templates to every series on disk.'
-                      : `${data?.totalChanges} change${data?.totalChanges === 1 ? '' : 's'} across ${data?.seriesChanged} series — nothing applied yet.`}
+                      : `${data?.totalChanges} change${data?.totalChanges === 1 ? '' : 's'} across ${data?.seriesChanged} series - nothing applied yet.`}
                 </p>
               </div>
               <DialogPrimitive.Close className="-mr-1 -mt-1 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">

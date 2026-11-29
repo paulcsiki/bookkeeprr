@@ -27,25 +27,6 @@ export const KeyTestResult = z.object({
 });
 export type KeyTestResult = z.infer<typeof KeyTestResult>;
 
-// ── qBittorrent ───────────────────────────────────────────────────────────────
-
-/** Shape returned by GET /api/settings/qbt (password masked to '****' when set). */
-export const QbtConfig = z.object({
-  host: z.string(),
-  port: z.number(),
-  username: z.string(),
-  password: z.string(),
-  useHttps: z.boolean(),
-});
-export type QbtConfig = z.infer<typeof QbtConfig>;
-
-/** Shape returned by POST /api/qbt/test-connection. */
-export const QbtTestResult = z.object({
-  ok: z.boolean(),
-  error: z.string().optional(),
-});
-export type QbtTestResult = z.infer<typeof QbtTestResult>;
-
 // ── FlareSolverr ─────────────────────────────────────────────────────────────
 
 /** Shape returned by GET /api/settings/flaresolverr. */

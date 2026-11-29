@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { fontStack } from './lib/text-settings';
+import { fontFaceCss, fontFamilyDecl } from './lib/text-settings';
 import type { ReaderDir, ReaderFontKey, ReaderPageMode } from './SettingsSheet';
 
 export interface FoliateSurfaceProps {
@@ -42,6 +42,8 @@ export interface FoliateSurfaceProps {
    * `depth` (0 = top level) for indentation.
    */
   onToc?: (entries: FoliateTocEntry[]) => void;
+  /** Reports the href of the TOC entry the current page belongs to. */
+  onTocItem?: (href: string | null) => void;
   /** Tap-zone navigation resolved to prev / next / toggle chrome. */
   onTap: (action: 'prev' | 'next' | 'toggle') => void;
   /**
@@ -60,7 +62,19 @@ export interface FoliateTocEntry {
 
 /** The imperative navigation surface the parent drives. */
 export interface FoliateNav {
-  next: () => void;
+  /**
+   * Resolves once foliate has turned. Resolves `false` only in scrolled flow
+   * when the turn did not move on the last section (the true end of the book);
+   * `true` otherwise, including when a turn is already in flight.
+   */
+  next: () => Promise<boolean>;
+  /**
+   * True at the end of the book. Paginated: foliate's own paginator
+   * (`renderer.atEnd`), else the last relocate's section / location. Scrolled:
+   * the paginator's `atEnd` (`page >= pages - 2`) fires 1-2 screens early, so
+   * the viewport end must also have reached the section end.
+   */
+  atEnd: () => boolean;
   prev: () => void;
   goToFraction: (frac: number) => void;
   goToHref: (href: string) => void;
@@ -104,7 +118,20 @@ type FoliateView = HTMLElement & {
   renderer?: {
     setStyles?: (css: string) => void;
     setAttribute: (name: string, value: string) => void;
+    /** Paginator: no next section and on the last page of this one. */
+    atEnd?: boolean;
+    /** Paginator: scroll offset of the viewport start / end (px). */
+    start?: number;
+    end?: number;
+    /** Paginator: full size of the current section along the scroll axis (px). */
+    viewSize?: number;
   };
+};
+
+/** The section / location parts of foliate's relocate detail. */
+type RelocateProgress = {
+  section?: { current?: number; total?: number };
+  location?: { current?: number; next?: number; total?: number };
 };
 
 /**
@@ -131,6 +158,7 @@ export function FoliateSurface({
   onRelocate,
   onLocation,
   onToc,
+  onTocItem,
   onTap,
   navRef,
 }: FoliateSurfaceProps) {
@@ -147,6 +175,14 @@ export function FoliateSurface({
   onLocationRef.current = onLocation;
   const onTocRef = useRef(onToc);
   onTocRef.current = onToc;
+  const onTocItemRef = useRef(onTocItem);
+  onTocItemRef.current = onTocItem;
+  // The last relocate's section / location (fallback end-of-book signal).
+  const lastProgressRef = useRef<RelocateProgress | null>(null);
+  const lastFractionRef = useRef<number | null>(null);
+  const pageModeRef = useRef(pageMode);
+  pageModeRef.current = pageMode;
+  const turningRef = useRef(false);
   const resumeRef = useRef(resumeFraction);
 
   // Build the literal CSS foliate injects into its content document. The
@@ -154,7 +190,7 @@ export function FoliateSurface({
   // into the iframe, so we resolve them and write literal values.
   const buildStyles = useCallback((): string => {
     const container = containerRef.current;
-    const stack = fontStack(fontKey);
+    const fontDecl = fontFamilyDecl(fontKey, true);
     const themed =
       container?.closest('[data-reader-theme]') ??
       (typeof document !== 'undefined' ? document.documentElement : null);
@@ -168,6 +204,7 @@ export function FoliateSurface({
       accent = cs.getPropertyValue('--reader-accent').trim() || accent;
     }
     return `
+      ${fontFaceCss(fontKey)}
       html, body {
         color: ${ink} !important;
         background: ${page} !important;
@@ -175,7 +212,7 @@ export function FoliateSurface({
         line-height: ${lineH} !important;
       }
       body, p, li, blockquote, dd {
-        font-family: ${stack} !important;
+        ${fontDecl}
         line-height: ${lineH} !important;
       }
       a { color: ${accent} !important; }
@@ -209,13 +246,20 @@ export function FoliateSurface({
 
       onRelocateListener = (e: Event) => {
         const detail = (
-          e as CustomEvent<{
-            fraction?: number;
-            location?: { current?: number; total?: number };
-          }>
+          e as CustomEvent<
+            {
+              fraction?: number;
+              tocItem?: { href?: string } | null;
+            } & RelocateProgress
+          >
         ).detail;
+        lastProgressRef.current = { section: detail?.section, location: detail?.location };
+        onTocItemRef.current?.(detail?.tocItem?.href ?? null);
         const frac = detail?.fraction;
-        if (typeof frac === 'number') onRelocateRef.current(frac);
+        if (typeof frac === 'number') {
+          lastFractionRef.current = frac;
+          onRelocateRef.current(frac);
+        }
         // foliate computes a Kindle-style location ({current,next,total}) from
         // the book size — available immediately, no extra setup. Forward it for
         // the "X / Y" rail readout; the parent falls back to percent if absent.
@@ -293,8 +337,57 @@ export function FoliateSurface({
   // Expose imperative nav to the parent (arrows / scrubber).
   useEffect(() => {
     if (!navRef) return;
+    // On the last section (no next one): the paginator's own flag, else the
+    // last relocate's section info.
+    const onLastSection = (): boolean => {
+      const renderer = viewRef.current?.renderer;
+      if (typeof renderer?.atEnd === 'boolean') return renderer.atEnd;
+      const { section } = lastProgressRef.current ?? {};
+      return (
+        section?.current != null && section.total != null && section.current >= section.total - 1
+      );
+    };
+    const position = (): string => {
+      const r = viewRef.current?.renderer;
+      return `${lastProgressRef.current?.section?.current}:${r?.start}:${lastFractionRef.current}`;
+    };
     navRef.current = {
-      next: () => void viewRef.current?.next(),
+      next: async () => {
+        const view = viewRef.current;
+        if (!view) return true;
+        if (pageModeRef.current !== 'scroll') {
+          await view.next();
+          return true;
+        }
+        // foliate drops turns while one is animating; never read that as the end.
+        if (turningRef.current) return true;
+        turningRef.current = true;
+        try {
+          const before = position();
+          await view.next();
+          return position() !== before || !onLastSection();
+        } finally {
+          turningRef.current = false;
+        }
+      },
+      atEnd: () => {
+        const renderer = viewRef.current?.renderer;
+        if (pageModeRef.current === 'scroll') {
+          if (!onLastSection()) return false;
+          const { end, viewSize } = renderer ?? {};
+          return typeof end === 'number' && typeof viewSize === 'number' && end >= viewSize - 2;
+        }
+        if (typeof renderer?.atEnd === 'boolean') return renderer.atEnd;
+        const { section, location } = lastProgressRef.current ?? {};
+        return (
+          section?.current != null &&
+          section.total != null &&
+          section.current >= section.total - 1 &&
+          location?.next != null &&
+          location.total != null &&
+          location.next >= location.total
+        );
+      },
       prev: () => void viewRef.current?.prev(),
       goToFraction: (frac: number) =>
         void viewRef.current?.goToFraction(Math.min(1, Math.max(0, frac))),

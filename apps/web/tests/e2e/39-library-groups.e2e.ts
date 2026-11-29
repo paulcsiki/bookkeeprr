@@ -9,14 +9,13 @@
  *   4. content-type filter flips to flat mode — folders hidden, grp-tag shown
  *   5. series detail Settings tab: detail-group-picker moves a series
  *   6. add dialog: add-into-picker present + selectable
- *   7. scan form: scan-group-picker + structure radios present
+ *   7. scan form: scan-group-picker + mirror-folders toggle present
  *   8. naming settings surfaces the {group_path} token
  *   9. typed-name delete confirm — button armed only by the exact group name;
  *      toast reports cascade counts; folder card gone
  *
  * Server surface under test: /api/library/groups CRUD,
- * PATCH /api/series/{id} {groupId}. Spec:
- * docs/superpowers/specs/2026-06-10-library-groups-sp2-web-design.md §1–§4.
+ * PATCH /api/series/{id} {groupId}.
  */
 
 import { test, expect, type Page } from '@playwright/test';
@@ -98,7 +97,7 @@ test.beforeAll(async ({ browser }) => {
 
 test.describe('Library groups', () => {
   // Series cards keep stable /library/<id> hrefs even if titles get rewritten.
-  const card = (id: number) => `a.lib-card[href="/library/${id}"]`;
+  const card = (id: number) => `a.lib-card[href="/library/${id}"]:visible`;
 
   test('create a group via the New group popover → folder card with counts', async ({ page }) => {
     await signIn(page, ADMIN.username, ADMIN.password);
@@ -228,7 +227,7 @@ test.describe('Library groups', () => {
     await signIn(page, ADMIN.username, ADMIN.password);
     await page.goto('/library');
 
-    await page.getByRole('button', { name: 'Search to add to your library' }).click();
+    await page.getByRole('button', { name: 'Add series' }).click();
     const picker = page.getByTestId('add-into-picker');
     await expect(picker).toBeVisible();
     await expect(picker).toContainText('Library root');
@@ -240,18 +239,25 @@ test.describe('Library groups', () => {
     await page.keyboard.press('Escape');
   });
 
-  test('scan form has the group target and structure radios', async ({ page }) => {
+  test('library import has the group target and mirror-folders toggle', async ({ page }) => {
     await signIn(page, ADMIN.username, ADMIN.password);
-    await page.goto('/settings/library/scan');
+    await page.goto('/library/import');
 
-    await expect(page.getByTestId('scan-group-picker')).toBeVisible();
-    await expect(page.getByTestId('scan-structure-flat')).toBeVisible();
-    await expect(page.getByTestId('scan-structure-mirror')).toBeVisible();
+    // The target group picker lists the library groups for new series.
+    // :visible - a hidden streamed twin of the toolbar can coexist with the live one.
+    const picker = page.locator('[data-testid="scan-group-picker"]:visible');
+    await expect(picker).toBeVisible();
+    await expect(picker).toContainText('Library root');
+    await picker.click();
+    await page.getByRole('option', { name: 'Engineering', exact: true }).click();
+    await expect(picker).toContainText('Engineering');
+    const mirror = page.getByRole('switch', { name: 'Mirror folders as groups' });
+    await expect(mirror).toBeVisible();
 
-    // Flat is the default; the mirror radio is selectable.
-    await expect(page.locator('#scan-structure-flat')).toHaveAttribute('data-state', 'checked');
-    await page.getByTestId('scan-structure-mirror').click();
-    await expect(page.locator('#scan-structure-mirror')).toHaveAttribute('data-state', 'checked');
+    // Flat is the default (toggle off); turning it on selects the mirror structure.
+    await expect(mirror).toHaveAttribute('aria-checked', 'false');
+    await mirror.click();
+    await expect(mirror).toHaveAttribute('aria-checked', 'true');
   });
 
   test('naming settings surface the {group_path} token', async ({ page }) => {

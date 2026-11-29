@@ -131,6 +131,7 @@ describe('GET/PUT /api/reader/goals', () => {
       yearlyBooks: null,
       weeklyMinutes: null,
       streakDays: null,
+      yearBooksDone: 0,
     });
   });
 
@@ -142,7 +143,12 @@ describe('GET/PUT /api/reader/goals', () => {
     expect(await put.json()).toEqual({ yearlyBooks: 30, weeklyMinutes: 100, streakDays: 14 });
 
     const get = await GOALS_GET(reqGet(cookie));
-    expect(await get.json()).toEqual({ yearlyBooks: 30, weeklyMinutes: 100, streakDays: 14 });
+    expect(await get.json()).toEqual({
+      yearlyBooks: 30,
+      weeklyMinutes: 100,
+      streakDays: 14,
+      yearBooksDone: 0,
+    });
   });
 
   it('PUT with null clears a goal', async () => {

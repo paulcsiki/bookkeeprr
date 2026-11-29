@@ -17,7 +17,7 @@ export type EmptyStateProps = {
 };
 
 /**
- * Empty state — see §16 in `docs/design/bookkeeprr-design-system.html`.
+ * Empty state.
  *
  * Four flavours distinguished by icon tint: primary (first-run, wants action),
  * muted (empty filter / no-results), ok (good empty / all caught up),
@@ -39,9 +39,7 @@ export function EmptyState({
   className,
 }: EmptyStateProps): React.JSX.Element {
   const inner = (
-    <div
-      className={cn('empty', variant !== 'primary' && variant, !staged && className)}
-    >
+    <div className={cn('empty', variant !== 'primary' && variant, !staged && className)}>
       <div className="ico">{icon}</div>
       <div className="ttl">{title}</div>
       {body && <div className="sub">{body}</div>}

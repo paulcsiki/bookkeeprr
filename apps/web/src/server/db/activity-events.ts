@@ -121,10 +121,7 @@ export async function listRecentActivity(limit: number): Promise<ActivityFeedIte
 }
 
 /** One user's activity timeline, newest first, joined to series. */
-export async function listUserActivity(
-  userId: number,
-  limit: number,
-): Promise<ActivityFeedItem[]> {
+export async function listUserActivity(userId: number, limit: number): Promise<ActivityFeedItem[]> {
   const rows = await getDb()
     .select(SELECT_WITH_SERIES)
     .from(activityEvents)

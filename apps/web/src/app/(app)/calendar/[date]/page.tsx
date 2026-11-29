@@ -5,20 +5,32 @@ import { Breadcrumbs } from '@bookkeeprr/ui';
 import { listCalendarEntries } from '@/server/db/calendar';
 import { Button } from '@/components/ui/button';
 import { DayDetail } from './DayDetail';
-import { addDaysUtc, formatDayHeading, formatDayShort, monthKey, parseYmd } from '../lib';
+import {
+  addDaysUtc,
+  formatDayHeading,
+  formatDayShort,
+  monthKey,
+  parseTypeFilter,
+  parseYmd,
+} from '../lib';
+import type { ContentType } from '@/server/content-type';
 
 export const dynamic = 'force-dynamic';
 
 type Params = Promise<{ date: string }>;
+type SearchParams = Promise<{ type?: string }>;
 
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export default async function CalendarDayPage({
   params,
+  searchParams,
 }: {
   params: Params;
+  searchParams: SearchParams;
 }): Promise<React.JSX.Element> {
   const { date } = await params;
+  const type = parseTypeFilter((await searchParams).type);
   if (!YMD_RE.test(date)) notFound();
   const dayDate = parseYmd(date);
   if (Number.isNaN(dayDate.getTime())) notFound();
@@ -27,7 +39,7 @@ export default async function CalendarDayPage({
   const windowDays = 60;
   const from = addDaysUtc(dayDate, -windowDays);
   const to = addDaysUtc(dayDate, windowDays + 1);
-  const entries = await listCalendarEntries(from, to);
+  const entries = await listCalendarEntries(from, to, { units: 'all' });
 
   const dayEntries = entries.filter((e) => e.date === date);
   const allDays = Array.from(new Set(entries.map((e) => e.date))).sort();
@@ -68,18 +80,21 @@ export default async function CalendarDayPage({
             </span>
           </div>
           <div className="mt-4 flex items-center justify-between gap-3.5">
-            <DayNavButton dir="prev" target={prevDay} />
+            <DayNavButton dir="prev" target={prevDay} type={type} />
             <Link
-              href={{ pathname: '/calendar', query: { month: monthKey(dayDate) } }}
+              href={{
+                pathname: '/calendar',
+                query: { month: monthKey(dayDate), ...(type ? { type } : {}) },
+              }}
               className="font-mono text-[11px] tracking-[0.06em] text-muted-foreground hover:text-primary"
             >
               Back to {monthKey(dayDate)}
             </Link>
-            <DayNavButton dir="next" target={nextDay} />
+            <DayNavButton dir="next" target={nextDay} type={type} />
           </div>
         </div>
 
-        <DayDetail entries={dayEntries} />
+        <DayDetail entries={dayEntries} initialType={type} />
       </div>
     </div>
   );
@@ -88,9 +103,11 @@ export default async function CalendarDayPage({
 function DayNavButton({
   dir,
   target,
+  type,
 }: {
   dir: 'prev' | 'next';
   target: string | null;
+  type?: ContentType;
 }): React.JSX.Element {
   const labelText = dir === 'prev' ? 'Previous release day' : 'Next release day';
   if (!target) {
@@ -110,7 +127,13 @@ function DayNavButton({
   const targetDate = parseYmd(target);
   return (
     <Button asChild variant="outline" size="sm">
-      <Link href={`/calendar/${target}` as const}>
+      <Link
+        href={
+          (type
+            ? `/calendar/${target}?type=${type}`
+            : `/calendar/${target}`) as `/calendar/${string}`
+        }
+      >
         {dir === 'prev' ? <ChevronLeft className="h-3.5 w-3.5" /> : null}
         <span
           className={`flex flex-col leading-tight ${dir === 'prev' ? 'text-left' : 'text-right'}`}

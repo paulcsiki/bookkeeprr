@@ -8,19 +8,16 @@ import { releaseRetentionSetting } from '@/server/db/settings/release-retention'
 import { purgeTerminalJobs, listBackupFiles, type BackupFile } from '@/server/db/housekeeping';
 import { pruneReleases } from '@/server/db/releases';
 import { pruneExpiredSessions } from '@/server/db/sessions';
+import { purgeExpiredOauth } from '@/server/oauth/store';
 import { pruneAuditEvents } from '@/server/db/audit';
 import { pruneLogFiles } from '@/server/audit/log-files';
 import { torrentCleanupSetting } from '@/server/db/settings/library';
-import { qbtConnectionSetting, isQbtConfigured } from '@/server/db/settings/qbt';
-import { listImportedDownloads } from '@/server/db/downloads';
+import { listImportedDownloads, markDownloadsDetached } from '@/server/db/downloads';
 import { getRelease } from '@/server/db/releases';
 import { getSeries, reconcileFutureMonitoring } from '@/server/db/series';
 import { getQbtCategory } from '@/server/content-type/paths';
-import {
-  listTorrentsInCategory,
-  deleteTorrent,
-  type QbtTorrent,
-} from '@/server/integrations/qbittorrent';
+import { getTorrentClient, type TorrentInfo } from '@/server/torrent-clients';
+import { getDownloadClient } from '@/server/download-clients';
 import type { ContentType } from '@/server/content-type';
 import { logger } from '@/server/logger';
 import type { JobKindDescriptor } from '../types';
@@ -103,8 +100,8 @@ async function runTorrentCleanupPass(): Promise<{ removed: number; errors: strin
   if (policy.mode !== 'after_ratio' && policy.mode !== 'after_seed_time') {
     return { removed, errors };
   }
-  const cfg = await qbtConnectionSetting.get();
-  if (!isQbtConfigured(cfg)) return { removed, errors };
+  const torrentClient = await getTorrentClient();
+  if (!torrentClient) return { removed, errors };
 
   // Thresholds are skipped entirely if the relevant bound is unset.
   if (policy.mode === 'after_ratio' && policy.ratio === undefined) return { removed, errors };
@@ -112,7 +109,9 @@ async function runTorrentCleanupPass(): Promise<{ removed: number; errors: strin
     return { removed, errors };
   }
 
-  const imported = await listImportedDownloads();
+  // Ratio / seed-time are torrent concepts: only the active torrent client's
+  // (non-detached) downloads apply.
+  const imported = (await listImportedDownloads()).filter((d) => d.client === torrentClient.kind);
   if (imported.length === 0) return { removed, errors };
 
   // Resolve each imported download's content type, then group by category.
@@ -124,17 +123,17 @@ async function runTorrentCleanupPass(): Promise<{ removed: number; errors: strin
     const seriesRow = await getSeries(release.seriesId);
     if (!seriesRow) continue;
     const cat = await getQbtCategory(seriesRow.contentType as ContentType);
-    categoryByHash.set(d.qbtHash, cat);
+    categoryByHash.set(d.clientRef, cat);
     categories.add(cat);
   }
   if (categories.size === 0) return { removed, errors };
 
   // List each category once; build hash → torrent map.
-  const torrentByHash = new Map<string, QbtTorrent>();
+  const torrentByHash = new Map<string, TorrentInfo>();
   for (const cat of categories) {
     try {
-      const torrents = await listTorrentsInCategory(cfg, cat);
-      for (const t of torrents) torrentByHash.set(t.hash, t);
+      const torrents = await torrentClient.listByCategory(cat);
+      for (const t of torrents) torrentByHash.set(t.hash.toLowerCase(), t);
     } catch (err) {
       errors.push(`cleanup-list ${cat}: ${(err as Error).message}`);
     }
@@ -144,19 +143,25 @@ async function runTorrentCleanupPass(): Promise<{ removed: number; errors: strin
     policy.mode === 'after_ratio' ? (policy.ratio as number) : (policy.seedMinutes as number) * 60;
 
   for (const d of imported) {
-    const torrent = torrentByHash.get(d.qbtHash);
-    if (!torrent) continue; // torrent already gone from qBit → skip cleanly
-    const metric = policy.mode === 'after_ratio' ? torrent.ratio : torrent.seeding_time;
+    const torrent = torrentByHash.get(d.clientRef.toLowerCase());
+    if (!torrent) continue; // torrent already gone from the client → skip cleanly
+    const metric =
+      policy.mode === 'after_ratio'
+        ? torrent.ratio
+        : (torrent.seedingSeconds ??
+          (d.importedAt ? Math.max(0, (Date.now() - d.importedAt.getTime()) / 1000) : 0));
     if (metric < threshold) continue;
     try {
-      await deleteTorrent(cfg, d.qbtHash, { deleteFiles: policy.deleteFiles });
+      await getDownloadClient(d.client).remove(d.clientRef, { deleteFiles: policy.deleteFiles });
+      // The torrent no longer lives in the client (so it is no switch leftover).
+      await markDownloadsDetached([d.id]);
       removed++;
       log.info(
-        { hash: d.qbtHash, mode: policy.mode, metric, deleteFiles: policy.deleteFiles },
+        { hash: d.clientRef, mode: policy.mode, metric, deleteFiles: policy.deleteFiles },
         'removed torrent (cleanup policy)',
       );
     } catch (err) {
-      errors.push(`cleanup-delete ${d.qbtHash}: ${(err as Error).message}`);
+      errors.push(`cleanup-delete ${d.clientRef}: ${(err as Error).message}`);
     }
   }
 
@@ -233,6 +238,16 @@ export const housekeepingDescriptor: JobKindDescriptor<
       const msg = (err as Error).message;
       log.warn({ err: msg }, 'pruneExpiredSessions failed; continuing');
       errors.push(`prune-sessions: ${msg}`);
+    }
+
+    // 5b) Purge expired OAuth codes, tokens, grants and stale clients
+    try {
+      const oauthPurged = await purgeExpiredOauth();
+      log.info(oauthPurged, 'purged expired oauth rows');
+    } catch (err) {
+      const msg = (err as Error).message;
+      log.warn({ err: msg }, 'purgeExpiredOauth failed; continuing');
+      errors.push(`purge-oauth: ${msg}`);
     }
 
     // 6) Prune audit events + rotated log files

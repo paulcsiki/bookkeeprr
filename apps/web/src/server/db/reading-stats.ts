@@ -65,10 +65,7 @@ export async function addReadingTime(input: AddReadingTimeInput): Promise<void> 
  * now that the underlying grain is per-content-type. Use `getDailyStatsByType`
  * when the per-type breakdown is needed.
  */
-export async function getDailyStats(
-  userId: number,
-  sinceDay: string,
-): Promise<DailyTotalRow[]> {
+export async function getDailyStats(userId: number, sinceDay: string): Promise<DailyTotalRow[]> {
   const rows = await getDb()
     .select({
       day: readingStatsDaily.day,
@@ -105,6 +102,14 @@ export async function getDailyStatsByType(
 /** Step a YYYY-MM-DD day string back one UTC day. */
 function previousDay(day: string): string {
   return shiftDay(day, -1);
+}
+
+/**
+ * The user's current reading streak as of `today`, counted back through their
+ * whole history (no window cap, so a long streak is never truncated).
+ */
+export async function getCurrentStreak(userId: number, today: string): Promise<number> {
+  return computeStreak(await getDailyStats(userId, ''), today);
 }
 
 /**

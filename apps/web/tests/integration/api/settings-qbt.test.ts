@@ -70,7 +70,7 @@ describe('GET/PUT /api/settings/qbt', () => {
     expect(stored.useHttps).toBe(true);
   });
 
-  it('PUT empty password retains existing', async () => {
+  it('PUT empty password retains existing for the same endpoint', async () => {
     const cookie = await adminCookie();
     await qbtConnectionSetting.set({
       host: 'h',
@@ -84,8 +84,8 @@ describe('GET/PUT /api/settings/qbt', () => {
         method: 'PUT',
         headers: { cookie, 'content-type': 'application/json' },
         body: JSON.stringify({
-          host: 'h2',
-          port: 2,
+          host: 'h',
+          port: 1,
           username: 'u2',
           password: '',
           useHttps: false,
@@ -94,7 +94,7 @@ describe('GET/PUT /api/settings/qbt', () => {
     );
     expect(res.status).toBe(200);
     const stored = await qbtConnectionSetting.get();
-    expect(stored.host).toBe('h2');
+    expect(stored.username).toBe('u2');
     expect(stored.password).toBe('kept');
   });
 

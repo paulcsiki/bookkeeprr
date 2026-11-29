@@ -1,7 +1,8 @@
+import { NON_ADMIN_SETTINGS_HOME } from '@/components/shell/settings-nav';
 import { redirect } from 'next/navigation';
 import { getActor } from '@/server/auth/get-actor';
 import { listLogFiles } from '@/server/audit/log-files';
-import { PageHeader } from '@/components/shell/PageHeader';
+import { visibilityRetentionSetting } from '@/server/db/settings/visibility-retention';
 import { LogFilesViewer } from './LogFilesViewer';
 
 export const dynamic = 'force-dynamic';
@@ -9,17 +10,9 @@ export const dynamic = 'force-dynamic';
 export default async function SettingsLogsPage(): Promise<React.JSX.Element> {
   const actor = await getActor();
   if (actor === null) redirect('/login?next=/settings/logs');
-  if (actor.role !== 'admin') redirect('/settings');
+  if (actor.role !== 'admin') redirect(NON_ADMIN_SETTINGS_HOME);
 
-  const files = await listLogFiles();
+  const [files, retention] = await Promise.all([listLogFiles(), visibilityRetentionSetting.get()]);
 
-  return (
-    <div className="flex h-full min-h-0 flex-col gap-6">
-      <PageHeader
-        title="Logs"
-        subtitle="Daily-rotated log files written by bookkeeprr. Pruned automatically by housekeeping."
-      />
-      <LogFilesViewer initialFiles={files} />
-    </div>
-  );
+  return <LogFilesViewer initialFiles={files} retentionDays={retention.logRetentionDays} />;
 }

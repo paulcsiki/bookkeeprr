@@ -104,6 +104,6 @@ export async function listImportedForHistory(limit: number): Promise<ImportedJoi
     seriesId: r.seriesId,
     volumeId: r.volumeId,
     path: r.path,
-    qbtHash: null,
+    clientRef: null,
   }));
 }

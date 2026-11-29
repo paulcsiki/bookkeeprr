@@ -26,7 +26,9 @@ jest.mock('@/auth/token-store', () => ({
 }));
 
 function wrapper({ children }: { children: ReactNode }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
   return (
     <AuthProvider>
       <QueryClientProvider client={qc}>{children}</QueryClientProvider>
@@ -121,17 +123,14 @@ it('useTestApiKey resolves (not rejects) on a 401 whose body is the error result
     await Promise.resolve();
   });
   await waitFor(() => expect(result.current).not.toBeNull());
-  const resolved = await result.current.mutateAsync();
+  const resolved = await result.current.mutateAsync('bkk_test');
   expect(resolved).toMatchObject({ ok: false, error: 'key mismatch' });
 });
 
 it('useUpdateForwardAuthConfig propagates a 422 as ApiError (does not swallow)', async () => {
   server.use(
     http.patch('https://srv/api/auth/forward-auth/config', () =>
-      HttpResponse.json(
-        { error: 'invalid_cidr', invalidCidrs: ['bad'] },
-        { status: 422 },
-      ),
+      HttpResponse.json({ error: 'invalid_cidr', invalidCidrs: ['bad'] }, { status: 422 }),
     ),
   );
   const { result } = await renderHook(() => useUpdateForwardAuthConfig(), { wrapper });
@@ -152,9 +151,7 @@ it('useUpdateForwardAuthConfig propagates a 422 as ApiError (does not swallow)',
 it('useMutateApiKey writes the returned state into the [api-key] query cache', async () => {
   const apiKeyResponse = { enabled: true, key: 'k', createdAt: '2026-06-09T00:00:00Z' };
   server.use(
-    http.patch('https://srv/api/settings/api-key', () =>
-      HttpResponse.json(apiKeyResponse),
-    ),
+    http.patch('https://srv/api/settings/api-key', () => HttpResponse.json(apiKeyResponse)),
   );
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },

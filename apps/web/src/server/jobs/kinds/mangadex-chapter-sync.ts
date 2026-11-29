@@ -4,8 +4,10 @@ import { getSeries, updateSeriesMetadata } from '@/server/db/series';
 import { insertChapter, listChaptersBySeries, updateChapter } from '@/server/db/chapters';
 import { listVolumesBySeries } from '@/server/db/volumes';
 import { logger } from '@/server/logger';
+import { safeEnqueueVolumeBundle } from './volume-bundle';
 import type { JobKindDescriptor } from '../types';
 import { DEFAULT_TIMEOUT_MS } from '../types';
+import { settleFutureFloor } from '@/server/series/future-floor';
 
 const Payload = z.object({ seriesId: z.number().int().positive() });
 
@@ -37,14 +39,16 @@ export const mangadexChapterSyncDescriptor: JobKindDescriptor<
       await updateSeriesMetadata(series.id, { mangadexId });
     }
 
-    // Fetch chapters (paginated; for M4 we fetch first 100 only)
-    const entries = await getChapters(mangadexId, { limit: 100 });
+    // Fetch every chapter; getChapters pages through the whole feed when no limit is given.
+    const entries = await getChapters(mangadexId);
 
     const existing = await listChaptersBySeries(seriesId);
     const existingBySort = new Map(existing.map((c) => [c.numberSort, c]));
     // Map MangaDex volume numbers to local volume rows so each chapter links to
     // the volume that contains it.
-    const volIdByNumber = new Map((await listVolumesBySeries(seriesId)).map((v) => [v.number, v.id]));
+    const volIdByNumber = new Map(
+      (await listVolumesBySeries(seriesId)).map((v) => [v.number, v.id]),
+    );
 
     let added = 0;
     let linked = 0;
@@ -72,6 +76,9 @@ export const mangadexChapterSyncDescriptor: JobKindDescriptor<
       added++;
     }
     log.info({ seriesId, chaptersAdded: added, chaptersLinked: linked }, 'chapter sync complete');
+    // New volume mappings may complete a volume whose chapter files are on disk.
+    await safeEnqueueVolumeBundle(series);
+    await settleFutureFloor(seriesId, jobId);
     return { chaptersAdded: added };
   },
 };

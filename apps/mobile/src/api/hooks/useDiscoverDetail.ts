@@ -12,15 +12,40 @@ function mobileTypeToApi(t: ContentType): string {
   return t;
 }
 
-/** Zod schema for the /api/discover/detail response — mirrors web DiscoverDetail type. */
+/**
+ * Zod schema for the /api/discover/detail response - mirrors web DiscoverDetail type.
+ * The enrichment fields fall back to empty on an unknown or malformed value, so a
+ * value a newer server adds cannot fail the whole parse.
+ */
 export const DiscoverDetailSchema = z.object({
   description: z.string().nullable().optional(),
   totalVolumes: z.number().int().nullable().optional(),
   totalChapters: z.number().int().nullable().optional(),
   mangadexId: z.string().nullable().optional(),
+  status: z
+    .enum(['releasing', 'finished', 'hiatus', 'cancelled', 'not_yet_released'])
+    .nullable()
+    .optional()
+    .catch(null),
+  staff: z
+    .array(z.object({ name: z.string(), role: z.string() }))
+    .optional()
+    .catch(undefined),
+  narrators: z.array(z.string()).optional().catch(undefined),
+  genres: z.array(z.string()).optional().catch(undefined),
+  totalIssues: z.number().int().nullable().optional().catch(null),
 });
 
 export type DiscoverDetail = z.infer<typeof DiscoverDetailSchema>;
+
+/**
+ * Whether `GET /api/discover/detail` can resolve a result from this source.
+ * NovelUpdates (and Suwayomi) have no detail lookup; the sheet says so instead
+ * of showing empty sections.
+ */
+export function hasDiscoverDetail(source: string): boolean {
+  return source !== 'novelupdates' && source !== 'suwayomi';
+}
 
 /**
  * Fetches extended detail (synopsis, volume/chapter counts) for a discover
@@ -31,7 +56,11 @@ export type DiscoverDetail = z.infer<typeof DiscoverDetailSchema>;
 export function useDiscoverDetail(result: DiscoverResultItem | null, enabled: boolean) {
   const { state, signOut } = useAuth();
   return useQuery<DiscoverDetail>({
-    enabled: enabled && result != null && state.status === 'authenticated',
+    enabled:
+      enabled &&
+      result != null &&
+      hasDiscoverDetail(result.source) &&
+      state.status === 'authenticated',
     queryKey: [
       'discover-detail',
       result?.contentType,

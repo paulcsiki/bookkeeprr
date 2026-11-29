@@ -41,8 +41,14 @@ const KEYFRAMES = `
 .rd-spark { animation: rd-spark linear infinite; }
 .rd-ring { animation: rd-ring 1.1s ease-out 0.25s both; }
 .rd-rise { animation: rd-rise 0.6s cubic-bezier(.16,1,.3,1) both; }
+@keyframes rd-popin { from { opacity: 0; transform: translateY(-4px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes rd-sheet { from { transform: translateX(100%); } to { transform: translateX(0); } }
+.rd-popin { animation: rd-popin 140ms ease-out; }
+.rd-sheet { animation: rd-sheet 220ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.rd-fade { animation: rd-fade 160ms ease-out; }
+.rd-scroll { scrollbar-width: thin; scrollbar-color: var(--reader-line-2) transparent; }
 @media (prefers-reduced-motion: reduce) {
-  .rd-pop, .rd-glow, .rd-spark, .rd-ring, .rd-rise { animation: none !important; opacity: 1 !important; }
+  .rd-pop, .rd-glow, .rd-spark, .rd-ring, .rd-rise, .rd-popin, .rd-sheet, .rd-fade { animation: none !important; opacity: 1 !important; }
 }
 `;
 

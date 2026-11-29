@@ -1,135 +1,158 @@
-import { useState } from 'react';
-import { View, Text, ScrollView, Pressable, TextInput } from 'react-native';
+import { useMemo, useState } from 'react';
+import { Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import { ArrowLeft } from 'lucide-react-native';
-import { ScreenContainer } from '@/components/ScreenContainer';
+import { Banner, Button, Chip, Lead, OfflineBanner, Screen } from '@/components/kit';
 import { useTokens } from '@/theme/ThemeProvider';
-import { text, fonts } from '@/theme/typography';
-import { useAuditEvents, type AuditFilter } from '@/api/hooks';
-import { AuditEventRow } from '@/features/audit/AuditEventRow';
-import { AuditEventDetail } from '@/features/audit/AuditEventDetail';
-import type { AuditEvent } from '@/api/schemas';
+import { text } from '@/theme/typography';
+import { useAuditEventPages, useMe, type AuditFilter } from '@/api/hooks';
+import { AuditEventRow, actorLabel } from '@/features/audit/AuditEventRow';
+import { FilterInput } from '@/features/settings/server/FilterInput';
+import { SettingsQueryState } from '@/features/settings/SettingsQueryState';
 import { useIsOnline } from '@/features/system/online';
-import { SettingsOfflineState } from '@/features/settings/SettingsOfflineState';
 
 const FILTERS: Array<{ label: string; value: AuditFilter }> = [
   { label: 'All', value: 'all' },
   { label: 'Writes', value: 'writes' },
-  { label: 'Logins', value: 'logins' },
+  { label: 'Sign-ins', value: 'logins' },
   { label: 'Errors', value: 'errors' },
 ];
 
-export default function Audit() {
+function AuditAdminView() {
   const t = useTokens();
-  const navigation = useNavigation();
-  const [filter, setFilter] = useState<AuditFilter>('all');
-  const [actionInput, setActionInput] = useState('');
-  const [action, setAction] = useState('');
-  const [selected, setSelected] = useState<AuditEvent | null>(null);
-  const q = useAuditEvents({ filter, action });
-  const rows = q.data?.rows ?? [];
   const online = useIsOnline();
+  const [filter, setFilter] = useState<AuditFilter>('all');
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState<number | null>(null);
+  const q = useAuditEventPages(filter);
+
+  const loaded = useMemo(() => q.data?.pages.flatMap((p) => p.rows) ?? [], [q.data]);
+  const total = q.data?.pages[0]?.total ?? 0;
+  const needle = query.trim().toLowerCase();
+  const rows = useMemo(
+    () =>
+      needle === ''
+        ? loaded
+        : loaded.filter((e) =>
+            `${e.action} ${actorLabel(e)} ${e.target} ${e.diff}`.toLowerCase().includes(needle),
+          ),
+    [loaded, needle],
+  );
+
   return (
-    <ScreenContainer testID="screen-audit">
-      <View
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          paddingTop: 16,
-          paddingBottom: 12,
-          gap: 10,
-        }}
-      >
-        <Pressable testID="btn-back-audit" onPress={() => navigation.goBack()} hitSlop={8}>
-          <ArrowLeft size={22} color={t.text} strokeWidth={1.75} />
-        </Pressable>
-        <Text style={[text.displayMd, { flex: 1, color: t.text }]}>Audit Log</Text>
-        {q.data ? <Text style={[text.monoSm, { color: t.textMuted }]}>{q.data.total}</Text> : null}
-      </View>
-      <View style={{ paddingBottom: 10, gap: 6 }}>
-        <Text style={[text.label, { color: t.textMuted }]}>Filter by action</Text>
-        <TextInput
-          testID="audit-action-filter"
-          value={actionInput}
-          onChangeText={setActionInput}
-          onSubmitEditing={(e) => setAction(e.nativeEvent.text.trim())}
-          returnKeyType="search"
-          placeholder="e.g. added series"
-          placeholderTextColor={t.textMuted}
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={{
-            color: t.text,
-            backgroundColor: t.surface,
-            borderRadius: 12,
-            paddingHorizontal: 14,
-            paddingVertical: 10,
-            borderWidth: 1,
-            borderColor: t.border,
-            fontFamily: fonts.sans.regular,
-            fontSize: 15,
-          }}
+    <>
+      <Lead>
+        An append-only record of sign-ins and admin changes. Older events are removed on a schedule
+        (see Housekeeping).
+      </Lead>
+      <View style={{ marginTop: 16 }}>
+        <FilterInput
+          testID="audit-search"
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Search actions, people or targets"
         />
       </View>
-      <View style={{ flexDirection: 'row', gap: 6, paddingBottom: 12 }}>
-        {FILTERS.map((f) => {
-          const active = filter === f.value;
-          return (
-            <Pressable
-              key={f.value}
-              testID={`audit-filter-${f.value}`}
-              onPress={() => setFilter(f.value)}
-              style={{
-                paddingHorizontal: 12,
-                paddingVertical: 6,
-                borderRadius: 999,
-                backgroundColor: active ? t.primary : t.surfaceMuted,
-                borderWidth: 1,
-                borderColor: active ? t.primary : t.border,
-              }}
-            >
-              <Text style={[text.label, { color: active ? t.primaryFg : t.text }]}>{f.label}</Text>
-            </Pressable>
-          );
-        })}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+        {FILTERS.map((f) => (
+          <Chip
+            key={f.value}
+            testID={`audit-filter-${f.value}`}
+            active={filter === f.value}
+            onPress={() => setFilter(f.value)}
+          >
+            {f.label}
+          </Chip>
+        ))}
       </View>
-      <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
-        {!online && q.data === undefined ? (
-          <SettingsOfflineState />
-        ) : q.isLoading ? (
-          <Text
-            testID="audit-loading"
-            style={[text.bodySm, { color: t.textMuted, padding: 24, textAlign: 'center' }]}
-          >
-            Loading…
-          </Text>
-        ) : q.isError ? (
-          <Text
-            testID="audit-error"
-            style={[text.bodySm, { color: t.err, padding: 24, textAlign: 'center' }]}
-          >
-            Couldn&apos;t load audit events.
-          </Text>
-        ) : rows.length === 0 ? (
+      <SettingsQueryState
+        testID="audit"
+        online={online}
+        isLoading={q.isLoading}
+        isError={q.isError}
+        hasData={q.data !== undefined}
+        onRetry={() => void q.refetch()}
+        errorTitle="Couldn't load audit events"
+        skeletonHeight={260}
+      >
+        <Text
+          testID="audit-count"
+          style={[text.monoSm, { marginTop: 12, fontSize: 11.5, color: t.textMuted }]}
+        >
+          {needle === ''
+            ? `Showing ${rows.length} of ${total} events`
+            : `${rows.length} of ${loaded.length} loaded events match`}
+        </Text>
+        {rows.length === 0 ? (
           <Text
             testID="audit-empty"
-            style={[text.bodySm, { color: t.textMuted, padding: 24, textAlign: 'center' }]}
+            style={[text.body, { marginTop: 32, textAlign: 'center', color: t.textMuted }]}
           >
-            No events match this filter.
+            {needle === ''
+              ? 'No events match this filter.'
+              : q.hasNextPage
+                ? 'No loaded events match. Load older events to search further back.'
+                : 'No events match.'}
           </Text>
         ) : (
-          rows.map((e) => (
-            <AuditEventRow key={e.id} event={e} onPress={() => setSelected(e)} />
-          ))
+          <View
+            style={{
+              marginTop: 8,
+              borderRadius: 16,
+              borderWidth: 1,
+              borderColor: t.border,
+              backgroundColor: t.surface,
+              overflow: 'hidden',
+            }}
+          >
+            {rows.map((e, i) => (
+              <AuditEventRow
+                key={e.id}
+                event={e}
+                expanded={open === e.id}
+                last={i === rows.length - 1}
+                onPress={() => setOpen(open === e.id ? null : e.id)}
+              />
+            ))}
+          </View>
         )}
-      </ScrollView>
-      {selected ? (
-        // Absolute-fill host (EditIndexerSheet pattern) — a plain flex sibling
-        // squashes the sheet to the leftover height on-device (see Matcher.tsx).
-        <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
-          <AuditEventDetail event={selected} onDismiss={() => setSelected(null)} />
+        <View style={{ marginTop: 12 }}>
+          <Button
+            testID="audit-load-older"
+            label={q.hasNextPage ? 'Load older events' : 'No older events'}
+            variant="secondary"
+            loading={q.isFetchingNextPage}
+            disabled={!q.hasNextPage || !online}
+            onPress={() => void q.fetchNextPage()}
+          />
         </View>
+      </SettingsQueryState>
+    </>
+  );
+}
+
+export default function Audit() {
+  const navigation = useNavigation();
+  const me = useMe();
+  const online = useIsOnline();
+  const isAdmin = me.data?.role === 'admin';
+  return (
+    <Screen
+      testID="screen-audit"
+      title="Audit log"
+      back={{ label: 'Settings', onPress: () => navigation.goBack() }}
+      banner={
+        isAdmin && !online ? (
+          <OfflineBanner message="The audit log opens again when you reconnect." />
+        ) : undefined
+      }
+    >
+      {me.data !== undefined && !isAdmin ? (
+        <Banner tone="info" testID="audit-readonly-note">
+          The audit log requires an administrator account.
+        </Banner>
+      ) : isAdmin ? (
+        <AuditAdminView />
       ) : null}
-    </ScreenContainer>
+    </Screen>
   );
 }

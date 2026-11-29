@@ -78,9 +78,7 @@ describe('computeRenamePlan', () => {
     const plan = await computeRenamePlan(sid);
     expect(plan.folder.changed).toBe(false);
     expect(plan.files).toHaveLength(1);
-    expect(plan.files[0]!.proposedPath).toBe(
-      join(comicsDir(), 'My Series', 'My Series - v02.cbz'),
-    );
+    expect(plan.files[0]!.proposedPath).toBe(join(comicsDir(), 'My Series', 'My Series - v02.cbz'));
   });
 
   it('renders chapter targets correctly', async () => {
@@ -104,11 +102,7 @@ describe('computeRenamePlan', () => {
     const { setAllNamingTemplates } = await import('@/server/db/settings/naming');
     await setAllNamingTemplates('manga', { volume_subfolder: 'Volume {volume:00}' });
     const sid = await makeSeries('SubSeries', join(comicsDir(), 'SubSeries'));
-    await addVolumeFile(
-      sid,
-      3,
-      join(comicsDir(), 'SubSeries', 'Volume 03', 'wrong.cbz'),
-    );
+    await addVolumeFile(sid, 3, join(comicsDir(), 'SubSeries', 'Volume 03', 'wrong.cbz'));
 
     const plan = await computeRenamePlan(sid);
     expect(plan.folder.changed).toBe(false);
@@ -193,21 +187,14 @@ describe('applyRenamePlan', () => {
 
     const want = join(comicsDir(), 'My Series', 'My Series - v02.cbz');
     await expect(access(want)).resolves.toBeUndefined();
-    const row = await getDb()
-      .select()
-      .from(libraryFiles)
-      .where(eq(libraryFiles.id, libraryFileId));
+    const row = await getDb().select().from(libraryFiles).where(eq(libraryFiles.id, libraryFileId));
     expect(row[0]!.path).toBe(want);
   });
 
   it('moves files into the new folder, carrying an untracked sibling, and updates paths', async () => {
     const oldFolder = join(comicsDir(), 'Old Folder');
     const sid = await makeSeries('New Name', oldFolder);
-    const { libraryFileId } = await addVolumeFile(
-      sid,
-      1,
-      join(oldFolder, 'New Name - v01.cbz'),
-    );
+    const { libraryFileId } = await addVolumeFile(sid, 1, join(oldFolder, 'New Name - v01.cbz'));
     // Untracked sibling (e.g. cover.jpg) that the dir rename should carry along.
     await writeFile(join(oldFolder, 'cover.jpg'), Buffer.from('img'));
 
@@ -220,10 +207,7 @@ describe('applyRenamePlan', () => {
     await expect(access(join(newFolder, 'cover.jpg'))).resolves.toBeUndefined();
     await expect(access(oldFolder)).rejects.toThrow();
 
-    const row = await getDb()
-      .select()
-      .from(libraryFiles)
-      .where(eq(libraryFiles.id, libraryFileId));
+    const row = await getDb().select().from(libraryFiles).where(eq(libraryFiles.id, libraryFileId));
     expect(row[0]!.path).toBe(join(newFolder, 'New Name - v01.cbz'));
 
     const srow = await getDb().select().from(seriesTable).where(eq(seriesTable.id, sid));
@@ -235,21 +219,14 @@ describe('applyRenamePlan', () => {
     const arch = await createGroup('Architecture', eng.id);
     const oldFolder = join(comicsDir(), 'GroupedMove');
     const sid = await makeSeries('GroupedMove', oldFolder, arch.id);
-    const { libraryFileId } = await addVolumeFile(
-      sid,
-      1,
-      join(oldFolder, 'GroupedMove - v01.cbz'),
-    );
+    const { libraryFileId } = await addVolumeFile(sid, 1, join(oldFolder, 'GroupedMove - v01.cbz'));
 
     const res = await applyRenamePlan(sid);
     expect(res.errors).toHaveLength(0);
 
     const newFolder = join(comicsDir(), 'Engineering', 'Architecture', 'GroupedMove');
     await expect(access(join(newFolder, 'GroupedMove - v01.cbz'))).resolves.toBeUndefined();
-    const row = await getDb()
-      .select()
-      .from(libraryFiles)
-      .where(eq(libraryFiles.id, libraryFileId));
+    const row = await getDb().select().from(libraryFiles).where(eq(libraryFiles.id, libraryFileId));
     expect(row[0]!.path).toBe(join(newFolder, 'GroupedMove - v01.cbz'));
     const srow = await getDb().select().from(seriesTable).where(eq(seriesTable.id, sid));
     expect(srow[0]!.rootPath).toBe(newFolder);
@@ -267,10 +244,7 @@ describe('applyRenamePlan', () => {
     const res = await applyRenamePlan(sid);
     expect(res.errors).toHaveLength(0);
     // Same-inode dest → path updated, not counted as a fresh rename.
-    const row = await getDb()
-      .select()
-      .from(libraryFiles)
-      .where(eq(libraryFiles.id, libraryFileId));
+    const row = await getDb().select().from(libraryFiles).where(eq(libraryFiles.id, libraryFileId));
     expect(row[0]!.path).toBe(correct);
   });
 
@@ -303,10 +277,41 @@ describe('applyRenamePlan', () => {
 
     const res = await applyRenamePlan(sid);
     expect(res.errors).toHaveLength(0);
-    await expect(
-      access(join(folder, 'Vol 01', 'Cleanup - v01.cbz')),
-    ).resolves.toBeUndefined();
+    await expect(access(join(folder, 'Vol 01', 'Cleanup - v01.cbz'))).resolves.toBeUndefined();
     // Old subfolder gone.
     await expect(access(join(folder, 'Stale Sub'))).rejects.toThrow();
+  });
+
+  it('never moves a folder shared with another series; only its own files move', async () => {
+    const shared = join(comicsDir(), 'Misc');
+    const a = await makeSeries('Alpha', shared);
+    const b = await makeSeries('Beta', shared);
+    const { libraryFileId: aId } = await addVolumeFile(a, 1, join(shared, 'a.cbz'));
+    const { libraryFileId: bId } = await addVolumeFile(b, 1, join(shared, 'b.cbz'));
+
+    const res = await applyRenamePlan(a);
+    expect(res.errors).toHaveLength(0);
+
+    // Alpha moved to its own folder.
+    const aRow = await getDb().select().from(libraryFiles).where(eq(libraryFiles.id, aId));
+    expect(aRow[0]!.path).toBe(join(comicsDir(), 'Alpha', 'Alpha - v01.cbz'));
+    await expect(access(aRow[0]!.path)).resolves.toBeUndefined();
+
+    // Beta's file is still where its row says it is.
+    const bRow = await getDb().select().from(libraryFiles).where(eq(libraryFiles.id, bId));
+    expect(bRow[0]!.path).toBe(join(shared, 'b.cbz'));
+    await expect(access(join(shared, 'b.cbz'))).resolves.toBeUndefined();
+  });
+
+  it('never moves a library root as a series folder', async () => {
+    // Files under the library root itself: the derived series dir is the root.
+    const sid = await makeSeries('Rooted', comicsDir());
+    await addVolumeFile(sid, 1, join(comicsDir(), 'sub1', 'x.cbz'));
+    await addVolumeFile(sid, 2, join(comicsDir(), 'sub2', 'y.cbz'));
+    const res = await applyRenamePlan(sid);
+    expect(res.errors).toHaveLength(0);
+    await expect(access(comicsDir())).resolves.toBeUndefined();
+    await expect(access(join(comicsDir(), 'Rooted', 'Rooted - v01.cbz'))).resolves.toBeUndefined();
+    await expect(access(join(comicsDir(), 'Rooted', 'Rooted - v02.cbz'))).resolves.toBeUndefined();
   });
 });

@@ -1,0 +1,114 @@
+appId: com.bookkeeprr.app
+# Harness-only (iOS): a downloaded EPUB shows its images and styles when it is
+# opened from Downloads after a cold start (the saved file:// copy, not the
+# server). Seed Ebook (series 1, file 1) has a stylesheet (style.css) and an
+# image (img1.png) in Chapter One; the shots are the evidence, since the
+# WebView content is not part of the accessibility tree the flow can match.
+#
+#   1. Download Seed Ebook from its book series (no grid card).
+#   2. Wait in Settings > Downloads until it is openable, then cold start.
+#   3. Open it from Downloads: Chapter One's text shows; screenshot.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil:
+    visible: { id: 'screen-library-grid' }
+    timeout: 20000
+- scrollUntilVisible:
+    element: { id: 'book-series-row-1' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'book-series-row-1' }
+- scrollUntilVisible:
+    element: { id: 'owned-book-1' }
+    centerElement: true
+    timeout: 15000
+- tapOn: { id: 'owned-book-1' }
+- extendedWaitUntil:
+    visible: { id: 'screen-series-overview' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'btn-download-phone' }
+    centerElement: true
+    timeout: 10000
+- tapOn: { id: 'btn-download-phone' }
+- extendedWaitUntil:
+    visible: { id: 'download-sheet' }
+    timeout: 10000
+- tapOn: { id: 'download-choice-0' }
+- extendedWaitUntil:
+    notVisible: { id: 'download-sheet' }
+    timeout: 10000
+- assertNotVisible: "Couldn't save this book offline"
+
+# Wait for the download to finish.
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'row-downloads' }
+    centerElement: true
+- tapOn: { id: 'row-downloads' }
+- extendedWaitUntil:
+    visible: { id: 'screen-downloads' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'download-group-toggle-s-1' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'download-group-toggle-s-1' }
+- scrollUntilVisible:
+    element: { id: 'download-unit-open-.*[_-]1' }
+    centerElement: true
+    timeout: 90000
+
+# Cold start, then open it from Downloads.
+- stopApp
+- launchApp: { clearState: false, stopApp: true }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- extendedWaitUntil:
+    visible: { id: 'tab-settings' }
+    timeout: 20000
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'row-downloads' }
+    centerElement: true
+- tapOn: { id: 'row-downloads' }
+- extendedWaitUntil:
+    visible: { id: 'screen-downloads' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'download-group-toggle-s-1' }
+    centerElement: true
+    timeout: 20000
+- runFlow:
+    when:
+      notVisible: { id: 'download-unit-open-.*[_-]1' }
+    commands:
+      - tapOn: { id: 'download-group-toggle-s-1' }
+- scrollUntilVisible:
+    element: { id: 'download-unit-open-.*[_-]1' }
+    centerElement: true
+    timeout: 15000
+- tapOn: { id: 'download-unit-open-.*[_-]1' }
+- extendedWaitUntil:
+    visible: { id: 'reader-epub' }
+    timeout: 30000
+- extendedWaitUntil:
+    visible: '(The first page opened with a quiet promise of adventure|The second chapter drew the journey gently toward its close).'
+    timeout: 30000
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: offline-epub-assets-chapter-one

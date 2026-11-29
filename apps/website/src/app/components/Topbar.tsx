@@ -13,7 +13,7 @@ export async function Topbar(): Promise<React.JSX.Element> {
         <nav className="nav">
           <Link href="/#features">Features</Link>
           <Link href="/#demo">Demo</Link>
-          <Link href="/#start">Get started</Link>
+          <Link href="/#self-host">Self-host</Link>
           <Link href="/#faq">FAQ</Link>
         </nav>
         <div className="right">
@@ -23,10 +23,9 @@ export async function Topbar(): Promise<React.JSX.Element> {
             target="_blank"
             rel="noopener"
           >
-            <span className="dot"></span>
-            v{version}
+            <span className="dot"></span>v{version}
           </a>
-          <Link href="/#start" className="btn btn-primary">
+          <Link href="/#self-host" className="btn btn-primary">
             Self-host
           </Link>
         </div>

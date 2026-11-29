@@ -4,7 +4,9 @@ import { deriveContentTypeCategories } from '@/server/indexers/prowlarr-sync';
 describe('deriveContentTypeCategories', () => {
   it('maps a books indexer', () => {
     expect(deriveContentTypeCategories([7000, 7020, 3030])).toEqual({
-      ebook: '7020', light_novel: '7020', audiobook: '3030',
+      ebook: '7020',
+      light_novel: '7020',
+      audiobook: '3030',
     });
   });
   it('maps a comics indexer', () => {

@@ -1,0 +1,85 @@
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn: { id: 'btn-update-dismiss', optional: true }
+- extendedWaitUntil: { visible: { id: 'screen-library-grid' }, timeout: 30000 }
+
+# Mini player: start the seeded audiobook (series 6), leave the reader, the player docks.
+- tapOn: { id: 'tab-library' }
+- scrollUntilVisible: { element: { id: 'grid-card-6' }, centerElement: true, timeout: 20000 }
+- tapOn: { id: 'grid-card-6' }
+- extendedWaitUntil: { visible: { id: 'screen-series-overview' }, timeout: 15000 }
+- tapOn: { id: 'btn-primary-action' }
+- extendedWaitUntil: { visible: { id: 'reader-audio' }, timeout: 20000 }
+- takeScreenshot: mp-00-reader-no-bar
+- assertNotVisible: { id: 'tab-home' }
+- tapOn: { id: 'reader-back' }
+- extendedWaitUntil: { visible: { id: 'mini-player' }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: mp-01-docked
+- assertVisible: { id: 'mini-player-open' }
+- assertVisible: { id: 'mini-player-playpause' }
+- assertVisible: { id: 'mini-player-back' }
+- tapOn: { id: 'mini-player-playpause' }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: mp-02-playpause
+- tapOn: { id: 'mini-player-back' }
+- waitForAnimationToEnd: { timeout: 2000 }
+- tapOn: { id: 'tab-home' }
+- extendedWaitUntil: { visible: { id: 'screen-home' }, timeout: 10000 }
+- assertVisible: { id: 'mini-player' }
+- scrollUntilVisible: { element: { id: 'home-calendar' }, direction: DOWN, timeout: 20000 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: mp-03-home-bottom
+# A tab keeps its stack: tapping Library while the series is pushed shows the series, a second tap pops to the root.
+- tapOn:
+    id: 'tab-library'
+    repeat: 2
+- extendedWaitUntil: { visible: { id: 'screen-library-grid' }, timeout: 10000 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: mp-04-library-bottom
+- tapOn: { id: 'tab-discover' }
+- extendedWaitUntil: { visible: { id: 'screen-discover' }, timeout: 10000 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: mp-05-discover-bottom
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil: { visible: { id: 'screen-settings' }, timeout: 10000 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: mp-06-settings-bottom
+- tapOn: { id: 'mini-player-open' }
+- extendedWaitUntil: { visible: { id: 'reader-audio' }, timeout: 15000 }
+- takeScreenshot: mp-07-opened-from-mini
+- tapOn: { id: 'reader-back' }
+- extendedWaitUntil: { visible: { id: 'mini-player' }, timeout: 10000 }
+# Pushed screen with the player up, then landscape.
+# A tab keeps its stack: tapping Library while the series is pushed shows the series, a second tap pops to the root.
+- tapOn:
+    id: 'tab-library'
+    repeat: 2
+- extendedWaitUntil: { visible: { id: 'screen-library-grid' }, timeout: 10000 }
+- scrollUntilVisible: { element: { id: 'grid-card-2' }, timeout: 20000 }
+- tapOn: { id: 'grid-card-2' }
+- extendedWaitUntil: { visible: { id: 'screen-series-overview' }, timeout: 15000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: mp-08-series-with-mini
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: mp-09-series-landscape
+- setOrientation: PORTRAIT
+- waitForAnimationToEnd: { timeout: 5000 }

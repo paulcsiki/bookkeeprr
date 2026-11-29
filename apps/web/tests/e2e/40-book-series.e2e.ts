@@ -115,7 +115,7 @@ test.describe('Book series', () => {
     await page.goto('/library');
 
     // The book-series card collapses both member titles into one.
-    const bsCard = page.getByTestId(`book-series-card-${bookSeriesId}`);
+    const bsCard = page.getByTestId(`book-series-card-${bookSeriesId}`).filter({ visible: true });
     await expect(bsCard).toBeVisible();
 
     // Card shows the series name.
@@ -134,7 +134,7 @@ test.describe('Book series', () => {
     await signIn(page, ADMIN.username, ADMIN.password);
     await page.goto('/library');
 
-    const bsCard = page.getByTestId(`book-series-card-${bookSeriesId}`);
+    const bsCard = page.getByTestId(`book-series-card-${bookSeriesId}`).filter({ visible: true });
     await expect(bsCard).toBeVisible();
     await bsCard.click();
 
@@ -147,12 +147,15 @@ test.describe('Book series', () => {
     // The page title shows the series name.
     await expect(page.getByRole('heading', { name: /The Lord of the Rings/i })).toBeVisible();
 
-    // "Owned" on this page means the member series has ≥1 library file — these
-    // fileless members render as missing-book cards with an Add CTA instead.
-    // Both member titles appear in the book list either way.
+    // "On disk" on this page means the member series has ≥1 library file. These
+    // fileless members are already in the library, so they link to their page
+    // ("In your library") and never offer Add. Both titles appear either way.
     await expect(page.getByText('The Fellowship of the Ring').first()).toBeVisible();
     await expect(page.getByText('The Two Towers').first()).toBeVisible();
-    await expect(page.getByTestId('missing-book-add').first()).toBeVisible();
+    await expect(page.getByTestId('in-library-book').first()).toBeVisible();
+    await expect(
+      page.locator(`[data-testid="missing-book-add"][data-book-title="The Two Towers"]`),
+    ).toHaveCount(0);
   });
 
   test('member title detail shows part-of-series card that navigates to the book series', async ({
@@ -177,9 +180,7 @@ test.describe('Book series', () => {
     await expect(page.getByTestId('book-series-page')).toBeVisible();
   });
 
-  test('library search — typing a member title surfaces the book-series card', async ({
-    page,
-  }) => {
+  test('library search — typing a member title surfaces the book-series card', async ({ page }) => {
     await signIn(page, ADMIN.username, ADMIN.password);
     await page.goto('/library');
 
@@ -189,7 +190,7 @@ test.describe('Book series', () => {
     await searchInput.fill('The Two Towers');
 
     // The book-series card must surface in flat/search mode.
-    const bsCard = page.getByTestId(`book-series-card-${bookSeriesId}`);
+    const bsCard = page.getByTestId(`book-series-card-${bookSeriesId}`).filter({ visible: true });
     await expect(bsCard).toBeVisible();
 
     // The matchedTitle label renders when a member (not the series name itself)

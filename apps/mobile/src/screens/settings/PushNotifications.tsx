@@ -80,7 +80,9 @@ export function PushNotifications({ serverPushEnabled }: Props) {
     if (!push.data?.userOptedIn) return;
     loadNotificationHistory()
       .then((entries) => setRecentNotifs(entries.slice(0, 3)))
-      .catch(() => { /* best-effort */ });
+      .catch(() => {
+        /* best-effort */
+      });
   }, [push.data?.userOptedIn]);
 
   async function onEnable() {
@@ -102,7 +104,7 @@ export function PushNotifications({ serverPushEnabled }: Props) {
       setError({
         tone: 'err',
         title: `Registration failed${res.status ? ` (${res.status})` : ''}`,
-        body: 'The server accepted permission but could not register the device token. Try again, and check the server logs for /api/mobile/push/register.',
+        body: "Notifications are allowed, but the server couldn't register this device. Try again in a moment.",
       });
     } else {
       setError({ tone: 'err', title: 'Token error', body: res.reason });
@@ -157,21 +159,29 @@ export function PushNotifications({ serverPushEnabled }: Props) {
         <View testID="push-disabled-server" style={[card, { gap: 10 }]}>
           <BellTile variant="muted" />
           <Text style={[text.body, { color: t.text }]}>
-            Push Notifications can&apos;t be enabled because cloud services are turned off on this
+            Push notifications can&apos;t be turned on because cloud services are off on this
             server.
           </Text>
           <Text style={[text.bodySm, { color: t.textMuted }]}>
-            Ask the server administrator to enable cloud services and accept the EULA + Privacy
-            Policy first.
+            Ask your server admin to turn on cloud services first.
           </Text>
-          <View
-            style={{ marginTop: 4, paddingTop: 12, borderTopWidth: 1, borderTopColor: t.border, gap: 6 }}
-          >
-            <Text style={[MONO_CAPTION, { color: t.textMuted }]}>HANDSHAKE</Text>
-            <Text style={{ fontFamily: fonts.mono.regular, fontSize: 11, color: t.text }}>
-              push_enabled: <Text style={{ color: t.errFg }}>false</Text>
-            </Text>
-          </View>
+          {/* Developer detail, debug builds only. */}
+          {__DEV__ ? (
+            <View
+              style={{
+                marginTop: 4,
+                paddingTop: 12,
+                borderTopWidth: 1,
+                borderTopColor: t.border,
+                gap: 6,
+              }}
+            >
+              <Text style={[MONO_CAPTION, { color: t.textMuted }]}>HANDSHAKE</Text>
+              <Text style={{ fontFamily: fonts.mono.regular, fontSize: 11, color: t.text }}>
+                push_enabled: <Text style={{ color: t.errFg }}>false</Text>
+              </Text>
+            </View>
+          ) : null}
         </View>
       );
     }
@@ -189,12 +199,15 @@ export function PushNotifications({ serverPushEnabled }: Props) {
               <Text style={[text.label, { color: t.text, flex: 1 }]}>Enabled on this device</Text>
               <StatusDot kind="ok" />
             </View>
-            <View style={{ paddingTop: 10, borderTopWidth: 1, borderTopColor: t.border, gap: 6 }}>
-              <Text style={[MONO_CAPTION, { color: t.textMuted }]}>FCM TOKEN</Text>
-              <Text style={{ fontFamily: fonts.mono.regular, fontSize: 11, color: t.textMuted }}>
-                {token ? `${token.slice(0, 24)}…` : '—'}
-              </Text>
-            </View>
+            {/* Developer detail, debug builds only. */}
+            {__DEV__ ? (
+              <View style={{ paddingTop: 10, borderTopWidth: 1, borderTopColor: t.border, gap: 6 }}>
+                <Text style={[MONO_CAPTION, { color: t.textMuted }]}>FCM TOKEN</Text>
+                <Text style={{ fontFamily: fonts.mono.regular, fontSize: 11, color: t.textMuted }}>
+                  {token ? `${token.slice(0, 24)}…` : '—'}
+                </Text>
+              </View>
+            ) : null}
             <Button
               testID="btn-push-disable"
               label={pending ? 'Disabling…' : 'Disable'}
@@ -217,10 +230,7 @@ export function PushNotifications({ serverPushEnabled }: Props) {
             >
               <Text style={[MONO_CAPTION, { color: t.textMuted }]}>RECENT NOTIFICATIONS</Text>
               {recentNotifs.map((n, idx) => (
-                <View
-                  key={idx}
-                  style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}
-                >
+                <View key={idx} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
                   <View style={{ marginTop: 4 }}>
                     <View
                       style={{
@@ -239,7 +249,12 @@ export function PushNotifications({ serverPushEnabled }: Props) {
                       {n.title}
                     </Text>
                     <Text
-                      style={{ fontFamily: fonts.mono.regular, fontSize: 10.5, color: t.textMuted, marginTop: 1 }}
+                      style={{
+                        fontFamily: fonts.mono.regular,
+                        fontSize: 10.5,
+                        color: t.textMuted,
+                        marginTop: 1,
+                      }}
                     >
                       {fmtRelative(n.receivedAt)}
                     </Text>
@@ -260,8 +275,8 @@ export function PushNotifications({ serverPushEnabled }: Props) {
             Receive push notifications when your library updates.
           </Text>
           <Text style={[text.bodySm, { color: t.textMuted }]}>
-            Tapping Enable will prompt your device to allow notifications. We&apos;ll register this
-            device&apos;s token with the server.
+            Your device asks you to allow notifications, then this device is registered with your
+            server.
           </Text>
           <Button
             testID="btn-push-enable"
@@ -271,29 +286,37 @@ export function PushNotifications({ serverPushEnabled }: Props) {
           />
         </View>
 
-        <View
-          style={{
-            padding: 14,
-            backgroundColor: t.surface,
-            borderWidth: 1,
-            borderColor: t.border,
-            borderRadius: 10,
-            gap: 6,
-          }}
-        >
-          <Text style={[MONO_CAPTION, { color: t.textMuted }]}>WHAT WE SEND</Text>
-          <Text
-            style={{ fontFamily: fonts.mono.regular, fontSize: 11, color: t.textMuted, lineHeight: 18 }}
+        {/* Developer detail, debug builds only. */}
+        {__DEV__ ? (
+          <View
+            style={{
+              padding: 14,
+              backgroundColor: t.surface,
+              borderWidth: 1,
+              borderColor: t.border,
+              borderRadius: 10,
+              gap: 6,
+            }}
           >
-            POST /api/mobile/push/register{'\n'}
-            {'{ device_token: <fcm/apns>, platform: ios|android }'}
-          </Text>
-        </View>
+            <Text style={[MONO_CAPTION, { color: t.textMuted }]}>WHAT WE SEND</Text>
+            <Text
+              style={{
+                fontFamily: fonts.mono.regular,
+                fontSize: 11,
+                color: t.textMuted,
+                lineHeight: 18,
+              }}
+            >
+              POST /api/mobile/push/register{'\n'}
+              {'{ device_token: <fcm/apns>, platform: ios|android }'}
+            </Text>
+          </View>
+        ) : null}
 
         <InlineAlert
           tone="info"
           title="Heads-up"
-          body="Notifications use Firebase Cloud Messaging (FCM) on Android and Apple Push Notification service (APNs) on iOS, fanned out via the bookkeeprr cloud microservice."
+          body="Notifications are delivered through Apple's and Google's push services by the bookkeeprr cloud service."
         />
       </>
     );
@@ -310,7 +333,7 @@ export function PushNotifications({ serverPushEnabled }: Props) {
             color: t.text,
           }}
         >
-          Push Notifications
+          Push notifications
         </Text>
         {renderBody()}
         {error !== null ? (
@@ -328,7 +351,12 @@ export function PushNotifications({ serverPushEnabled }: Props) {
                   variant="secondary"
                   onPress={() => void Linking.openSettings()}
                 />
-                <Button label="Retry" variant="ghost" onPress={gate(onEnable)} disabled={pending || disabledProps.disabled} />
+                <Button
+                  label="Retry"
+                  variant="ghost"
+                  onPress={gate(onEnable)}
+                  disabled={pending || disabledProps.disabled}
+                />
               </View>
             ) : null}
           </View>

@@ -4,10 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { closeDb, getDb } from '@/server/db/client';
-import {
-  getImageCacheDir,
-  imageCacheSetting,
-} from '@/server/db/settings/library';
+import { getImageCacheDir, imageCacheSetting } from '@/server/db/settings/library';
 
 let tmp: string;
 const ORIG_CONFIG_DIR = process.env.BOOKKEEPRR_CONFIG_DIR;

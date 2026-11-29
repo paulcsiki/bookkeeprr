@@ -90,8 +90,8 @@ android {
         applicationId 'com.bookkeeprr.app'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6
-        versionName "1.0.0"
+        versionCode 8
+        versionName "1.2.0"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
@@ -160,6 +160,12 @@ dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
     implementation platform('com.google.firebase:firebase-bom:33.7.0')
+    // react-native-image-picker: minSdk 24 < 30 needs androidx.activity 1.9+
+    // for the backported Photo Picker (profile photo upload).
+    implementation("androidx.activity:activity:1.9.3")
+    // Fold posture and hinge bounds for the foldable layouts (BookkeeprrFoldState).
+    implementation("androidx.window:window:1.5.1")
+    implementation("androidx.window:window-java:1.5.1")
 
     def isGifEnabled = (findProperty('rn.fresco.gif.enabled') ?: "") == "true";
     def isWebpEnabled = (findProperty('rn.fresco.webp.enabled') ?: "") == "true";

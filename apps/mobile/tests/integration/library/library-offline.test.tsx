@@ -4,6 +4,7 @@ import { AuthProvider } from '@/auth/AuthContext';
 import { useConnectivity } from '@/state/connectivityStore';
 import { useToasts } from '@/state/toastStore';
 import type { OfflineSeriesRow } from '@/features/system/offlineContent';
+import { useLibraryFilter } from '@/state/libraryFilterStore';
 
 jest.mock('@/auth/token-store', () => ({
   tokenStore: {
@@ -18,17 +19,41 @@ jest.mock('@react-navigation/native', () => {
   const actual = jest.requireActual('@react-navigation/native');
   return {
     ...actual,
+    useIsFocused: () => true,
     useNavigation: () => ({ navigate: mockNavigate, getParent: () => ({ navigate: jest.fn() }) }),
+    useRoute: () => ({ key: 'LibraryHome', name: 'LibraryHome', params: undefined }),
   };
 });
 
 const mockLibrary = jest.fn();
 jest.mock('@/api/hooks', () => ({
+  useFetchSeriesDetail: () => jest.fn(),
   useLibrary: () => mockLibrary(),
   useLibrarySummary: () => ({ data: undefined }),
-  useUpdateAvailable: () => ({ available: false, serverCurrent: null, mobile: null }),
+  useUpdateAvailable: () => ({ available: false, latest: null, mobile: null }),
   useDownloads: () => ({ data: { downloads: [] } }),
-  useLibraryGroups: () => ({ data: { groups: [] } }),
+  useLibraryGroups: () => ({ data: { groups: [] }, refetch: jest.fn() }),
+  useMe: () => ({ data: { role: 'admin' } }),
+  useSetSeriesMonitoring: () => ({ mutate: jest.fn() }),
+  useSeries: () => ({ data: undefined }),
+  useMoveSeriesToGroup: () => ({ mutate: jest.fn(), mutateAsync: jest.fn() }),
+  useGroupMutations: () => ({
+    createGroup: { mutate: jest.fn(), isPending: false },
+    renameGroup: { mutate: jest.fn(), isPending: false },
+    deleteGroup: { mutate: jest.fn(), isPending: false },
+  }),
+}));
+
+// The Read action fetches chapters for chapter-file series; no QueryClient here.
+jest.mock('@/api/hooks/useSeriesDetail', () => ({
+  useSeriesChapters: () => ({ data: undefined, isError: false }),
+  useFetchSeriesChapters: () => jest.fn(),
+}));
+
+jest.mock('@/features/updates/ChangelogTrigger', () => ({ ChangelogTrigger: () => null }));
+
+jest.mock('@/features/reader/lib/useOfflineDownloads', () => ({
+  useOfflineDownloads: () => ({ items: [], removeMany: jest.fn() }),
 }));
 
 const mockLibSeries = jest.fn();
@@ -82,6 +107,7 @@ function renderLib() {
 }
 
 beforeEach(() => {
+  useLibraryFilter.getState().reset();
   mockNavigate.mockClear();
   useToasts.setState({ toasts: [] });
   mockLibrary.mockReturnValue({
@@ -105,10 +131,27 @@ it('offline + library error + no cache: no NetworkErrorScreen; downloaded grid r
     refetch: jest.fn(),
   });
   mockLibSeries.mockReturnValue([row({ readableKey: 'page_file_42', title: 'Berserk' })]);
-  renderLib();
+  await renderLib();
   await waitFor(() => expect(screen.getByTestId('offline-series-page_file_42')).toBeTruthy());
   expect(screen.queryByTestId('btn-net-retry')).toBeNull();
-  expect(screen.getByText('Berserk')).toBeTruthy();
+  expect(screen.getAllByText('Berserk').length).toBeGreaterThan(0);
+  expect(screen.getByTestId('library-offline-banner')).toBeTruthy();
+  expect(screen.getByText(/Showing the 1 title saved on this iPhone/)).toBeTruthy();
+  // Online-only header actions are gone offline.
+  expect(screen.queryByTestId('library-add')).toBeNull();
+});
+
+it('offline: the type chips still filter the saved titles', async () => {
+  setOnline(false);
+  mockLibSeries.mockReturnValue([
+    row({ readableKey: 'a', title: 'Berserk', contentType: 'manga' }),
+    row({ readableKey: 'b', title: 'Dune', contentType: 'audio' }),
+  ]);
+  await renderLib();
+  await waitFor(() => expect(screen.getByTestId('offline-series-a')).toBeTruthy());
+  await fireEvent.press(screen.getByTestId('chip-audio'));
+  await waitFor(() => expect(screen.queryByTestId('offline-series-a')).toBeNull());
+  expect(screen.getByTestId('offline-series-b')).toBeTruthy();
 });
 
 it('online + library error + no cache: NetworkErrorScreen still shows', async () => {
@@ -120,7 +163,7 @@ it('online + library error + no cache: NetworkErrorScreen still shows', async ()
     data: undefined,
     refetch: jest.fn(),
   });
-  renderLib();
+  await renderLib();
   await waitFor(() => expect(screen.getByTestId('btn-net-retry')).toBeTruthy());
 });
 
@@ -134,9 +177,9 @@ it('offline: tapping a downloaded series tile navigates to SeriesOverview', asyn
     refetch: jest.fn(),
   });
   mockLibSeries.mockReturnValue([row({ readableKey: 'page_file_42', seriesId: 7 })]);
-  renderLib();
+  await renderLib();
   await waitFor(() => expect(screen.getByTestId('offline-series-page_file_42')).toBeTruthy());
-  fireEvent.press(screen.getByTestId('offline-series-page_file_42'));
+  await fireEvent.press(screen.getByTestId('offline-series-page_file_42'));
   expect(mockNavigate).toHaveBeenCalledWith('SeriesOverview', { seriesId: '7' });
 });
 
@@ -150,7 +193,7 @@ it('offline + no downloads: empty state, not a spinner', async () => {
     refetch: jest.fn(),
   });
   mockLibSeries.mockReturnValue([]);
-  renderLib();
+  await renderLib();
   await waitFor(() => expect(screen.getByText('No downloaded series')).toBeTruthy());
   expect(screen.queryByTestId('btn-net-retry')).toBeNull();
 });
@@ -165,9 +208,8 @@ it('offline: Filter is gated → toast', async () => {
     refetch: jest.fn(),
   });
   mockLibSeries.mockReturnValue([row()]);
-  renderLib();
+  await renderLib();
   await waitFor(() => expect(screen.getByTestId('btn-filter')).toBeTruthy());
-  fireEvent.press(screen.getByTestId('btn-filter'));
-  expect(mockNavigate).not.toHaveBeenCalledWith('FilterSheet');
+  await fireEvent.press(screen.getByTestId('btn-filter'));
   expect(useToasts.getState().toasts.at(-1)?.message).toBe('Unavailable offline');
 });

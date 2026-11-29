@@ -5,19 +5,11 @@ import { listLibraryFilesByVolume } from '@/server/db/library-files';
 import { getSeries } from '@/server/db/series';
 import { getVolume } from '@/server/db/volumes';
 import { resolveLibraryFilePath } from '@/server/reader/path-safety';
+import { compareTracks } from '@/server/reader/track-order';
 
 export type ReaderKind = 'text' | 'comics' | 'audio';
 export type ReaderFormat =
-  | 'epub'
-  | 'pdf'
-  | 'cbz'
-  | 'cbr'
-  | 'zip'
-  | 'rar'
-  | '7z'
-  | 'audio'
-  | 'mobi'
-  | 'azw3';
+  'epub' | 'pdf' | 'cbz' | 'cbr' | 'zip' | 'rar' | '7z' | 'audio' | 'mobi' | 'azw3';
 
 export type ReadableRef = { volumeId?: number; fileId?: number };
 
@@ -182,7 +174,7 @@ export async function resolveReadable(ref: ReadableRef): Promise<ResolvedReadabl
     if (contentType === 'audiobook') {
       const audioRows = files
         .filter((f) => AUDIO_EXTS.has(extname(f.path).toLowerCase()))
-        .sort(byPath);
+        .sort(compareTracks);
       if (audioRows.length === 0) return { error: 'not_found' };
       // Resolve path-safety for all tracks in parallel; iterate the results in
       // the original (natural-sorted) order so the timeline is preserved.

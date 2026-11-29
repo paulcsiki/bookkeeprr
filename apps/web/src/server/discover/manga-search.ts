@@ -97,6 +97,7 @@ export type MangaSearchProviders = { anilist?: boolean; mal?: boolean; mangadex?
 export async function searchMangaMerged(
   query: string,
   providers: MangaSearchProviders = {},
+  hooks: { onMalError?: (err: unknown) => void } = {},
 ): Promise<MergedMangaHit[]> {
   const { anilist = true, mal = true, mangadex = true } = providers;
 
@@ -120,6 +121,7 @@ export async function searchMangaMerged(
       logger()
         .child({ component: 'manga-search', source: 'mal' })
         .warn({ err }, 'MyAnimeList search failed; falling back to AniList-only');
+      hooks.onMalError?.(err);
       return [];
     }),
   ]);

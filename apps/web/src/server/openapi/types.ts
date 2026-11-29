@@ -28,4 +28,6 @@ export interface OperationDef {
    *  (`Authorization: Bearer …`); emits `security: [{ bearerAuth: [] }]`.
    *  Mutually exclusive with `open`. */
   security?: 'bearer';
+  /** Marks the operation deprecated in the emitted spec. */
+  deprecated?: boolean;
 }

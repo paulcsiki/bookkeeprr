@@ -1,4 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import * as anilistCache from '@/server/integrations/anilist/cache';
+import * as mangadex from '@/server/integrations/mangadex/client';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { seedDb, type SeedHandle } from '../helpers/seed';
@@ -55,22 +57,23 @@ describe('GET /api/series/search — comic dispatch', () => {
   });
 
   it('defaults to manga (AniList) when contentType omitted', async () => {
-    // Don't mock ComicVine; the existing test infrastructure for AniList
-    // is whatever the M3 search test uses. To avoid live calls, we just
-    // verify the route doesn't try to call ComicVine.
+    // The manga path (AniList, then MangaDex) is stubbed so nothing goes
+    // out; the test checks the route never reaches ComicVine.
+    const anilist = vi.spyOn(anilistCache, 'searchMangaCached').mockResolvedValue([]);
+    vi.spyOn(mangadex, 'searchMangaDex').mockResolvedValue([]);
+    vi.spyOn(mangadex, 'searchMangaTitles').mockResolvedValue([]);
+    vi.spyOn(mangadex, 'searchMangaByTitle').mockResolvedValue(null);
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
     let comicvineCalled = false;
     __setComicVineFetcherForTests(async () => {
       comicvineCalled = true;
       return { ok: false, status: 500, headers: {}, text: async () => '' };
     });
-    // The manga path may itself call AniList; if your test harness already
-    // mocks AniList globally, this works. Otherwise expect a non-200 here.
-    try {
-      await GET(req('q=Chainsaw'));
-    } catch {
-      // ignore — AniList fetch may fail without a mock; we only care that
-      // ComicVine wasn't touched
-    }
+    const res = await GET(req('q=Chainsaw'));
+    expect(res.status).toBe(200);
+    expect(anilist).toHaveBeenCalledWith('Chainsaw');
     expect(comicvineCalled).toBe(false);
   });
 });

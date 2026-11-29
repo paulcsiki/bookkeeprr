@@ -1,0 +1,76 @@
+appId: com.bookkeeprr.app
+# Tablet offline downloads on a REAL tablet-size device (harness --tablet)
+# against the seeded real server: download the comic issue (series 2, vol-2)
+# from the volume's press-point menu, then Settings > Downloads (pushed full
+# screen): the grouped list, the More menu at the button, and Remove all's
+# confirmation dialog (it must present after the menu has gone), cancelled.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+
+# --- download the comic issue ---
+- scrollUntilVisible:
+    element: { id: 'grid-card-2' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-2' }
+- extendedWaitUntil:
+    visible: { id: 'btn-volumes' }
+    timeout: 15000
+- tapOn: { id: 'btn-volumes' }
+- scrollUntilVisible:
+    element: { id: 'vol-2' }
+    centerElement: true
+- tapOn: { id: 'vol-2' }
+- extendedWaitUntil:
+    visible: { id: 'ctx-download|volume-action-download' }
+    timeout: 10000
+- takeScreenshot: dl-land-volume-menu
+- tapOn: { id: 'ctx-download|volume-action-download' }
+- extendedWaitUntil:
+    notVisible: { id: 'ctx-download|volume-action-download' }
+    timeout: 10000
+
+# --- Settings > Downloads ---
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'settings-split' }
+    timeout: 15000
+- tapOn: { id: 'set-nav-downloads' }
+- extendedWaitUntil:
+    visible: { id: 'download-group-s-2' }
+    timeout: 20000
+- tapOn: { id: 'download-group-toggle-s-2' }
+- extendedWaitUntil:
+    visible: { id: 'download-unit-open-.*' }
+    timeout: 90000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: dl-land-list
+
+# --- More > Remove all > the confirmation dialog ---
+- tapOn: { id: 'downloads-more' }
+- extendedWaitUntil:
+    visible: { id: 'ctx-remove-all' }
+    timeout: 5000
+- tapOn: { id: 'ctx-remove-all' }
+- extendedWaitUntil:
+    visible: { id: 'downloads-confirm-cancel' }
+    timeout: 5000
+- takeScreenshot: dl-land-remove-all
+- tapOn: { id: 'downloads-confirm-cancel' }
+- assertNotVisible: { id: 'downloads-confirm-cancel' }
+- assertVisible: { id: 'download-group-s-2' }
+
+# --- portrait ---
+- setOrientation: PORTRAIT
+- waitForAnimationToEnd: { timeout: 5000 }
+- assertVisible: { id: 'download-group-s-2' }
+- takeScreenshot: dl-port-list

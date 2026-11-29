@@ -1,20 +1,24 @@
 appId: com.bookkeeprr.app
-# Real-server comics flow: page rendering, paging, and resume.
+# Real-server comics flow: page rendering, paging, resume, bookmarks, the
+# Contents and Display sheets, and the Finished screen past the last page.
 #
 # Comic page images load through the NATIVE image pipeline (FastImage), which
-# the in-app fetch mock can never serve — under the mock a page never decodes
-# and the reader's "Waiting for server" overlay takes over (job 2808). So the
+# the in-app fetch mock can never serve: under the mock a page never decodes
+# and the reader shows its in-place "Page N didn't load" state. So the
 # pixels-on-screen + paging + resume coverage lives HERE, against a LIVE
 # server, while the mocked reader-comics.yaml asserts chrome only.
 #
 # Prerequisites (the CI job provides all of these):
 #   1. apps/web running with BOOKKEEPRR_E2E_LOGIN_BYPASS=1, the seeded user,
-#      and the seeded readables (apps/web/scripts/e2e-seed-readables.ts) —
+#      and the seeded readables (apps/web/scripts/e2e-seed-readables.ts):
 #      "Seed Comic" is the SECOND readable: series 2 / volume 2 / file 2 on a
-#      fresh e2e DB (grid-card-2 / vol-2 below rely on that).
+#      fresh e2e DB (grid-card-2 / vol-2 below rely on that). It has 3 pages.
 #   2. The server reachable from the device at $BOOKKEEPRR_E2E_SERVER_URL.
 #   3. Metro bundling with EXPO_PUBLIC_MOBILE_E2E=1 + _REAL_SERVER=1 +
 #      _AUTOAUTH=1 (same bundle as connected-real-server.yaml).
+#
+# Kit sheets: iOS closes with the round X (sheet-close); Android (M3) sheets
+# have no X, so the system back closes them.
 #
 # Run with the URL injected as a Maestro param:
 #   maestro test -e BOOKKEEPRR_E2E_SERVER_URL=http://localhost:3000 \
@@ -24,46 +28,62 @@ env:
   EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
   EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
 ---
-# Onboard against the real server (launchApp clearState lives in the subflow —
+# Onboard against the real server (launchApp clearState lives in the subflow:
 # double-launching crashes Android and flakes iOS). Ends on the library grid.
 - runFlow: { file: ../onboarding/connected-real-server.yaml }
 
 # Open the seeded comic series (the second seeded readable).
-- extendedWaitUntil:
-    visible: { id: 'grid-card-2' }
-    timeout: 15000
+# The "Update available" banner and the groups/book-series rows push the
+# grid down: dismiss the banner and scroll the card into view.
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- scrollUntilVisible:
+    element: { id: 'grid-card-2' }
+    centerElement: true
+    timeout: 20000
 - tapOn: { id: 'grid-card-2' }
-- assertVisible: { id: 'screen-series-overview' }
+- extendedWaitUntil:
+    visible: { id: 'screen-series-overview' }
+    timeout: 15000
 
-# Volumes tab → tap-to-read volume 2 (volume ids are global autoincrement;
+# Issues tab (testID btn-volumes) → tap-to-read volume 2 (volume ids are global autoincrement;
 # the ebook seed owns volume 1).
-- assertVisible: { id: 'btn-volumes' }
+- scrollUntilVisible:
+    element: { id: 'btn-volumes' }
+    timeout: 10000
+    centerElement: true
 - tapOn: { id: 'btn-volumes' }
 - assertVisible: { id: 'screen-series-volumes' }
-- extendedWaitUntil:
-    visible: { id: 'vol-2' }
+- scrollUntilVisible:
+    element: { id: 'vol-2' }
     timeout: 10000
+    centerElement: true
 - tapOn: { id: 'vol-2' }
+# An owned tile opens its action sheet; Read opens the reader.
+- extendedWaitUntil:
+    visible: { id: 'volume-action-read' }
+    timeout: 10000
+- tapOn: { id: 'volume-action-read' }
 
-# The manifest (/api/reader/manifest?fileId=2) resolves the .cbz → the comics
-# reader mounts. Do NOT assert reader-comic-page: a FastImage exposes no iOS
-# accessibility element even when it decodes (job 2869: the 1x1 fixture page
-# rendered — black pixel, no server-down overlay — and the id still reported
-# not-visible). The rail's page label is the behavioral signal: it's a plain
-# Text, and it only says 'Page 1 / 3' because the live manifest resolved all
-# three pages. The server-down overlay appearing instead would mean the page
-# bytes failed to load.
+# The comics reader mounts. Do NOT assert reader-comic-page (a FastImage has no
+# iOS accessibility element). The rail's page label is the behavioural signal:
+# plain Text that only reads 'Page N of 3' once the live manifest resolved.
 - extendedWaitUntil:
     visible: { id: 'reader-comics' }
     timeout: 20000
 - assertVisible: { id: 'reader-tap-overlay' }
 - extendedWaitUntil:
-    visible: 'Page . / 3'
+    visible: 'Page . of 3'
     timeout: 20000
+- assertVisible: { id: 'reader-back' }
+- assertVisible: { id: 'reader-save-dot' }
+- assertVisible: { id: 'reader-mode-chip' }
+- assertNotVisible: { id: 'reader-page-failed' }
 
-# Normalize to page 1: the live server KEEPS progress between retry attempts,
-# so a retried flow resumes wherever attempt 1 left off. Two left-edge taps
-# step back (prev clamps at page 1), making the starting state deterministic.
+# Normalize to page 1: the live server KEEPS progress between retries, so a
+# retried flow resumes wherever attempt 1 left off. Left-edge taps step back
+# (prev clamps at page 1). Seed Comic is a comic: left-to-right.
 - tapOn:
     id: 'reader-tap-overlay'
     point: '10%,50%'
@@ -71,30 +91,158 @@ env:
     id: 'reader-tap-overlay'
     point: '10%,50%'
 - extendedWaitUntil:
-    visible: 'Page 1 / 3'
+    visible: 'Page 1 of 3'
     timeout: 10000
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: reader-comics-chrome
 
-# Page forward; the label flipping to 'Page 2 / 3' proves paging worked and
-# (since the server-down overlay would otherwise have swallowed the overlay
-# taps) that the page image pipeline is healthy. The turn commits progress to
-# the live server.
+# Page forward: 'Page 2 of 3' proves paging and the page pipeline; the turn
+# commits progress to the live server.
 - tapOn:
     id: 'reader-tap-overlay'
     point: '90%,50%'
 - extendedWaitUntil:
-    visible: 'Page 2 / 3'
+    visible: 'Page 2 of 3'
     timeout: 10000
+
+# Bookmark page 2 on the server. A retried attempt may find it already
+# bookmarked: only tap when it is not.
+# The button's accessible name flips to "Remove bookmark" once the server
+# saved it (the confirmation toast is too short-lived to assert reliably).
+- runFlow:
+    when:
+      notVisible: 'Remove bookmark'
+    commands:
+      - tapOn: { id: 'reader-bookmark-btn' }
+- extendedWaitUntil:
+    visible: 'Remove bookmark'
+    timeout: 10000
+
+# Contents → Bookmarks lists it; tapping it jumps there and closes the sheet.
+- tapOn: { id: 'reader-toc-btn' }
+- extendedWaitUntil:
+    visible: { id: 'reader-contents-tabs-bookmarks' }
+    timeout: 10000
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: reader-comics-contents
+- tapOn: { id: 'reader-contents-tabs-bookmarks' }
+- extendedWaitUntil:
+    visible: 'Go to bookmark Page 2'
+    timeout: 10000
+- takeScreenshot: reader-comics-bookmarks
+- tapOn: 'Go to bookmark Page 2'
+- extendedWaitUntil:
+    visible: 'Page 2 of 3'
+    timeout: 10000
+
+# Display sheet: theme swatches with Match system, layout, direction, light.
+- tapOn: { id: 'reader-settings-btn' }
+- extendedWaitUntil:
+    visible: { id: 'reader-theme-auto' }
+    timeout: 10000
+- assertVisible: { id: 'reader-layout-paged' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: reader-comics-display
+# Fit width and "Show the cover on its own" (off): checked again after the
+# reader is reopened below, then put back.
+- tapOn: { id: 'reader-fit-width' }
+- scrollUntilVisible:
+    element: { id: 'reader-cover-alone' }
+    centerElement: true
+- tapOn: { id: 'reader-cover-alone' }
+- assertVisible: { id: 'reader-cover-alone', checked: false }
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'sheet-close' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- waitForAnimationToEnd: { timeout: 3000 }
+
+# Back out and re-open: the reader RESUMES at page 2 (the manifest's progress
+# seed comes from the live progress row the page turn wrote).
 - tapOn: { id: 'reader-back' }
 - assertVisible: { id: 'screen-series-volumes' }
-
-# Re-open: the reader RESUMES at page 2 (not page 1) — the manifest's progress
-# seed comes from the live progress row the page turn just wrote.
 - tapOn: { id: 'vol-2' }
+- extendedWaitUntil:
+    visible: { id: 'volume-action-read' }
+    timeout: 10000
+- tapOn: { id: 'volume-action-read' }
 - extendedWaitUntil:
     visible: { id: 'reader-comics' }
     timeout: 20000
 - extendedWaitUntil:
-    visible: 'Page 2 / 3'
+    visible: 'Page 2 of 3'
     timeout: 20000
-- tapOn: { id: 'reader-back' }
+
+# Fit and cover alone were kept; restore the defaults for the paging below.
+- assertVisible: { id: 'reader-fit-width-scroll' }
+- runFlow:
+    when:
+      notVisible: { id: 'reader-settings-btn' }
+    commands:
+      - tapOn: { point: '50%,50%' }
+- tapOn: { id: 'reader-settings-btn' }
+- extendedWaitUntil:
+    visible: { id: 'reader-fit-width' }
+    timeout: 10000
+# A segment is a radio: iOS exposes its state as Selected (there is no
+# checked trait outside switches), Android as both.
+- assertVisible: { id: 'reader-fit-width', selected: true }
+- tapOn: { id: 'reader-fit-height' }
+- scrollUntilVisible:
+    element: { id: 'reader-cover-alone' }
+    centerElement: true
+- assertVisible: { id: 'reader-cover-alone', checked: false }
+- tapOn: { id: 'reader-cover-alone' }
+- assertVisible: { id: 'reader-cover-alone', checked: true }
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'sheet-close' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- waitForAnimationToEnd: { timeout: 3000 }
+- assertNotVisible: { id: 'reader-fit-width-scroll' }
+
+# Next past the last page opens the Finished screen (it never showed before).
+- tapOn:
+    id: 'reader-tap-overlay'
+    point: '90%,50%'
+- extendedWaitUntil:
+    visible: 'Page 3 of 3'
+    timeout: 10000
+- tapOn:
+    id: 'reader-tap-overlay'
+    point: '90%,50%'
+- extendedWaitUntil:
+    visible: { id: 'reader-finished' }
+    timeout: 10000
+- assertVisible: { id: 'reader-finished-back' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: reader-comics-finished
+
+# Start over (no next volume in the seed) reopens at page 1; then leave.
+- runFlow:
+    when:
+      visible: { id: 'reader-finished-start-over' }
+    commands:
+      - tapOn: { id: 'reader-finished-start-over' }
+      - extendedWaitUntil:
+          visible: 'Page 1 of 3'
+          timeout: 10000
+      - tapOn: { id: 'reader-back' }
+- runFlow:
+    when:
+      visible: { id: 'reader-finished-back' }
+    commands:
+      - tapOn: { id: 'reader-finished-back' }
 - assertVisible: { id: 'screen-series-volumes' }

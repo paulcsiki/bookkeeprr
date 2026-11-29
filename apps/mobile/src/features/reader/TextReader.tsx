@@ -1,156 +1,230 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { View } from 'react-native';
-import type { ReaderManifest } from '@/api/schemas';
+import { Text, View } from 'react-native';
+import type { ReaderBookmark, ReaderManifest } from '@/api/schemas';
+import type { SyncState } from '@/api/hooks/useReadingProgress';
+import { fonts } from '@/theme/typography';
 import { useReaderTheme } from './ReaderThemeContext';
 import { ReaderChrome } from './ReaderChrome';
 import { ProgressRail } from './ProgressRail';
-import { SettingsSheet } from './SettingsSheet';
-import { TOCPanel, type TOCItem } from './TOCPanel';
+import { DisplaySheet, type TextFlow } from './DisplaySheet';
+import { ContentsSheet, type ContentsRow } from './ContentsSheet';
+import { LightOverlay } from './LightOverlay';
 import { EpubWebView } from './EpubWebView';
 import { MobiWebView, type FoliateLocation, type FoliateTocEntry } from './MobiWebView';
 import { PdfReader } from './PdfReader';
 import { spineToPosition } from './lib/position';
-import { loadReaderSettings, saveReaderSettings } from './lib/reader-settings';
+import { epubLocator, epubSeed } from './lib/loc';
+import { currentTocIndex, navigableToc } from './lib/toc';
+import { matchesNear, matchesSpinePage } from './lib/bookmarks';
+import {
+  LINE_HEIGHT_MAX,
+  LINE_HEIGHT_MIN,
+  loadReaderSettings,
+  saveReaderSettings,
+} from './lib/reader-settings';
+import type { ReaderTextFont } from './lib/reader-font';
 import { useReadingHeartbeat } from '@/api/hooks/useReadingHeartbeat';
+import { useLayout } from '@/responsive/useLayout';
+import { readerTitle, useReaderCommon } from './useReaderCommon';
 
 export interface TextReaderProps {
   manifest: ReaderManifest;
-  /** Leave the reader — wired to the chrome's back chevron. */
+  /** Leave the reader (the top bar's back button). */
   onBack: () => void;
+  /** The reader moved past the end of the book; progress 1 is committed. */
+  onFinished?: (() => void) | undefined;
 }
 
-type Overlay = 'settings' | 'toc' | null;
+/** Base body size the font scale multiplies (px). */
+const BASE_FONT_PX = 17;
+const MIN_FONT_PX = Math.ceil(BASE_FONT_PX * 0.8);
+const MAX_FONT_PX = Math.floor(BASE_FONT_PX * 1.6);
 
 /**
- * The text reader surface. Branches on `manifest.format`:
- *  - `pdf` → the native `PdfReader` (which owns its own chrome + rail).
- *  - `mobi`/`azw3` → a `MobiWebView` (foliate-js) hosted inside the SAME shared
- *    chrome as epub (top bar + settings + TOC + progress rail), tracking a 0..1
- *    reading fraction instead of a spine index.
- *  - everything else (epub/zip text) → an `EpubWebView` hosted inside the shared
- *    chrome.
+ * The text reader surface (mock "Novel / ebook"). Branches on `manifest.format`:
+ *  - `pdf` → the native `PdfReader` (own chrome, contents from the PDF outline).
+ *  - `mobi`/`azw3` → foliate-js in a WebView, addressed by a 0..1 fraction.
+ *  - everything else (EPUB) → the paginated spine WebView.
  *
- * Both webview branches share the exact same chrome / settings / theme context /
- * reader-settings persistence; only the position model + webview content differ.
- * Native rendering is device/CI-verified.
+ * The book's own fonts are kept by default (Book). Serif, Sans (Geist), Mono
+ * (Geist Mono) and Dyslexic (OpenDyslexic) are the same list as the web
+ * reader. Font, size, line spacing and page flow are adjustable and persisted
+ * per device.
  */
-export function TextReader({ manifest, onBack }: TextReaderProps) {
-  const { palette } = useReaderTheme();
-
+export function TextReader({ manifest, onBack, onFinished }: TextReaderProps) {
   if (manifest.format === 'pdf') {
-    return (
-      <View testID="reader-text" style={{ flex: 1, backgroundColor: palette.page }}>
-        <PdfReader manifest={manifest} onBack={onBack} />
-      </View>
-    );
+    return <PdfReader manifest={manifest} onBack={onBack} onFinished={onFinished} />;
   }
-
   if (manifest.format === 'mobi' || manifest.format === 'azw3') {
-    return <MobiTextReader manifest={manifest} onBack={onBack} />;
+    return <MobiTextReader manifest={manifest} onBack={onBack} onFinished={onFinished} />;
   }
-
-  return <EpubTextReader manifest={manifest} onBack={onBack} />;
+  return <EpubTextReader manifest={manifest} onBack={onBack} onFinished={onFinished} />;
 }
 
-/** Hydrate the shared text-display settings (font scale + scroll mode). */
+/** Hydrate + persist the shared text-display settings. */
 function useTextDisplaySettings() {
   const [fontScale, setFontScaleState] = useState(1);
   const [scrollMode, setScrollMode] = useState(false);
+  const [lineHeight, setLineHeightState] = useState(1.6);
+  const [twoColumnsPref, setTwoColumnsPref] = useState(true);
+  const [textFont, setTextFontState] = useState<ReaderTextFont>('book');
+  // Tablets and unfolded screens set the page in two columns when the window is
+  // wide (the design's landscape spread), one column in portrait.
+  const { isTablet, twoPane } = useLayout();
+  const columns: 1 | 2 | undefined = isTablet ? (twoPane && twoColumnsPref ? 2 : 1) : undefined;
 
-  // Hydrate the persisted font scale + scroll mode (async; defaults render
-  // meanwhile). Persisted per device under the 'text' reader kind.
   useEffect(() => {
     let cancelled = false;
     void loadReaderSettings('text').then((s) => {
       if (cancelled) return;
       if (s.fontScale !== undefined) setFontScaleState(s.fontScale);
       if (s.scrollMode !== undefined) setScrollMode(s.scrollMode);
+      if (s.lineHeight !== undefined) setLineHeightState(s.lineHeight);
+      if (s.twoColumns !== undefined) setTwoColumnsPref(s.twoColumns);
+      if (s.textFont !== undefined) setTextFontState(s.textFont);
     });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  // Persist on change — saveReaderSettings debounces, so slider drags collapse.
-  const setFontScale = useCallback((v: number) => {
-    setFontScaleState(v);
-    saveReaderSettings('text', { fontScale: v });
+  const setFontPx = useCallback((px: number) => {
+    const scale = Math.min(1.6, Math.max(0.8, px / BASE_FONT_PX));
+    setFontScaleState(scale);
+    saveReaderSettings('text', { fontScale: scale });
   }, []);
-  const setScrollModePersisted = useCallback((v: boolean) => {
-    setScrollMode(v);
-    saveReaderSettings('text', { scrollMode: v });
+  const setFlow = useCallback((v: TextFlow) => {
+    setScrollMode(v === 'scroll');
+    saveReaderSettings('text', { scrollMode: v === 'scroll' });
+  }, []);
+  const setLineHeight = useCallback((v: number) => {
+    const clamped = Math.min(LINE_HEIGHT_MAX, Math.max(LINE_HEIGHT_MIN, v));
+    setLineHeightState(clamped);
+    saveReaderSettings('text', { lineHeight: clamped });
   }, []);
 
-  return { fontScale, setFontScale, scrollMode, setScrollMode: setScrollModePersisted };
+  const setTextFont = useCallback((v: ReaderTextFont) => {
+    setTextFontState(v);
+    saveReaderSettings('text', { textFont: v });
+  }, []);
+
+  const setTwoColumns = useCallback((v: boolean) => {
+    setTwoColumnsPref(v);
+    saveReaderSettings('text', { twoColumns: v });
+  }, []);
+
+  const fontPx = Math.round(BASE_FONT_PX * fontScale);
+  return {
+    fontScale,
+    scrollMode,
+    lineHeight,
+    columns,
+    textFont,
+    displayOptions: {
+      fontPx,
+      setFontPx,
+      minPx: MIN_FONT_PX,
+      maxPx: MAX_FONT_PX,
+      lineHeight,
+      setLineHeight,
+      flow: (scrollMode ? 'scroll' : 'pages') as TextFlow,
+      setFlow,
+      font: textFont,
+      setFont: setTextFont,
+      ...(isTablet ? { twoColumns: { on: twoColumnsPref, setOn: setTwoColumns } } : {}),
+    },
+  };
+}
+
+/** The percent shown in the middle of the bottom bar for text. */
+function PercentLabel({ position, columns }: { position: number; columns?: 1 | 2 | undefined }) {
+  const { palette } = useReaderTheme();
+  if (columns !== undefined) {
+    return (
+      <Text
+        testID="reader-percent"
+        style={{ fontFamily: fonts.mono.regular, fontSize: 12.5, color: palette.inkSoft }}
+      >
+        {columns === 2 ? 'Two columns' : 'One column'}
+      </Text>
+    );
+  }
+  return (
+    <Text
+      testID="reader-percent"
+      style={{ fontFamily: fonts.mono.regular, fontSize: 12, color: palette.inkSoft }}
+    >
+      {Math.round(position * 100)}%
+    </Text>
+  );
 }
 
 /**
- * The MOBI / AZW3 branch — a foliate-js `MobiWebView` inside the SAME shared
- * chrome / settings / TOC / rail as the EPUB branch. Tracks a 0..1 reading
- * fraction (foliate's universal position) for the scrubber, and foliate's
- * 0-based location ({ current, total }) for the "{current+1} / {total}" rail
- * readout (falling back to percent when no location is reported yet).
- *
- * foliate's TOC is bridged from `book.toc` once the book opens; when non-empty
- * the shared `ReaderChrome` shows the TOC button and the shared `TOCPanel`
- * lists the entries. A tap navigates via `view.goTo(href)` through the WebView
- * bridge (foliate's TOC is href-addressed, not fraction-addressed).
+ * The MOBI / AZW3 branch: foliate-js inside the shared chrome. Position is
+ * foliate's 0..1 fraction; the rail shows its Kindle-style location. Contents
+ * come from foliate's `book.toc` (href addressed); Next at the end finishes.
  */
-function MobiTextReader({ manifest, onBack }: TextReaderProps) {
+function MobiTextReader({ manifest, onBack, onFinished }: TextReaderProps) {
   const { palette } = useReaderTheme();
   useReadingHeartbeat({ isActive: true, readableKey: manifest.readableKey });
-  const [overlay, setOverlay] = useState<Overlay>(null);
-  const [chromeHidden, setChromeHidden] = useState(false);
-  const { fontScale, setFontScale, scrollMode, setScrollMode } = useTextDisplaySettings();
+  const [sync, setSync] = useState<SyncState>('saved');
+  const ui = useReaderCommon(manifest, sync);
+  const { fontScale, scrollMode, lineHeight, columns, textFont, displayOptions } =
+    useTextDisplaySettings();
 
-  // Seed the rail from the resume `{ frac }` locator so it shows the right %
-  // before the first relocate arrives.
   const seedFraction = (() => {
     const loc = manifest.progress?.locator;
     if (loc && 'frac' in loc) return Math.min(1, Math.max(0, loc.frac));
     return Math.min(1, Math.max(0, manifest.progress?.position ?? 0));
   })();
   const [fraction, setFraction] = useState(seedFraction);
-  // foliate's 0-based Kindle-style location, bridged on each relocate. Drives
-  // the "{current+1} / {total}" rail readout; null until the first relocate.
   const [location, setLocation] = useState<FoliateLocation | null>(null);
-  // foliate's flattened TOC, bridged once the book opens. Empty until then.
   const [tocItems, setTocItems] = useState<FoliateTocEntry[]>([]);
-  // A scrubber seek request handed to the WebView. Null between seeks so the
-  // same target can be requested twice in a row.
+  const [tocHref, setTocHref] = useState<string | null>(null);
   const [requestedFraction, setRequestedFraction] = useState<number | null>(null);
-  // A TOC href navigation request handed to the WebView. Null between jumps so
-  // the same chapter can be requested twice in a row.
   const [requestedHref, setRequestedHref] = useState<string | null>(null);
 
-  const panelItems: TOCItem[] = useMemo(
-    () => tocItems.map((t) => ({ label: t.label, href: t.href, depth: t.depth })),
-    [tocItems],
-  );
+  const currentTocIdx = tocHref ? tocItems.findIndex((e) => e.href === tocHref) : -1;
+  const chapterLabel = currentTocIdx >= 0 ? tocItems[currentTocIdx]?.label : undefined;
+  const rows: ContentsRow[] = tocItems.map((e, i) => ({
+    label: e.label,
+    depth: e.depth,
+    state: i === currentTocIdx ? 'current' : i < currentTocIdx ? 'past' : 'future',
+  }));
 
-  // "{current+1} / {total}" once foliate reports a location, else percent.
-  const railLeftLabel =
-    location && location.total > 0
+  const railLeft =
+    chapterLabel ??
+    (location && location.total > 0
       ? `${location.current + 1} / ${location.total}`
-      : `${Math.round(fraction * 100)}%`;
+      : `${Math.round(fraction * 100)}%`);
+
+  const matcher = matchesNear(fraction, 0.002);
+  const toggleBookmark = () =>
+    ui.toggleBookmark(matcher, () => ({
+      position: fraction,
+      locator: { frac: fraction },
+      label:
+        location && location.total > 0
+          ? `Location ${location.current + 1} · ${Math.round(fraction * 100)}%`
+          : `${Math.round(fraction * 100)}%`,
+      excerpt: chapterLabel ?? null,
+    }));
+  const seek = (f: number) => {
+    const clamped = Math.min(1, Math.max(0, f));
+    setFraction(clamped);
+    setRequestedFraction(clamped);
+  };
 
   return (
     <View testID="reader-text" style={{ flex: 1, backgroundColor: palette.page }}>
-      {!chromeHidden ? (
-        <ReaderChrome
-          title={manifest.title}
-          subtitle={manifest.volumeLabel ?? manifest.author ?? undefined}
-          onBack={onBack}
-          onTOC={panelItems.length > 0 ? () => setOverlay('toc') : undefined}
-          onSettings={() => setOverlay('settings')}
-        />
-      ) : null}
-
       <MobiWebView
         manifest={manifest}
         scrollMode={scrollMode}
         fontScale={fontScale}
-        onToggleChrome={() => setChromeHidden((h) => !h)}
+        lineHeight={lineHeight}
+        font={textFont}
+        columns={columns}
+        onToggleChrome={ui.toggleChrome}
         onFractionChange={(f) => {
           setFraction(f);
           setRequestedFraction(null);
@@ -158,133 +232,181 @@ function MobiTextReader({ manifest, onBack }: TextReaderProps) {
         }}
         onLocationChange={setLocation}
         onToc={setTocItems}
+        onTocHref={setTocHref}
+        onFinished={onFinished}
+        onSyncState={setSync}
         requestedFraction={requestedFraction}
         requestedHref={requestedHref}
       />
-
-      {!chromeHidden ? (
-        <ProgressRail
-          position={fraction}
-          leftLabel={railLeftLabel}
-          rightLabel={`${Math.round(fraction * 100)}%`}
-          onScrub={(p) => {
-            const clamped = Math.min(1, Math.max(0, p));
-            setFraction(clamped);
-            setRequestedFraction(clamped);
-          }}
-        />
-      ) : null}
-
-      {overlay === 'settings' ? (
-        <View testID="reader-overlay-settings" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
-          <SettingsSheet
-            onDismiss={() => setOverlay(null)}
-            textOptions={{ fontScale, setFontScale }}
-            scrollMode={{ value: scrollMode, set: setScrollMode }}
+      <LightOverlay />
+      <ReaderChrome
+        show={ui.chrome}
+        title={readerTitle(manifest)}
+        subtitle={chapterLabel ?? manifest.author ?? undefined}
+        save={ui.save}
+        onSaveInfo={ui.onSaveInfo}
+        onBack={onBack}
+        onContents={() => ui.setSheet('contents')}
+        bookmarked={ui.bookmarks.some(matcher)}
+        onBookmark={toggleBookmark}
+        onDisplay={() => ui.setSheet('display')}
+        center={<PercentLabel position={fraction} columns={scrollMode ? undefined : columns} />}
+        rail={
+          <ProgressRail
+            position={fraction}
+            leftLabel={railLeft}
+            rightLabel={`${Math.round(fraction * 100)}%`}
+            onScrub={seek}
           />
-        </View>
-      ) : null}
-
-      {overlay === 'toc' ? (
-        <View testID="reader-overlay-toc" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
-          <TOCPanel
-            items={panelItems}
-            onDismiss={() => setOverlay(null)}
-            onJump={(i) => {
-              const href = tocItems[i]?.href;
-              if (href != null) setRequestedHref(href);
-              setOverlay(null);
-            }}
-          />
-        </View>
-      ) : null}
+        }
+      />
+      <ContentsSheet
+        open={ui.sheet === 'contents'}
+        onClose={() => ui.setSheet(null)}
+        title={manifest.title}
+        chaptersLabel="Contents"
+        variant="text"
+        rows={rows}
+        onJump={(i) => {
+          const href = tocItems[i]?.href;
+          if (href != null) setRequestedHref(href);
+          ui.setSheet(null);
+        }}
+        bookmarks={ui.bookmarks}
+        onJumpBookmark={(b: ReaderBookmark) => {
+          seek(b.locator && 'frac' in b.locator ? b.locator.frac : b.position);
+          ui.setSheet(null);
+        }}
+        onDeleteBookmark={ui.deleteBookmark}
+      />
+      <DisplaySheet
+        open={ui.sheet === 'display'}
+        onClose={() => ui.setSheet(null)}
+        textOptions={displayOptions}
+      />
+      {ui.toast.node}
     </View>
   );
 }
 
-/** The EPUB branch — webview + the shared chrome / settings / TOC / rail. */
-function EpubTextReader({ manifest, onBack }: TextReaderProps) {
+/** The EPUB branch: the paginated spine WebView inside the shared chrome. */
+function EpubTextReader({ manifest, onBack, onFinished }: TextReaderProps) {
   const { palette } = useReaderTheme();
-  // Reading-stats heartbeat: paged reader, active while mounted.
   useReadingHeartbeat({ isActive: true, readableKey: manifest.readableKey });
-  const [overlay, setOverlay] = useState<Overlay>(null);
-  const [chromeHidden, setChromeHidden] = useState(false);
-  const { fontScale, setFontScale, scrollMode, setScrollMode } = useTextDisplaySettings();
-  const [spineIdx, setSpineIdx] = useState(0);
-  // A TOC jump request handed to the WebView. Null between jumps so the WebView
-  // (which reacts to value changes) can act on the same chapter twice in a row.
-  const [requestedSpineIdx, setRequestedSpineIdx] = useState<number | null>(null);
+  const [sync, setSync] = useState<SyncState>('saved');
+  const ui = useReaderCommon(manifest, sync);
+  const { fontScale, scrollMode, lineHeight, columns, textFont, displayOptions } =
+    useTextDisplaySettings();
 
   const spineCount = Math.max(1, manifest.spine?.length ?? 1);
-  const position = spineToPosition(spineIdx, 0, 1, spineCount);
+  // The rail label starts at the resumed chapter, not chapter 1.
+  const seed = epubSeed(manifest.progress.locator, manifest.progress.position, spineCount);
+  const [spineIdx, setSpineIdx] = useState(seed.spineIdx);
+  const [pageInItem, setPageInItem] = useState(seed.pageInItem);
+  const [pagesInItem, setPagesInItem] = useState(1);
+  const [request, setRequest] = useState<{ spineIdx: number; page: number } | null>(null);
 
-  const tocItems: TOCItem[] = useMemo(
-    () => (manifest.toc ?? []).map((t) => ({ label: t.label })),
-    [manifest.toc],
-  );
+  const position = spineToPosition(spineIdx, pageInItem, pagesInItem, spineCount);
+  const toc = useMemo(() => navigableToc(manifest), [manifest]);
+  const tocIdx = currentTocIndex(toc, spineIdx);
+  const chapterLabel = tocIdx >= 0 ? toc[tocIdx]?.label : undefined;
+  const rows: ContentsRow[] = toc.map((e, i) => ({
+    label: e.label,
+    depth: e.depth,
+    detail: `${Math.round((e.target / spineCount) * 100)}%`,
+    state: i === tocIdx ? 'current' : i < tocIdx ? 'past' : 'future',
+  }));
+  const ticks = toc.filter((e) => e.depth === 0).map((e) => e.target / spineCount);
+
+  const jump = (target: number, page = 0) => {
+    const clamped = Math.min(Math.max(0, target), spineCount - 1);
+    setSpineIdx(clamped);
+    setRequest({ spineIdx: clamped, page });
+  };
+
+  const onPageChange = useCallback((p: number, count: number) => {
+    setPageInItem(p);
+    setPagesInItem(count);
+  }, []);
+
+  const matcher = matchesSpinePage(spineIdx, pageInItem);
+  const pct = Math.round(position * 100);
+  const toggleBookmark = () =>
+    ui.toggleBookmark(matcher, () => ({
+      position,
+      locator: epubLocator(spineIdx, pageInItem),
+      label: `${chapterLabel ?? `Chapter ${spineIdx + 1}`} · ${pct}%`,
+      excerpt: chapterLabel ?? null,
+    }));
 
   return (
     <View testID="reader-text" style={{ flex: 1, backgroundColor: palette.page }}>
-      {!chromeHidden ? (
-        <ReaderChrome
-          title={manifest.title}
-          subtitle={manifest.volumeLabel ?? manifest.author ?? undefined}
-          onBack={onBack}
-          onTOC={tocItems.length > 0 ? () => setOverlay('toc') : undefined}
-          onSettings={() => setOverlay('settings')}
-        />
-      ) : null}
-
       <EpubWebView
         manifest={manifest}
         scrollMode={scrollMode}
         fontScale={fontScale}
-        onToggleChrome={() => setChromeHidden((h) => !h)}
+        lineHeight={lineHeight}
+        font={textFont}
+        columns={columns}
+        onToggleChrome={ui.toggleChrome}
         onSpineChange={(idx) => {
           setSpineIdx(idx);
-          // The WebView has now loaded the requested chapter; clear the request
-          // so the next jump to the same index still registers as a change.
-          setRequestedSpineIdx(null);
+          setRequest(null);
         }}
-        requestedSpineIdx={requestedSpineIdx}
+        onPageChange={onPageChange}
+        requestedSpineIdx={request?.spineIdx ?? null}
+        requestedPage={request?.page ?? 0}
+        onFinished={onFinished}
+        onSyncState={setSync}
       />
-
-      {!chromeHidden ? (
-        <ProgressRail
-          position={position}
-          leftLabel={`Chapter ${spineIdx + 1} / ${spineCount}`}
-          rightLabel={`${Math.round(position * 100)}%`}
-        />
-      ) : null}
-
-      {overlay === 'settings' ? (
-        <View testID="reader-overlay-settings" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
-          <SettingsSheet
-            onDismiss={() => setOverlay(null)}
-            textOptions={{ fontScale, setFontScale }}
-            scrollMode={{ value: scrollMode, set: setScrollMode }}
+      <LightOverlay />
+      <ReaderChrome
+        show={ui.chrome}
+        title={readerTitle(manifest)}
+        subtitle={chapterLabel ?? `Chapter ${spineIdx + 1} of ${spineCount}`}
+        save={ui.save}
+        onSaveInfo={ui.onSaveInfo}
+        onBack={onBack}
+        onContents={() => ui.setSheet('contents')}
+        bookmarked={ui.bookmarks.some(matcher)}
+        onBookmark={toggleBookmark}
+        onDisplay={() => ui.setSheet('display')}
+        center={<PercentLabel position={position} columns={scrollMode ? undefined : columns} />}
+        rail={
+          <ProgressRail
+            position={position}
+            ticks={ticks}
+            leftLabel={chapterLabel ?? `Chapter ${spineIdx + 1} of ${spineCount}`}
+            rightLabel={`${pct}%`}
+            onScrub={(p) => jump(Math.min(spineCount - 1, Math.floor(p * spineCount)))}
           />
-        </View>
-      ) : null}
-
-      {overlay === 'toc' ? (
-        <View testID="reader-overlay-toc" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
-          <TOCPanel
-            items={tocItems}
-            activeIndex={spineIdx}
-            onDismiss={() => setOverlay(null)}
-            onJump={(i) => {
-              const target = manifest.toc?.[i]?.spineIdx ?? i;
-              const clamped = Math.min(Math.max(0, target), spineCount - 1);
-              // Optimistically update the progress label, then drive the WebView
-              // to actually load the chapter (it reports back via onSpineChange).
-              setSpineIdx(clamped);
-              setRequestedSpineIdx(clamped);
-              setOverlay(null);
-            }}
-          />
-        </View>
-      ) : null}
+        }
+      />
+      <ContentsSheet
+        open={ui.sheet === 'contents'}
+        onClose={() => ui.setSheet(null)}
+        title={manifest.title}
+        chaptersLabel="Contents"
+        variant="text"
+        rows={rows}
+        onJump={(i) => {
+          jump(toc[i]?.target ?? 0);
+          ui.setSheet(null);
+        }}
+        bookmarks={ui.bookmarks}
+        onJumpBookmark={(b: ReaderBookmark) => {
+          const s = epubSeed(b.locator, b.position, spineCount);
+          jump(s.spineIdx, s.pageInItem);
+          ui.setSheet(null);
+        }}
+        onDeleteBookmark={ui.deleteBookmark}
+      />
+      <DisplaySheet
+        open={ui.sheet === 'display'}
+        onClose={() => ui.setSheet(null)}
+        textOptions={displayOptions}
+      />
+      {ui.toast.node}
     </View>
   );
 }

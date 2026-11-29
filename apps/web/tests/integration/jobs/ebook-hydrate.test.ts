@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
-import { ebookHydrateDescriptor } from '@/server/jobs/kinds/ebook-hydrate';
+import { ebookHydrateDescriptor, parseFullDate } from '@/server/jobs/kinds/ebook-hydrate';
 import { insertSeries, getSeries } from '@/server/db/series';
 import { listVolumesBySeries } from '@/server/db/volumes';
 import * as googleBooks from '@/server/integrations/googlebooks';
@@ -194,7 +194,9 @@ describe('ebook_hydrate', () => {
   it('resolves a missing ISBN from OpenLibrary editions, then fills pageCount + description', async () => {
     const id = await makeEbook({ isbn: null, description: null, coverUrl: 'x', pageCount: null });
     const ol = await import('@/server/integrations/openlibrary');
-    const editionSpy = vi.spyOn(ol, 'getWorkEdition').mockResolvedValue({ isbn: '9780593135204', pages: null });
+    const editionSpy = vi
+      .spyOn(ol, 'getWorkEdition')
+      .mockResolvedValue({ isbn: '9780593135204', pages: null });
     const gbSpy = vi.spyOn(googleBooks, 'lookupByIsbn').mockResolvedValue({
       description: 'Resolved synopsis',
       pageCount: 320,
@@ -379,5 +381,29 @@ describe('ebook_hydrate', () => {
     const s = await getSeries(id);
     const terms: string[] = JSON.parse(s!.extraSearchTermsJson);
     expect(terms.filter((t) => t === 'The Golden Compass')).toHaveLength(1);
+  });
+
+  it('stores the Open Library edition publish date on volume 1 for the calendar', async () => {
+    const id = await makeEbook({
+      isbn: '9780000000001',
+      description: 'd',
+      coverUrl: 'c',
+      pageCount: 10,
+    });
+    vi.spyOn(openlibrary, 'getEditionByIsbn').mockResolvedValue({
+      publishDate: 'May 4, 2021',
+    } as never);
+    const result = await ebookHydrateDescriptor.handler({ seriesId: id }, 1);
+    expect(result.fieldsUpdated).toContain('releaseDate');
+    const vols = await listVolumesBySeries(id);
+    expect(vols[0]!.releaseDate?.toISOString().slice(0, 10)).toBe('2021-05-04');
+  });
+
+  it('parseFullDate needs day precision', () => {
+    expect(parseFullDate('2021-05-04')?.toISOString().slice(0, 10)).toBe('2021-05-04');
+    expect(parseFullDate('Sep 12, 1999')?.toISOString().slice(0, 10)).toBe('1999-09-12');
+    expect(parseFullDate('2021')).toBeNull();
+    expect(parseFullDate('2021-05')).toBeNull();
+    expect(parseFullDate(null)).toBeNull();
   });
 });

@@ -5,6 +5,7 @@ import { fetchChapterFeed } from '@/server/integrations/novelupdates/client';
 import { logger } from '@/server/logger';
 import type { JobKindDescriptor } from '../types';
 import { DEFAULT_RETRY_POLICY, DEFAULT_TIMEOUT_MS } from '../types';
+import { settleFutureFloor } from '@/server/series/future-floor';
 
 const Payload = z.object({ seriesId: z.number().int().positive() });
 
@@ -40,7 +41,7 @@ export const novelUpdatesChapterSyncDescriptor: JobKindDescriptor<
   kind: 'novel_updates_chapter_sync',
   retryPolicy: DEFAULT_RETRY_POLICY,
   timeoutMs: DEFAULT_TIMEOUT_MS * 5,
-  handler: async (raw, _jobId) => {
+  handler: async (raw, jobId) => {
     const log = logger().child({ component: 'novel_updates_chapter_sync' });
     const { seriesId } = Payload.parse(raw);
 
@@ -91,6 +92,7 @@ export const novelUpdatesChapterSyncDescriptor: JobKindDescriptor<
     }
 
     log.info({ seriesId, chaptersAdded }, 'novel_updates_chapter_sync complete');
+    await settleFutureFloor(seriesId, jobId);
     return { seriesId, chaptersAdded };
   },
 };

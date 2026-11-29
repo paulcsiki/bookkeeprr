@@ -40,7 +40,7 @@ const CLASS: Record<ContentTypeFilterValue, string> = {
 
 /**
  * Canonical content-type filter row from the 2026-05-30 design refresh
- * (`.ctf` in `docs/design/bookkeeprr-design-system.html` lines 507-536).
+ * (`.ctf`).
  *
  * Inactive chips are neutral; hovering previews the type's accent at 8%
  * fill / 30% border; the active chip lights up at 16% fill / 40% border

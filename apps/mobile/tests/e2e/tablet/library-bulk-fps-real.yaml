@@ -1,0 +1,48 @@
+appId: com.bookkeeprr.app
+# Harness-only (--tablet, --flows; needs E2E_SEED_BULK=<n>): smoothness of the
+# tablet Library on a large library. Eight fast flings, alternating down and
+# up, recorded (iOS: the recording's frame rate is the number; Android: the
+# GFX markers drive `dumpsys gfxinfo` reset and dump from a watcher outside the
+# flow, as in library/bulk-gfx-real.yaml). Then an A-Z style long drag.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+onFlowStart:
+  - setOrientation: PORTRAIT
+---
+- runFlow: { file: subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- extendedWaitUntil:
+    visible: { id: 'grid-card-.*' }
+    timeout: 90000
+- waitForAnimationToEnd: { timeout: 5000 }
+
+- evalScript: ${console.log('GFX-RESET-fling')}
+- extendedWaitUntil: { visible: { id: 'never-present' }, timeout: 2500, optional: true }
+- startRecording: tablet-fling
+- swipe: { start: '50%,80%', end: '50%,20%', duration: 100 }
+- swipe: { start: '50%,80%', end: '50%,20%', duration: 100 }
+- swipe: { start: '50%,20%', end: '50%,80%', duration: 100 }
+- swipe: { start: '50%,80%', end: '50%,20%', duration: 100 }
+- swipe: { start: '50%,80%', end: '50%,20%', duration: 100 }
+- swipe: { start: '50%,20%', end: '50%,80%', duration: 100 }
+- swipe: { start: '50%,80%', end: '50%,20%', duration: 100 }
+- swipe: { start: '50%,20%', end: '50%,80%', duration: 100 }
+- stopRecording
+- evalScript: ${console.log('GFX-DUMP-fling')}
+- extendedWaitUntil: { visible: { id: 'never-present' }, timeout: 2500, optional: true }
+
+- evalScript: ${console.log('GFX-RESET-slow')}
+- extendedWaitUntil: { visible: { id: 'never-present' }, timeout: 2500, optional: true }
+- startRecording: tablet-slow
+- swipe: { start: '50%,80%', end: '50%,25%', duration: 2000 }
+- swipe: { start: '50%,80%', end: '50%,25%', duration: 2000 }
+- swipe: { start: '50%,25%', end: '50%,80%', duration: 2000 }
+- swipe: { start: '50%,25%', end: '50%,80%', duration: 2000 }
+- stopRecording
+- evalScript: ${console.log('GFX-DUMP-slow')}
+- extendedWaitUntil: { visible: { id: 'never-present' }, timeout: 2500, optional: true }
+- assertVisible: { id: 'grid-card-.*' }

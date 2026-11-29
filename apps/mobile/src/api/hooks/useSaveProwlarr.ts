@@ -13,6 +13,9 @@ export function useSaveProwlarr() {
       const client = createApiClient(state.creds, { onAuthFail: () => signOut() });
       await client.put('/api/settings/prowlarr', body);
     },
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['prowlarr'] }),
+    // Returned so the mutation stays pending until the stored config is
+    // refetched: callers that reseed their form then compare against the
+    // saved values, not the stale cache.
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['prowlarr'] }),
   });
 }

@@ -1,0 +1,1 @@
+ALTER TABLE `series` ADD `monitoring_auto` integer DEFAULT false NOT NULL;

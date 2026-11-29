@@ -37,9 +37,7 @@ export function AggregateSpeedStrip({ downloads, tick }: { downloads: Download[]
   const max = Math.max(1, ...samples);
   const points =
     samples.length > 1
-      ? samples
-          .map((v, i) => `${(i / (samples.length - 1)) * W},${H - (v / max) * H}`)
-          .join(' ')
+      ? samples.map((v, i) => `${(i / (samples.length - 1)) * W},${H - (v / max) * H}`).join(' ')
       : `0,${H} ${W},${H}`;
 
   return (
@@ -54,8 +52,17 @@ export function AggregateSpeedStrip({ downloads, tick }: { downloads: Download[]
         borderColor: withAlpha(t.primary, 0.35),
       }}
     >
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <Text style={{ fontFamily: fonts.mono.regular, fontSize: 10, letterSpacing: 1.2, color: t.textMuted }}>
+      <View
+        style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}
+      >
+        <Text
+          style={{
+            fontFamily: fonts.mono.regular,
+            fontSize: 10,
+            letterSpacing: 1.2,
+            color: t.textMuted,
+          }}
+        >
           AGGREGATE · ↓ {formatSpeed(speed)}
         </Text>
         <Text style={{ fontFamily: fonts.mono.regular, fontSize: 10.5, color: t.primary }}>

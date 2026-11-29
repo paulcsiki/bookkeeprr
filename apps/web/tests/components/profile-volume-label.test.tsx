@@ -1,7 +1,11 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { ActivityTimeline, CurrentlyReading, FinishedShelf } from '@/app/(app)/profile/[userId]/ProfileSections';
+import {
+  ActivityTimeline,
+  CurrentlyReading,
+  FinishedShelf,
+} from '@/app/(app)/profile/[userId]/ProfileSections';
 import type { ProfileContinueItem, ProfileFinishedItem } from '@/app/(app)/profile/[userId]/data';
 import type { ActivityFeedItem } from '@/server/db/activity-events';
 
@@ -35,11 +39,7 @@ function makeFinishedItem(overrides: Partial<ProfileFinishedItem> = {}): Profile
 describe('CurrentlyReading — volume label', () => {
   it('renders "Vol. N" for a manga item with volumeNumber', () => {
     render(
-      <CurrentlyReading
-        items={[makeContinueItem({ volumeNumber: 3 })]}
-        name="paul"
-        isYou={true}
-      />,
+      <CurrentlyReading items={[makeContinueItem({ volumeNumber: 3 })]} name="paul" isYou={true} />,
     );
     expect(screen.getByText('Vol. 3')).toBeTruthy();
   });
@@ -68,13 +68,7 @@ describe('CurrentlyReading — volume label', () => {
   });
 
   it('renders no label when volumeNumber is null and volumeTitle is null', () => {
-    render(
-      <CurrentlyReading
-        items={[makeContinueItem()]}
-        name="paul"
-        isYou={true}
-      />,
-    );
+    render(<CurrentlyReading items={[makeContinueItem()]} name="paul" isYou={true} />);
     expect(screen.queryByText(/Vol\./)).toBeNull();
     expect(screen.queryByText(/Issue/)).toBeNull();
   });
@@ -87,7 +81,9 @@ describe('FinishedShelf — volume label', () => {
   });
 
   it('renders "Issue N" for a comic finished item', () => {
-    render(<FinishedShelf items={[makeFinishedItem({ contentType: 'comic', volumeNumber: 12 })]} />);
+    render(
+      <FinishedShelf items={[makeFinishedItem({ contentType: 'comic', volumeNumber: 12 })]} />,
+    );
     expect(screen.getByText('Issue 12')).toBeTruthy();
   });
 
@@ -122,15 +118,15 @@ describe('ActivityTimeline — volume label', () => {
   });
 
   it('renders "Issue N" for a comic activity item', () => {
-    render(<ActivityTimeline items={[makeActivityItem({ contentType: 'comic', volumeNumber: 5 })]} />);
+    render(
+      <ActivityTimeline items={[makeActivityItem({ contentType: 'comic', volumeNumber: 5 })]} />,
+    );
     expect(screen.getByText(/Issue 5/)).toBeTruthy();
   });
 
   it('renders volumeTitle in the activity row when present', () => {
     render(
-      <ActivityTimeline
-        items={[makeActivityItem({ volumeNumber: 9, volumeTitle: 'Epilogue' })]}
-      />,
+      <ActivityTimeline items={[makeActivityItem({ volumeNumber: 9, volumeTitle: 'Epilogue' })]} />,
     );
     expect(screen.getByText(/Epilogue/)).toBeTruthy();
     expect(screen.queryByText(/Vol\. 9/)).toBeNull();

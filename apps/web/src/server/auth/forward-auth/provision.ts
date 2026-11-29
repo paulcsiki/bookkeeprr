@@ -10,6 +10,12 @@ import {
 } from '@/server/auth/external-provision';
 import { logForwardAuthLoginSuccess, logForwardAuthRoleRecompute } from '@/server/auth/events';
 
+const LAST_LOGIN_WRITE_INTERVAL_MS = 60_000;
+
+function lastLoginStale(lastLoginAt: Date | null): boolean {
+  return lastLoginAt === null || Date.now() - lastLoginAt.getTime() >= LAST_LOGIN_WRITE_INTERVAL_MS;
+}
+
 export type ForwardAuthAttempt =
   | { kind: 'not_applicable' }
   | { kind: 'authenticated'; userId: number; role: 'admin' | 'user' }
@@ -95,20 +101,22 @@ export async function findOrProvisionForwardAuthUser(input: {
             : [],
         guardFired: false,
       });
-    } else if (
-      beforeRole === 'admin' &&
-      result.newRole === 'admin' &&
-      !input.groups.some((g) => input.policy.adminGroups.includes(g))
-    ) {
-      logForwardAuthRoleRecompute({
-        userId,
-        oldRole: beforeRole,
-        newRole: result.newRole,
-        viaGroups: [],
-        guardFired: true,
-      });
-      await updateUser(userId, { lastLoginAt: new Date() });
-    } else {
+    } else if (lastLoginStale(sameForwardAuthUser!.lastLoginAt)) {
+      // Forward-auth runs on every request: record the sign-in (and a held
+      // last-admin guard) at most once a minute instead of on each call.
+      if (
+        beforeRole === 'admin' &&
+        result.newRole === 'admin' &&
+        !input.groups.some((g) => input.policy.adminGroups.includes(g))
+      ) {
+        logForwardAuthRoleRecompute({
+          userId,
+          oldRole: beforeRole,
+          newRole: result.newRole,
+          viaGroups: [],
+          guardFired: true,
+        });
+      }
       await updateUser(userId, { lastLoginAt: new Date() });
     }
   }

@@ -5,7 +5,12 @@
 //      connected kicks a (throttled) server health-ping.
 //   2. AppState — foregrounding ('active') kicks a (throttled) health-ping so a
 //      device that came back from background re-confirms reachability.
-//   3. The store itself — a DEBOUNCED (~1s) stable change in the derived online
+//   3. Recovery — while the device is online but the server is marked
+//      unreachable, re-probe `/api/health` on a backoff (5 s, 15 s, 30 s, then
+//      every 60 s), ignoring the ping throttle, so one failed request can't
+//      leave the app "offline" until it is backgrounded. Paused while the app
+//      is in the background; reset on every session change (sessionReset).
+//   4. The store itself — a DEBOUNCED (~1s) stable change in the derived online
 //      value fires a user-facing transition toast ("You're offline" / "Back
 //      online"). The very first value is suppressed so startup is silent, and a
 //      transition that reverts within the debounce window fires nothing.
@@ -21,7 +26,12 @@
 import { AppState, type NativeEventSubscription } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { tokenStore } from '@/auth/token-store';
-import { deriveIsOnline, shouldPing, useConnectivity } from './connectivityStore';
+import {
+  deriveIsOnline,
+  setServerRecheckHandler,
+  shouldPing,
+  useConnectivity,
+} from './connectivityStore';
 import { toast } from './toastStore';
 
 /** Debounce window for the transition toast — a change must stay stable this long. */
@@ -29,6 +39,9 @@ export const TRANSITION_DEBOUNCE_MS = 1_000;
 
 /** Health-ping request timeout. */
 const PING_TIMEOUT_MS = 5_000;
+
+/** Re-probe backoff while the server is marked unreachable (last value repeats). */
+export const REPROBE_DELAYS_MS = [5_000, 15_000, 30_000, 60_000] as const;
 
 interface MonitorOptions {
   /** Injected clock (ms). Default reads Date.now() — overridden in tests. */
@@ -60,14 +73,41 @@ let lastEmittedOnline: boolean | null = null;
 // reverts to `lastEmittedOnline` before the timer fires, the timer is cancelled.
 let pendingOnline: boolean | null = null;
 
-/** Fire a server health-ping if the throttle allows. Reads serverUrl via the getter. */
-export async function pingNow(): Promise<void> {
+// Recovery re-probe: the scheduled timer and how many re-probes have run in the
+// current unreachable spell (indexes REPROBE_DELAYS_MS).
+let reprobeTimer: ReturnType<typeof setTimeout> | null = null;
+let reprobeAttempt = 0;
+// One health ping at a time (a forced ping must not stack on a running one).
+let pingInFlight: Promise<void> | null = null;
+// Backgrounded: no re-probe timer runs (Android keeps JS timers alive); the
+// forced ping on 'active' picks recovery back up.
+let inBackground = false;
+
+/**
+ * Fire a server health-ping if the throttle allows (or always, with `force`).
+ * Reads serverUrl via the getter. A ping already running is shared.
+ */
+export function pingNow(opts?: { force?: boolean }): Promise<void> {
+  if (pingInFlight) return pingInFlight;
+  const run = doPing(opts?.force === true).finally(() => {
+    pingInFlight = null;
+  });
+  pingInFlight = run;
+  return run;
+}
+
+async function doPing(force: boolean): Promise<void> {
   const serverUrl = await getServerUrlFn();
-  if (!serverUrl) return; // not signed in / no server — nothing to probe.
+  if (!serverUrl) {
+    // Not signed in / no server: there is nothing to be unreachable. Clearing
+    // a leftover `false` also stops the re-probe from looping while signed out.
+    useConnectivity.getState().forgetServerReachable();
+    return;
+  }
 
   const now = nowFn();
   const { getState } = useConnectivity;
-  if (!shouldPing(getState(), now)) return;
+  if (!force && !shouldPing(getState(), now)) return;
 
   const url = serverUrl.replace(/\/$/, '') + '/api/health';
   // Mirror the api client's abort-via-controller pattern (AbortSignal.timeout
@@ -87,12 +127,42 @@ export async function pingNow(): Promise<void> {
   }
 }
 
-/** Alias used by the AppState 'active' handler; throttle guard lives in pingNow. */
+/** Re-probe the server now, ignoring the throttle (Retry, blocked actions). */
+export function recheckServer(): Promise<void> {
+  return pingNow({ force: true });
+}
+
+/** AppState 'active': a normal throttled ping, or a forced one while stuck. */
 function maybePing(): void {
-  void pingNow();
+  const s = useConnectivity.getState();
+  void pingNow({ force: s.deviceOnline && s.serverReachable === false });
+}
+
+/**
+ * Keep the recovery re-probe in step with the store: scheduled while the device
+ * is online and the server is marked unreachable, cancelled (and the backoff
+ * reset) otherwise.
+ */
+function syncReprobe(): void {
+  const s = useConnectivity.getState();
+  const stuck = s.deviceOnline && s.serverReachable === false;
+  if (!stuck || inBackground) {
+    if (reprobeTimer) clearTimeout(reprobeTimer);
+    reprobeTimer = null;
+    if (!stuck) reprobeAttempt = 0;
+    return;
+  }
+  if (reprobeTimer) return;
+  const delay = REPROBE_DELAYS_MS[Math.min(reprobeAttempt, REPROBE_DELAYS_MS.length - 1)]!;
+  reprobeTimer = setTimeout(() => {
+    reprobeTimer = null;
+    reprobeAttempt += 1;
+    void pingNow({ force: true }).finally(syncReprobe);
+  }, delay);
 }
 
 function onStoreChange(): void {
+  syncReprobe();
   const online = deriveIsOnline(useConnectivity.getState());
 
   // No change vs the last *toasted* value: cancel any in-flight debounce (a
@@ -143,6 +213,7 @@ export function startConnectivityMonitor(opts?: MonitorOptions): void {
   netInfoUnsub = NetInfo.addEventListener((state) => {
     const connected = !!state.isConnected && state.isInternetReachable !== false;
     useConnectivity.getState().setDeviceOnline(connected);
+    useConnectivity.getState().setOnCellular(state.type === 'cellular');
     // On a transition INTO device-connected, re-confirm the server.
     if (connected && prevConnected !== true) {
       void pingNow();
@@ -150,11 +221,22 @@ export function startConnectivityMonitor(opts?: MonitorOptions): void {
     prevConnected = connected;
   });
 
+  inBackground = false;
   appStateSub = AppState.addEventListener('change', (status) => {
-    if (status === 'active') maybePing();
+    if (status === 'active') {
+      inBackground = false;
+      maybePing();
+      syncReprobe();
+    } else if (status === 'background' || status === 'inactive') {
+      inBackground = true;
+      syncReprobe();
+    }
   });
 
   storeUnsub = useConnectivity.subscribe(onStoreChange);
+  setServerRecheckHandler(() => void recheckServer());
+  // Started while already stuck (e.g. a restart of the monitor): recover too.
+  syncReprobe();
 }
 
 /** Stop the monitor: unsubscribe everything + clear the debounce timer. */
@@ -171,4 +253,9 @@ export function stopConnectivityMonitor(): void {
   }
   pendingOnline = null;
   lastEmittedOnline = null;
+  if (reprobeTimer) clearTimeout(reprobeTimer);
+  reprobeTimer = null;
+  reprobeAttempt = 0;
+  inBackground = false;
+  setServerRecheckHandler(null);
 }

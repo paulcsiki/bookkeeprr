@@ -3,6 +3,7 @@ import { dispatchReadarrCommand } from '@/server/readarr/command-dispatcher';
 import { listRecentJobs } from '@/server/db/jobs';
 import { recordAuditEvent } from '@/server/audit/record';
 import { auditActor, auditContext } from '@/server/audit/request';
+import { requireReadarrWriter } from '@/server/readarr/require-writer';
 
 export const dynamic = 'force-dynamic';
 
@@ -49,7 +50,9 @@ export async function GET(): Promise<NextResponse> {
   );
 }
 
-export async function POST(req: Request): Promise<NextResponse> {
+export async function POST(req: Request): Promise<Response> {
+  const denied = await requireReadarrWriter(req);
+  if (denied) return denied;
   let body: Record<string, unknown> = {};
   try {
     body = (await req.json()) as Record<string, unknown>;

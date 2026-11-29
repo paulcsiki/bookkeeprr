@@ -1,0 +1,47 @@
+{
+  "data": {
+    "fetchMangaAndChapters": {
+      "chapters": [
+        {
+          "id": 3,
+          "mangaId": 1,
+          "name": "Ch. 0.5",
+          "chapterNumber": 0.5,
+          "scanlator": null,
+          "uploadDate": "1794528180000",
+          "sourceOrder": 1,
+          "isDownloaded": false,
+          "pageCount": 3,
+          "url": "Test Manga/Ch. 0.5.cbz",
+          "realUrl": null
+        },
+        {
+          "id": 1,
+          "mangaId": 1,
+          "name": "Ch. 1",
+          "chapterNumber": 1,
+          "scanlator": null,
+          "uploadDate": "1794527910000",
+          "sourceOrder": 2,
+          "isDownloaded": false,
+          "pageCount": -1,
+          "url": "Test Manga/Ch. 1.cbz",
+          "realUrl": null
+        },
+        {
+          "id": 2,
+          "mangaId": 1,
+          "name": "Ch. 2",
+          "chapterNumber": 2,
+          "scanlator": null,
+          "uploadDate": "1794527910000",
+          "sourceOrder": 3,
+          "isDownloaded": false,
+          "pageCount": 3,
+          "url": "Test Manga/Ch. 2.cbz",
+          "realUrl": null
+        }
+      ]
+    }
+  }
+}

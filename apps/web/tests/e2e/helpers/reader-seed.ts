@@ -81,14 +81,7 @@ export function seedReaderFixtures(): ReaderSeed {
   cpInto(cid, SEED_SCRIPT, '/app/apps/web/reader-seed.cjs');
 
   // Run it from the app workdir so require('better-sqlite3') resolves.
-  const stdout = docker([
-    'exec',
-    '-w',
-    '/app/apps/web',
-    cid,
-    'node',
-    'reader-seed.cjs',
-  ]);
+  const stdout = docker(['exec', '-w', '/app/apps/web', cid, 'node', 'reader-seed.cjs']);
   // The exec output may carry the compose provider banner; take the last JSON line.
   const jsonLine = stdout
     .trim()

@@ -1,0 +1,41 @@
+# Settings > Metadata sources: every source, its key, FlareSolverr and the
+# Discover trending list. Runs against the in-app fetch mock (ComicVine and
+# MyAnimeList keys stored, no FlareSolverr). Admin-gated; relies on the
+# AUTOAUTH admin session from connected onboarding.
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+# connected.yaml does its own launchApp clearState - double-launching crashes
+# Android and flakes iOS (see library-list.yaml / calendar.yaml).
+- runFlow: { file: ../onboarding/connected.yaml }
+- tapOn: { id: 'btn-go-library' }
+- tapOn: { id: 'tab-settings' }
+- scrollUntilVisible:
+    element: { id: 'row-metadata' }
+    centerElement: true
+- tapOn: { id: 'row-metadata' }
+- assertVisible: { id: 'screen-metadata-sources' }
+# The page loads six settings queries: wait for the list, not an instant assert.
+- extendedWaitUntil:
+    visible: { id: 'meta-attention' }
+    timeout: 15000
+- assertVisible: { id: 'meta-row-anilist' }
+# A keyed source opens its panel with the stored key hidden.
+- tapOn: { id: 'meta-row-comicvine' }
+- assertVisible: { id: 'meta-panel-comicvine' }
+- assertVisible: { id: 'meta-key-comicvine-stored' }
+- assertVisible: { id: 'meta-test-comicvine' }
+# A switch makes the page dirty and Discard puts it back.
+- tapOn: { id: 'sp-mangadex' }
+- assertVisible: { id: 'save-bar' }
+- tapOn: { id: 'save-bar-discard' }
+- assertNotVisible: { id: 'save-bar' }
+- scrollUntilVisible:
+    element: { id: 'fs-url' }
+    centerElement: true
+- scrollUntilVisible:
+    element: { id: 'discover-src-anilist' }
+    centerElement: true
+- assertVisible: { id: 'discover-src-mal' }

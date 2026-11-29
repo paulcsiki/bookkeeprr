@@ -54,7 +54,7 @@ describe('tryForwardAuth', () => {
       adminGroups: [],
     });
     const r = await tryForwardAuth(
-      mkReq({ 'x-forwarded-for': '10.0.0.1', 'remote-user': 'alice' }),
+      mkReq({ 'x-bookkeeprr-peer': '10.0.0.1', 'remote-user': 'alice' }),
     );
     expect(r.kind).toBe('not_applicable');
   });
@@ -62,14 +62,14 @@ describe('tryForwardAuth', () => {
   it("returns 'not_applicable' when peer not in trustedProxies", async () => {
     await configureForwardAuth();
     const r = await tryForwardAuth(
-      mkReq({ 'x-forwarded-for': '203.0.113.5', 'remote-user': 'alice' }),
+      mkReq({ 'x-bookkeeprr-peer': '203.0.113.5', 'remote-user': 'alice' }),
     );
     expect(r.kind).toBe('not_applicable');
   });
 
   it("returns 'not_applicable' when user header is missing", async () => {
     await configureForwardAuth();
-    const r = await tryForwardAuth(mkReq({ 'x-forwarded-for': '10.0.0.1' }));
+    const r = await tryForwardAuth(mkReq({ 'x-bookkeeprr-peer': '10.0.0.1' }));
     expect(r.kind).toBe('not_applicable');
   });
 
@@ -77,7 +77,7 @@ describe('tryForwardAuth', () => {
     await configureForwardAuth();
     const r = await tryForwardAuth(
       mkReq({
-        'x-forwarded-for': '10.0.0.1',
+        'x-bookkeeprr-peer': '10.0.0.1',
         'remote-user': 'alice',
         'remote-email': 'alice@example.com',
         'remote-groups': 'bookkeeprr-users,bookkeeprr-admins',
@@ -95,7 +95,7 @@ describe('tryForwardAuth', () => {
     await configureForwardAuth();
     await tryForwardAuth(
       mkReq({
-        'x-forwarded-for': '10.0.0.1',
+        'x-bookkeeprr-peer': '10.0.0.1',
         'remote-user': 'bob',
         'remote-groups': 'bookkeeprr-users',
       }),
@@ -103,7 +103,7 @@ describe('tryForwardAuth', () => {
     await configureForwardAuth({ allowedGroups: ['bookkeeprr-users'] });
     const r = await tryForwardAuth(
       mkReq({
-        'x-forwarded-for': '10.0.0.5',
+        'x-bookkeeprr-peer': '10.0.0.5',
         'remote-user': 'bob',
         'remote-groups': 'bookkeeprr-users',
       }),
@@ -115,7 +115,7 @@ describe('tryForwardAuth', () => {
     await configureForwardAuth({ allowedGroups: ['bookkeeprr-users'] });
     const r = await tryForwardAuth(
       mkReq({
-        'x-forwarded-for': '10.0.0.1',
+        'x-bookkeeprr-peer': '10.0.0.1',
         'remote-user': 'charlie',
         'remote-groups': 'random-team',
       }),
@@ -135,7 +135,7 @@ describe('tryForwardAuth', () => {
     });
     const r = await tryForwardAuth(
       mkReq({
-        'x-forwarded-for': '10.0.0.1',
+        'x-bookkeeprr-peer': '10.0.0.1',
         'remote-user': 'shared',
         'remote-groups': '',
       }),
@@ -156,7 +156,7 @@ describe('tryForwardAuth', () => {
     });
     const r = await tryForwardAuth(
       mkReq({
-        'x-forwarded-for': '10.0.0.1',
+        'x-bookkeeprr-peer': '10.0.0.1',
         'remote-user': 'oidc-alice',
       }),
     );
@@ -169,7 +169,7 @@ describe('tryForwardAuth', () => {
     await configureForwardAuth({ autoCreateUsers: false });
     const r = await tryForwardAuth(
       mkReq({
-        'x-forwarded-for': '10.0.0.1',
+        'x-bookkeeprr-peer': '10.0.0.1',
         'remote-user': 'never-seen',
       }),
     );
@@ -182,7 +182,7 @@ describe('tryForwardAuth', () => {
     await configureForwardAuth();
     await tryForwardAuth(
       mkReq({
-        'x-forwarded-for': '10.0.0.1',
+        'x-bookkeeprr-peer': '10.0.0.1',
         'remote-user': 'dean',
         'remote-groups': 'bookkeeprr-users',
       }),
@@ -191,7 +191,7 @@ describe('tryForwardAuth', () => {
     await updateUser(u!.id, { disabled: true });
     const r = await tryForwardAuth(
       mkReq({
-        'x-forwarded-for': '10.0.0.1',
+        'x-bookkeeprr-peer': '10.0.0.1',
         'remote-user': 'dean',
         'remote-groups': 'bookkeeprr-users',
       }),

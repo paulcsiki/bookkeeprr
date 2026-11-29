@@ -7,7 +7,10 @@ import { DEFAULT_RETRY_POLICY, DEFAULT_TIMEOUT_MS } from '../types';
 
 const Payload = z.object({}).passthrough();
 
-export const prowlarrSyncDescriptor: JobKindDescriptor<Record<string, never>, ProwlarrSyncResult | null> = {
+export const prowlarrSyncDescriptor: JobKindDescriptor<
+  Record<string, never>,
+  ProwlarrSyncResult | null
+> = {
   kind: 'prowlarr_sync',
   retryPolicy: DEFAULT_RETRY_POLICY,
   timeoutMs: DEFAULT_TIMEOUT_MS * 3,
@@ -18,7 +21,9 @@ export const prowlarrSyncDescriptor: JobKindDescriptor<Record<string, never>, Pr
     try {
       return await syncProwlarr();
     } catch (err) {
-      logger().child({ component: 'prowlarr_sync' }).warn({ err: (err as Error).message }, 'scheduled prowlarr sync failed');
+      logger()
+        .child({ component: 'prowlarr_sync' })
+        .warn({ err: (err as Error).message }, 'scheduled prowlarr sync failed');
       return null;
     }
   },

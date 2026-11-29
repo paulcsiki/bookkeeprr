@@ -1,0 +1,55 @@
+appId: com.bookkeeprr.app
+# Real server. Once the screen has settled after the keyboard opens (iOS 27 keeps
+# a stale accessibility frame for the Save bar for a few seconds), one tap on the
+# floating Save bar's Save must save (the tap must not be spent dismissing the
+# keyboard): edit a Naming template, wait for the screen to settle, tap Save
+# once, and the bar clears. The template is reset at the end. Sign-in is
+# ../onboarding/connected-real-server.yaml.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 10000
+- scrollUntilVisible:
+    element: { id: 'row-naming' }
+    centerElement: true
+- tapOn: { id: 'row-naming' }
+- extendedWaitUntil:
+    visible: { id: 'naming-example' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'naming-input-series_folder' }
+    centerElement: true
+- tapOn: { id: 'naming-input-series_folder', point: '97%,50%' }
+- inputText: ' H'
+- assertVisible: { id: 'save-bar' }
+- takeScreenshot: save-bar-settled-tap-01-keyboard
+# iOS 27 reports a stale accessibility frame for the Save bar (about 180 pt low,
+# where it sits without the keyboard) for a moment after the keyboard appears,
+# so an id tap straight away can land on the keyboard. Once the screen has
+# settled the frame is where the bar is drawn and one tap saves.
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'save-bar-save' }
+- takeScreenshot: save-bar-settled-tap-02-after-tap
+- extendedWaitUntil:
+    notVisible: { id: 'save-bar' }
+    timeout: 20000
+- takeScreenshot: save-bar-settled-tap-03-saved
+# Put the shipped templates back for the flows that run after this one.
+- scrollUntilVisible:
+    element: { id: 'naming-reset' }
+    centerElement: true
+- tapOn: { id: 'naming-reset' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'save-bar-save' }
+- extendedWaitUntil:
+    notVisible: { id: 'save-bar' }
+    timeout: 15000

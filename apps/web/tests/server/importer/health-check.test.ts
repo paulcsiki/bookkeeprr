@@ -122,6 +122,18 @@ describe('checkFile', () => {
     if (r.status === 'bad') expect(r.reason).toBe('unknown-format');
   });
 
+  it('EPUB and PDF are accepted in manga and comic series', async () => {
+    expect((await checkFile(PDF, 'manga')).status).toBe('ok');
+    expect((await checkFile(PDF, 'comic')).status).toBe('ok');
+    expect((await checkFile(join(FIXTURES, 'sample.epub'), 'manga')).status).toBe('ok');
+  });
+
+  it('.mp3 with contentType manga is still wrong-format', async () => {
+    const r = await checkFile(MP3, 'manga');
+    expect(r.status).toBe('bad');
+    if (r.status === 'bad') expect(r.reason).toBe('wrong-format');
+  });
+
   it('.mp3 with contentType ebook → bad / wrong-format', async () => {
     const r = await checkFile(MP3, 'ebook');
     expect(r.status).toBe('bad');

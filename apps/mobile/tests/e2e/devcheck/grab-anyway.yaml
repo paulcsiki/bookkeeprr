@@ -1,0 +1,46 @@
+appId: com.bookkeeprr.app
+# Device check, real server with the extra device-check rows and a torrent
+# client configured (an unreachable one is enough: the duplicate check runs
+# before the client is called), run by hand.
+# Rows on 'Seed Mixed' (series 9): release A, rejected after stalling twice,
+# and its twin B (same info-hash, another indexer guid) that owns a failed
+# download. "Grab anyway" on A sends force: true; the failed row belongs to
+# B, so the server still answers duplicate-grab (with its downloadId): the
+# toast says "Another download already has this torrent" with View download,
+# which opens Activity filtered to the series.
+# BK_RELEASE is release A's id.
+---
+- runFlow: { file: subflows/sign-in.yaml }
+- scrollUntilVisible:
+    element: { id: 'grid-card-9' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-9' }
+- extendedWaitUntil:
+    visible: { id: 'btn-series-more' }
+    timeout: 15000
+- tapOn: { id: 'btn-series-more' }
+- tapOn: '.*Search releases.*'
+- extendedWaitUntil:
+    visible: { id: 'releases-sheet' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'btn-force-grab-${BK_RELEASE}' }
+    centerElement: true
+    timeout: 15000
+- assertVisible: '.*Rejected.*'
+- assertVisible: { id: 'btn-force-grab-${BK_RELEASE}', text: 'Grab anyway' }
+- takeScreenshot: grab-anyway-01-rejected
+- tapOn: { id: 'btn-force-grab-${BK_RELEASE}' }
+- assertVisible: { id: 'btn-force-grab-${BK_RELEASE}', text: 'Sure\? Grab' }
+- tapOn: { id: 'btn-force-grab-${BK_RELEASE}' }
+- takeScreenshot: grab-anyway-02a-after-tap
+- extendedWaitUntil:
+    visible: 'Another download already has this torrent'
+    timeout: 20000
+- takeScreenshot: grab-anyway-02-toast
+- tapOn: 'View download'
+- extendedWaitUntil:
+    visible: { id: 'screen-activity' }
+    timeout: 15000
+- takeScreenshot: grab-anyway-03-activity

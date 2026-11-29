@@ -8,10 +8,7 @@ import { upsertReleaseByGuid } from '@/server/db/releases';
 import { insertDownload } from '@/server/db/downloads';
 import { qbtConnectionSetting } from '@/server/db/settings/qbt';
 import { torrentCleanupSetting } from '@/server/db/settings/library';
-import {
-  housekeepingDescriptor,
-  type HousekeepingResult,
-} from '@/server/jobs/kinds/housekeeping';
+import { housekeepingDescriptor, type HousekeepingResult } from '@/server/jobs/kinds/housekeeping';
 import { enqueueJob, getJob } from '@/server/db/jobs';
 import { runOnce } from '@/server/jobs/runner';
 import {
@@ -57,7 +54,7 @@ async function seedImportedDownload(hash: string): Promise<void> {
     sizeBytes: 0,
     publishedAt: new Date(),
   });
-  await insertDownload({ releaseId, qbtHash: hash, status: 'imported' });
+  await insertDownload({ releaseId, client: 'qbittorrent', clientRef: hash, status: 'imported' });
 }
 
 type Torrent = { hash: string; ratio: number; seeding_time: number };
@@ -137,7 +134,11 @@ describe('housekeeping — torrent cleanup', () => {
   });
 
   it('after_seed_time removes only torrents at/over seedMinutes*60 seconds', async () => {
-    await torrentCleanupSetting.set({ mode: 'after_seed_time', seedMinutes: 60, deleteFiles: true });
+    await torrentCleanupSetting.set({
+      mode: 'after_seed_time',
+      seedMinutes: 60,
+      deleteFiles: true,
+    });
     await seedImportedDownload('young');
     await seedImportedDownload('old');
     const deleteCalls: string[] = [];

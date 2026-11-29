@@ -1,0 +1,151 @@
+appId: com.bookkeeprr.app
+# Tablet shell on a REAL tablet-size device (harness --tablet: iPad simulator
+# or the 10" Android tablet AVD) against the seeded real server.
+#   iPad: the top row (sidebar toggle, glass tab bar with Search, Activity +
+#     avatar); the sidebar docks beside the content from 900 wide (landscape)
+#     and overlays it with a scrim below (portrait).
+#   Android: the 96dp rail expands to 256dp (pushes the content when wide,
+#     overlays with a scrim when narrow); Activity + avatar float top-trailing.
+# Rotation keeps the shell (and the current tab) without a remount.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- assertVisible: { id: 'tablet-shell' }
+- assertVisible: { id: 'shell-activity-button' }
+- assertVisible: { id: 'shell-avatar-btn' }
+
+# --- tabs ---
+- tapOn: { id: 'tab-home' }
+- extendedWaitUntil:
+    visible: { id: 'screen-home' }
+    timeout: 15000
+- tapOn: { id: 'tab-discover' }
+- extendedWaitUntil:
+    visible: { id: 'screen-discover' }
+    timeout: 15000
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 15000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - assertVisible: { id: 'tablet-top-bar' }
+      - assertVisible: { id: 'tab-search' }
+      - tapOn: { id: 'tab-search' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-search' }
+          timeout: 10000
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil:
+    visible: { id: 'screen-library-grid' }
+    timeout: 15000
+
+# --- landscape (wide): the sidebar / expanded rail docks beside the content ---
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'sidebar-toggle' }
+      - assertVisible: { id: 'tablet-sidebar' }
+      - assertNotVisible: { id: 'sidebar-scrim' }
+      # Docked: the row drops the tab bar, the sidebar navigates.
+      - assertNotVisible: { id: 'tab-bar' }
+      - tapOn: { id: 'sidebar-home' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-home' }
+          timeout: 15000
+      - assertVisible: { id: 'tablet-sidebar' }
+      - takeScreenshot: shell-ios-land-docked
+      - tapOn: { id: 'sidebar-hide' }
+      - assertNotVisible: { id: 'tablet-sidebar' }
+      - assertVisible: { id: 'tab-bar' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertVisible: { id: 'tablet-rail' }
+      - tapOn: { id: 'rail-toggle' }
+      - assertNotVisible: { id: 'rail-scrim' }
+      - assertVisible: { id: 'sidebar-footer' }
+      - tapOn: { id: 'tab-home' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-home' }
+          timeout: 15000
+      - assertVisible: { id: 'sidebar-footer' }
+      - takeScreenshot: shell-android-land-expanded
+      - tapOn: { id: 'rail-toggle' }
+      - assertNotVisible: { id: 'sidebar-footer' }
+
+# --- Activity + account popover ---
+- tapOn: { id: 'shell-activity-button' }
+- extendedWaitUntil:
+    visible: { id: 'screen-activity' }
+    timeout: 15000
+- tapOn: { id: 'shell-avatar-btn' }
+- extendedWaitUntil:
+    visible: { id: 'account-menu' }
+    timeout: 5000
+- assertVisible: { id: 'account-sign-out' }
+- takeScreenshot: shell-land-account
+- tapOn: { id: 'account-sign-out' }
+- extendedWaitUntil:
+    visible: { id: 'sign-out-dialog' }
+    timeout: 5000
+- tapOn: { id: 'sign-out-dialog-cancel' }
+- assertNotVisible: { id: 'sign-out-dialog' }
+- assertVisible: { id: 'screen-activity' }
+
+# --- rotate to portrait: same screen, shell kept, sidebar / rail overlay ---
+- setOrientation: PORTRAIT
+- waitForAnimationToEnd: { timeout: 5000 }
+- assertVisible: { id: 'tablet-shell' }
+- assertVisible: { id: 'screen-activity' }
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil:
+    visible: { id: 'screen-library-grid' }
+    timeout: 15000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'sidebar-toggle' }
+      - assertVisible: { id: 'tablet-sidebar' }
+      - assertVisible: { id: 'sidebar-scrim' }
+      - takeScreenshot: shell-ios-port-overlay
+      - tapOn: { id: 'sidebar-settings' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-settings' }
+          timeout: 15000
+      # Navigating from the overlay closes it.
+      - assertNotVisible: { id: 'tablet-sidebar' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn: { id: 'rail-toggle' }
+      - assertVisible: { id: 'rail-scrim' }
+      - takeScreenshot: shell-android-port-overlay
+      - tapOn: { id: 'tab-settings' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-settings' }
+          timeout: 15000
+      - assertNotVisible: { id: 'rail-scrim' }
+      # Back closes an open overlay rail before leaving the screen.
+      - tapOn: { id: 'rail-toggle' }
+      - assertVisible: { id: 'rail-scrim' }
+      - pressKey: back
+      - assertNotVisible: { id: 'rail-scrim' }
+      - assertVisible: { id: 'screen-settings' }
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- assertVisible: { id: 'screen-settings' }

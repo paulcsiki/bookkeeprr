@@ -71,7 +71,7 @@ it('connected → disconnect: confirm then disconnect flips to disconnected and 
   let cloudCalls = 0;
   let disconnectCalls = 0;
   server.use(
-    adminMe(),
+    await adminMe(),
     http.get('https://srv/api/settings/cloud', () => {
       cloudCalls += 1;
       return HttpResponse.json({ config: cloudCalls === 1 ? connectedConfig : disconnectedConfig });
@@ -83,7 +83,7 @@ it('connected → disconnect: confirm then disconnect flips to disconnected and 
   );
 
   await act(async () => {
-    renderScreen();
+    await renderScreen();
   });
 
   await waitFor(() => expect(screen.getByTestId('cloud-status')).toBeTruthy());
@@ -91,13 +91,13 @@ it('connected → disconnect: confirm then disconnect flips to disconnected and 
 
   // First tap → confirm; NO request yet.
   await act(async () => {
-    fireEvent.press(screen.getByTestId('cloud-disconnect'));
+    await fireEvent.press(screen.getByTestId('cloud-disconnect'));
   });
   expect(disconnectCalls).toBe(0);
 
   // Second tap → disconnect fires.
   await act(async () => {
-    fireEvent.press(screen.getByTestId('cloud-disconnect'));
+    await fireEvent.press(screen.getByTestId('cloud-disconnect'));
   });
   await waitFor(() => expect(disconnectCalls).toBe(1));
 
@@ -114,7 +114,7 @@ it('shows non-admin message for standard user', async () => {
     ),
   );
   await act(async () => {
-    renderScreen();
+    await renderScreen();
   });
   await waitFor(() =>
     expect(screen.getByText('Cloud connection requires an administrator account.')).toBeTruthy(),

@@ -32,29 +32,60 @@ import SeriesVolumes from '@/screens/library/SeriesVolumes';
 
 function offItem(o: Partial<OfflineItem> = {}): OfflineItem {
   return {
-    readableKey: 'page_file_42', readableKeys: ['page_file_42'], volumeCount: 1,
-    title: 'Berserk', seriesName: 'Berserk', contentType: 'manga', coverUrl: 'file:///c.img', hue: 12,
-    bytes: 1024, lastReadAt: 1, downloadedAt: 1, resolved: true, broken: false, seriesId: 7, ...o,
+    readableKey: 'page_file_42',
+    readableKeys: ['page_file_42'],
+    volumeCount: 1,
+    title: 'Berserk',
+    seriesName: 'Berserk',
+    contentType: 'manga',
+    coverUrl: 'file:///c.img',
+    hue: 12,
+    bytes: 1024,
+    lastReadAt: 1,
+    downloadedAt: 1,
+    resolved: true,
+    broken: false,
+    seriesId: 7,
+    ...o,
   } as OfflineItem;
 }
 function row(o: Partial<OfflineSeriesRow> = {}): OfflineSeriesRow {
   return {
-    readableKey: 'page_file_42', title: 'Berserk', coverUrl: 'file:///c.img',
-    contentType: 'manga', hue: 12, volumeCount: 1, seriesId: 7,
-    items: [offItem()], ...o,
+    readableKey: 'page_file_42',
+    title: 'Berserk',
+    coverUrl: 'file:///c.img',
+    contentType: 'manga',
+    hue: 12,
+    volumeCount: 1,
+    seriesId: 7,
+    items: [offItem()],
+    ...o,
   } as OfflineSeriesRow;
 }
 const phone = { isLandscape: false, isTablet: false, class: 'phone', numCols: 2 };
 const tablet = { isLandscape: true, isTablet: true, class: 'tablet-landscape', numCols: 6 };
-function setOnline(v: boolean) { useConnectivity.setState({ deviceOnline: v, serverReachable: v }); }
+function setOnline(v: boolean) {
+  useConnectivity.setState({ deviceOnline: v, serverReachable: v });
+}
 function renderVolumes() {
-  return render(<ThemeProvider><AuthProvider><SeriesVolumes /></AuthProvider></ThemeProvider>);
+  return render(
+    <ThemeProvider>
+      <AuthProvider>
+        <SeriesVolumes />
+      </AuthProvider>
+    </ThemeProvider>,
+  );
 }
 
 beforeEach(() => {
   mockNavigate.mockClear();
   useToasts.setState({ toasts: [] });
-  mockSeries.mockReturnValue({ isLoading: false, isError: true, data: undefined, refetch: jest.fn() });
+  mockSeries.mockReturnValue({
+    isLoading: false,
+    isError: true,
+    data: undefined,
+    refetch: jest.fn(),
+  });
   mockLibSeries.mockReturnValue([]);
   mockLayout.mockReturnValue(phone);
   setOnline(false);
@@ -62,16 +93,21 @@ beforeEach(() => {
 
 it('offline + series error + a downloaded volume: shows offline state and opens the Reader', async () => {
   mockLibSeries.mockReturnValue([row()]);
-  renderVolumes();
+  await renderVolumes();
   await waitFor(() => expect(screen.getByTestId('offline-section')).toBeTruthy());
   expect(screen.getByTestId('offline-vol-page_file_42')).toBeTruthy();
-  fireEvent.press(screen.getByTestId('offline-vol-page_file_42'));
-  expect(mockNavigate).toHaveBeenCalledWith('Reader', { fileId: '42' });
+  await fireEvent.press(screen.getByTestId('offline-vol-page_file_42'));
+  expect(mockNavigate).toHaveBeenCalledWith('Reader', {
+    fileId: '42',
+    coverUrl: 'file:///c.img',
+    title: 'Berserk',
+    contentType: 'manga',
+  });
 });
 
 it('offline + series error + nothing downloaded: OfflineSection with no volumes, not the err EmptyState', async () => {
   mockLibSeries.mockReturnValue([]);
-  renderVolumes();
+  await renderVolumes();
   await waitFor(() => expect(screen.getByTestId('offline-section')).toBeTruthy());
   expect(screen.queryByTestId('offline-vol-page_file_42')).toBeNull();
   expect(screen.queryByText('Try again')).toBeNull();
@@ -80,14 +116,14 @@ it('offline + series error + nothing downloaded: OfflineSection with no volumes,
 it('offline tablet (volumes-split): renders the offline state in the split', async () => {
   mockLayout.mockReturnValue(tablet);
   mockLibSeries.mockReturnValue([row()]);
-  renderVolumes();
+  await renderVolumes();
   await waitFor(() => expect(screen.getByTestId('offline-section')).toBeTruthy());
   expect(screen.getByTestId('offline-vol-page_file_42')).toBeTruthy();
 });
 
 it('online + series error: keeps the real err EmptyState (Try again)', async () => {
   setOnline(true);
-  renderVolumes();
+  await renderVolumes();
   await waitFor(() => expect(screen.getByText('Try again')).toBeTruthy());
   expect(screen.queryByTestId('offline-section')).toBeNull();
 });

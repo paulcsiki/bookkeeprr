@@ -37,6 +37,7 @@ import {
   __resetGoogleBooksForTests,
 } from '@/server/integrations/googlebooks/client';
 import { googleBooksApiKeySetting } from '@/server/db/settings/googlebooks';
+import { flaresolverrSetting } from '@/server/db/settings/flaresolverr';
 import { GET, type DiscoverResult } from '@/app/api/discover/search/route';
 
 let tmpDir: string;
@@ -78,6 +79,13 @@ beforeEach(async () => {
   // Default NU mock so light-novel / all-type searches never hit the live site;
   // individual tests override this with vi.spyOn as needed.
   vi.spyOn(nu, 'searchNovelUpdates').mockResolvedValue([]);
+  // NovelUpdates is only searched with FlareSolverr configured; most tests
+  // exercise NU, so configure it here (searchNovelUpdates itself is mocked).
+  await flaresolverrSetting.set({ url: 'http://flaresolverr.test:8191' });
+  // MangaDex (manga cross-link + fan-out) likewise defaults to no match.
+  vi.spyOn(mangadex, 'searchMangaByTitle').mockResolvedValue(null);
+  vi.spyOn(mangadex, 'searchMangaDex').mockResolvedValue([]);
+  vi.spyOn(mangadex, 'searchMangaTitles').mockResolvedValue([]);
   __resetGoogleBooksForTests();
   // Default Google Books to empty so ebook tests don't hit the live API.
   // Tests that need GB data override this.
@@ -145,7 +153,7 @@ describe('GET /api/discover/search — single type: manga', () => {
     ]);
     const res = await GET(req('q=chainsaw&contentType=manga'));
     expect(res.status).toBe(200);
-    const body = await res.json() as { results: DiscoverResult[]; tookMs: number };
+    const body = (await res.json()) as { results: DiscoverResult[]; tookMs: number };
     expect(body.results).toHaveLength(1);
     expect(body.results[0]!.contentType).toBe('manga');
     expect(body.results[0]!.sourceId).toBe('101663');
@@ -162,9 +170,23 @@ describe('GET /api/discover/search — single type: manga', () => {
     vi.spyOn(anilistCache, 'searchMangaCached').mockRejectedValue(new Error('AniList HTTP 429'));
     const res = await GET(req('q=chainsaw&contentType=manga'));
     expect(res.status).toBe(200);
-    const body = await res.json() as { results: DiscoverResult[]; errors: Record<string, string> };
+    const body = (await res.json()) as {
+      results: DiscoverResult[];
+      errors: Record<string, string>;
+    };
     expect(body.results).toHaveLength(0);
     expect(body.errors?.manga).toMatch(/429/);
+  });
+
+  it('redacts credentials from the legacy errors map', async () => {
+    vi.spyOn(anilistCache, 'searchMangaCached').mockRejectedValue(
+      new Error('fetch failed for https://x.example/api?api-key=SEKRIT&q=a'),
+    );
+    const res = await GET(req('q=chainsaw&contentType=manga'));
+    const text = await res.text();
+    expect(text).not.toContain('SEKRIT');
+    const body = JSON.parse(text) as { errors: Record<string, string> };
+    expect(body.errors.manga).toContain('[redacted]');
   });
 });
 
@@ -187,7 +209,7 @@ describe('GET /api/discover/search — manga + MyAnimeList', () => {
     const malSpy = vi.spyOn(malIndex, 'searchMangaMal');
 
     const res = await GET(req('q=chainsaw&contentType=manga'));
-    const body = await res.json() as { results: DiscoverResult[] };
+    const body = (await res.json()) as { results: DiscoverResult[] };
 
     expect(malSpy).not.toHaveBeenCalled();
     expect(body.results).toHaveLength(1);
@@ -229,7 +251,13 @@ describe('GET /api/discover/search — manga + MyAnimeList', () => {
         source: 'mal',
         malId: 200,
         title: 'MAL Only Series',
-        titles: { main: 'MAL Only Series', en: null, ja: null, synonyms: [], all: ['MAL Only Series'] },
+        titles: {
+          main: 'MAL Only Series',
+          en: null,
+          ja: null,
+          synonyms: [],
+          all: ['MAL Only Series'],
+        },
         coverUrl: null,
         status: 'finished',
         totalVolumes: 3,
@@ -240,7 +268,7 @@ describe('GET /api/discover/search — manga + MyAnimeList', () => {
     ]);
 
     const res = await GET(req('q=chainsaw&contentType=manga'));
-    const body = await res.json() as { results: DiscoverResult[] };
+    const body = (await res.json()) as { results: DiscoverResult[] };
 
     const linked = body.results.find((r) => r.sourceId === '1')!;
     expect(linked.source).toBe('anilist');
@@ -274,7 +302,10 @@ describe('GET /api/discover/search — manga + MyAnimeList', () => {
     vi.spyOn(malIndex, 'searchMangaMal').mockRejectedValue(new Error('MAL HTTP 500'));
 
     const res = await GET(req('q=chainsaw&contentType=manga'));
-    const body = await res.json() as { results: DiscoverResult[]; errors?: Record<string, string> };
+    const body = (await res.json()) as {
+      results: DiscoverResult[];
+      errors?: Record<string, string>;
+    };
 
     expect(body.results).toHaveLength(1);
     expect(body.results[0]!.sourceId).toBe('1');
@@ -365,9 +396,7 @@ describe('GET /api/discover/search — single type: light_novel (AniList + Novel
         startYear: 2019,
       },
     ]);
-    vi.spyOn(nu, 'searchNovelUpdates').mockRejectedValue(
-      new NovelUpdatesError('blocked', '403'),
-    );
+    vi.spyOn(nu, 'searchNovelUpdates').mockRejectedValue(new NovelUpdatesError('blocked', '403'));
     const res = await GET(req('q=novel&contentType=light_novel'));
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
@@ -434,7 +463,9 @@ describe('GET /api/discover/search — contentType=all merges NU into light nove
   it('records the NU error under "novelupdates" when NU fails in the fan-out', async () => {
     vi.spyOn(anilistCache, 'searchMangaCached').mockResolvedValue([]);
     vi.spyOn(anilistCache, 'searchNovelCached').mockResolvedValue([]);
-    vi.spyOn(nu, 'searchNovelUpdates').mockRejectedValue(new NovelUpdatesError('rate-limited', '429'));
+    vi.spyOn(nu, 'searchNovelUpdates').mockRejectedValue(
+      new NovelUpdatesError('rate-limited', '429'),
+    );
     __setOpenLibraryFetcherForTests(async () => ({
       ok: true,
       status: 200,
@@ -471,7 +502,7 @@ describe('GET /api/discover/search — single type: ebook', () => {
     }));
     const res = await GET(req('q=hail+mary&contentType=ebook'));
     expect(res.status).toBe(200);
-    const body = await res.json() as { results: DiscoverResult[] };
+    const body = (await res.json()) as { results: DiscoverResult[] };
     expect(body.results).toHaveLength(1);
     expect(body.results[0]!.contentType).toBe('ebook');
     expect(body.results[0]!.title).toBe('Project Hail Mary');
@@ -510,7 +541,10 @@ describe('GET /api/discover/search — single type: ebook', () => {
     }));
     const res = await GET(req('q=hail+mary&contentType=ebook'));
     expect(res.status).toBe(200);
-    const body = await res.json() as { results: DiscoverResult[]; errors?: Record<string, string> };
+    const body = (await res.json()) as {
+      results: DiscoverResult[];
+      errors?: Record<string, string>;
+    };
     // GB result surfaces even though OL failed
     expect(body.results.length).toBeGreaterThan(0);
     const gb = body.results.find((r) => r.source === 'googlebooks');
@@ -533,7 +567,10 @@ describe('GET /api/discover/search — single type: ebook', () => {
     }));
     const res = await GET(req('q=hail+mary&contentType=ebook'));
     expect(res.status).toBe(200);
-    const body = await res.json() as { results: DiscoverResult[]; errors?: Record<string, string> };
+    const body = (await res.json()) as {
+      results: DiscoverResult[];
+      errors?: Record<string, string>;
+    };
     expect(body.results).toHaveLength(0);
     // Errors captured for both providers
     expect(body.errors).toBeDefined();
@@ -580,9 +617,11 @@ describe('GET /api/discover/search — single type: ebook', () => {
     }));
     const res = await GET(req('q=hail+mary&contentType=ebook'));
     expect(res.status).toBe(200);
-    const body = await res.json() as { results: DiscoverResult[] };
+    const body = (await res.json()) as { results: DiscoverResult[] };
     // Same title → deduplicated to 1 result
-    const hailMary = body.results.filter((r) => r.contentType === 'ebook' && r.title === 'Project Hail Mary');
+    const hailMary = body.results.filter(
+      (r) => r.contentType === 'ebook' && r.title === 'Project Hail Mary',
+    );
     expect(hailMary).toHaveLength(1);
     // OL wins when both present (higher fidelity source)
     expect(hailMary[0]!.source).toBe('openlibrary');
@@ -645,7 +684,7 @@ describe('GET /api/discover/search — single type: ebook', () => {
     }));
     const res = await GET(req('q=book&contentType=ebook'));
     expect(res.status).toBe(200);
-    const body = await res.json() as { results: DiscoverResult[] };
+    const body = (await res.json()) as { results: DiscoverResult[] };
     const titles = body.results.map((r) => r.title);
     expect(titles).toContain('OL Only Book');
     expect(titles).toContain('GB Only Book');
@@ -695,7 +734,11 @@ describe('GET /api/discover/search — contentType=all', () => {
 
     const res = await GET(req('q=test&contentType=all'));
     expect(res.status).toBe(200);
-    const body = await res.json() as { results: DiscoverResult[]; tookMs: number; errors?: Record<string, string> };
+    const body = (await res.json()) as {
+      results: DiscoverResult[];
+      tookMs: number;
+      errors?: Record<string, string>;
+    };
     // At least manga and ebook results present
     const sources = body.results.map((r) => r.contentType);
     expect(sources).toContain('manga');
@@ -720,7 +763,10 @@ describe('GET /api/discover/search — contentType=all', () => {
 
     const res = await GET(req('q=test&contentType=all'));
     expect(res.status).toBe(200);
-    const body = await res.json() as { results: DiscoverResult[]; errors?: Record<string, string> };
+    const body = (await res.json()) as {
+      results: DiscoverResult[];
+      errors?: Record<string, string>;
+    };
     expect(body.errors?.['anilist-manga']).toMatch(/anilist down/);
   });
 
@@ -741,7 +787,10 @@ describe('GET /api/discover/search — contentType=all', () => {
 
     const res = await GET(req('q=test&contentType=all'));
     expect(res.status).toBe(200);
-    const body = await res.json() as { results: DiscoverResult[]; errors?: Record<string, string> };
+    const body = (await res.json()) as {
+      results: DiscoverResult[];
+      errors?: Record<string, string>;
+    };
     expect(body.results).toHaveLength(0);
     // errors should be present for the failing providers
     expect(body.errors).toBeDefined();
@@ -757,10 +806,16 @@ describe('GET /api/discover/search — provider gating', () => {
     await searchProvidersSetting.set({ ...DEFAULT_SEARCH_PROVIDERS, novelupdates: false });
     const aniNovel = vi.spyOn(anilistCache, 'searchNovelCached').mockResolvedValue([]);
     vi.spyOn(anilistCache, 'searchMangaCached').mockResolvedValue([]);
-    const nuSpy = vi.spyOn(nu, 'searchNovelUpdates').mockResolvedValue([
-      { slug: 'solo-leveling', title: 'Solo Leveling', coverUrl: null, year: 2016 },
-    ]);
-    __setOpenLibraryFetcherForTests(async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ numFound: 0, docs: [] }) }));
+    const nuSpy = vi
+      .spyOn(nu, 'searchNovelUpdates')
+      .mockResolvedValue([
+        { slug: 'solo-leveling', title: 'Solo Leveling', coverUrl: null, year: 2016 },
+      ]);
+    __setOpenLibraryFetcherForTests(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ numFound: 0, docs: [] }),
+    }));
     __setAudnexFetcherForTests(async () => ({ ok: true, status: 200, text: async () => '[]' }));
     await comicVineApiKeySetting.set('');
 
@@ -774,11 +829,22 @@ describe('GET /api/discover/search — provider gating', () => {
   it('novelupdates off (single-type light_novel): NU not called, AniList still runs', async () => {
     await searchProvidersSetting.set({ ...DEFAULT_SEARCH_PROVIDERS, novelupdates: false });
     const aniNovel = vi.spyOn(anilistCache, 'searchNovelCached').mockResolvedValue([
-      { anilistId: 5, titleEnglish: 'AniList Novel', titleRomaji: null, titleNative: null, coverUrl: null, status: 'releasing', format: 'NOVEL', startYear: 2019 },
+      {
+        anilistId: 5,
+        titleEnglish: 'AniList Novel',
+        titleRomaji: null,
+        titleNative: null,
+        coverUrl: null,
+        status: 'releasing',
+        format: 'NOVEL',
+        startYear: 2019,
+      },
     ]);
-    const nuSpy = vi.spyOn(nu, 'searchNovelUpdates').mockResolvedValue([
-      { slug: 'solo-leveling', title: 'Solo Leveling', coverUrl: null, year: 2016 },
-    ]);
+    const nuSpy = vi
+      .spyOn(nu, 'searchNovelUpdates')
+      .mockResolvedValue([
+        { slug: 'solo-leveling', title: 'Solo Leveling', coverUrl: null, year: 2016 },
+      ]);
     const res = await GET(req('q=novel&contentType=light_novel'));
     const body = (await res.json()) as { results: DiscoverResult[] };
     expect(nuSpy).not.toHaveBeenCalled();
@@ -792,7 +858,11 @@ describe('GET /api/discover/search — provider gating', () => {
     const mangaSpy = vi.spyOn(anilistCache, 'searchMangaCached').mockResolvedValue([]);
     const novelSpy = vi.spyOn(anilistCache, 'searchNovelCached').mockResolvedValue([]);
     vi.spyOn(nu, 'searchNovelUpdates').mockResolvedValue([]);
-    __setOpenLibraryFetcherForTests(async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ numFound: 0, docs: [] }) }));
+    __setOpenLibraryFetcherForTests(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ numFound: 0, docs: [] }),
+    }));
     __setAudnexFetcherForTests(async () => ({ ok: true, status: 200, text: async () => '[]' }));
     await comicVineApiKeySetting.set('');
 
@@ -807,7 +877,18 @@ describe('GET /api/discover/search — provider gating', () => {
     await malClientIdSetting.set('cid');
     const mangaSpy = vi.spyOn(anilistCache, 'searchMangaCached').mockResolvedValue([]);
     vi.spyOn(malIndex, 'searchMangaMal').mockResolvedValue([
-      { source: 'mal', malId: 200, title: 'MAL Only', titles: { main: 'MAL Only', en: null, ja: null, synonyms: [], all: ['MAL Only'] }, coverUrl: null, status: 'finished', totalVolumes: 3, totalChapters: null, year: 2010, mediaType: 'manga' },
+      {
+        source: 'mal',
+        malId: 200,
+        title: 'MAL Only',
+        titles: { main: 'MAL Only', en: null, ja: null, synonyms: [], all: ['MAL Only'] },
+        coverUrl: null,
+        status: 'finished',
+        totalVolumes: 3,
+        totalChapters: null,
+        year: 2010,
+        mediaType: 'manga',
+      },
     ]);
 
     const res = await GET(req('q=mal&contentType=manga'));
@@ -822,7 +903,16 @@ describe('GET /api/discover/search — provider gating', () => {
     await searchProvidersSetting.set({ ...DEFAULT_SEARCH_PROVIDERS, mal: false });
     await malClientIdSetting.set('cid'); // configured, but the toggle wins
     vi.spyOn(anilistCache, 'searchMangaCached').mockResolvedValue([
-      { anilistId: 1, titleEnglish: 'Chainsaw Man', titleRomaji: 'Chainsaw Man', titleNative: null, coverUrl: null, status: 'releasing', format: 'MANGA', startYear: 2018 },
+      {
+        anilistId: 1,
+        titleEnglish: 'Chainsaw Man',
+        titleRomaji: 'Chainsaw Man',
+        titleNative: null,
+        coverUrl: null,
+        status: 'releasing',
+        format: 'MANGA',
+        startYear: 2018,
+      },
     ]);
     vi.spyOn(mangadex, 'searchMangaByTitle').mockResolvedValue(null);
     const malSpy = vi.spyOn(malIndex, 'searchMangaMal');
@@ -838,7 +928,16 @@ describe('GET /api/discover/search — provider gating', () => {
     await searchProvidersSetting.set({ ...DEFAULT_SEARCH_PROVIDERS, mangadex: false });
     await malClientIdSetting.set('');
     vi.spyOn(anilistCache, 'searchMangaCached').mockResolvedValue([
-      { anilistId: 1, titleEnglish: 'Chainsaw Man', titleRomaji: 'Chainsaw Man', titleNative: null, coverUrl: null, status: 'releasing', format: 'MANGA', startYear: 2018 },
+      {
+        anilistId: 1,
+        titleEnglish: 'Chainsaw Man',
+        titleRomaji: 'Chainsaw Man',
+        titleNative: null,
+        coverUrl: null,
+        status: 'releasing',
+        format: 'MANGA',
+        startYear: 2018,
+      },
     ]);
     const byTitle = vi.spyOn(mangadex, 'searchMangaByTitle').mockResolvedValue(null);
     const titles = vi.spyOn(mangadex, 'searchMangaTitles').mockResolvedValue([]);
@@ -853,7 +952,12 @@ describe('GET /api/discover/search — provider gating', () => {
   it('comicvine off: ComicVine search is not called even when configured', async () => {
     await searchProvidersSetting.set({ ...DEFAULT_SEARCH_PROVIDERS, comicvine: false });
     await comicVineApiKeySetting.set('cv-key');
-    const cvFetch = vi.fn(async () => ({ ok: true, status: 200, headers: {}, text: async () => JSON.stringify({ results: [] }) }));
+    const cvFetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: {},
+      text: async () => JSON.stringify({ results: [] }),
+    }));
     __setComicVineFetcherForTests(cvFetch);
 
     const res = await GET(req('q=batman&contentType=comic'));
@@ -864,7 +968,11 @@ describe('GET /api/discover/search — provider gating', () => {
 
   it('openlibrary off: ebook search is not called', async () => {
     await searchProvidersSetting.set({ ...DEFAULT_SEARCH_PROVIDERS, openlibrary: false });
-    const olFetch = vi.fn(async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ numFound: 0, docs: [] }) }));
+    const olFetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ numFound: 0, docs: [] }),
+    }));
     __setOpenLibraryFetcherForTests(olFetch);
 
     const res = await GET(req('q=book&contentType=ebook'));
@@ -918,5 +1026,193 @@ describe('GET /api/discover/search — provider gating', () => {
     expect(body.results).toHaveLength(0);
     expect(novelSpy).not.toHaveBeenCalled();
     expect(nuSpy).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// providerErrors: every failed provider is named, other results are kept
+// ---------------------------------------------------------------------------
+
+type ProviderErrors = { provider: string; contentType: string | null; message: string }[];
+
+const anilistMangaHit = {
+  anilistId: 1,
+  titleEnglish: 'Chainsaw Man',
+  titleRomaji: 'Chainsaw Man',
+  titleNative: null,
+  coverUrl: null,
+  status: 'releasing' as const,
+  format: 'MANGA',
+  startYear: 2018,
+};
+
+describe('GET /api/discover/search - providerErrors', () => {
+  it('is an empty list when nothing fails', async () => {
+    vi.spyOn(anilistCache, 'searchMangaCached').mockResolvedValue([anilistMangaHit]);
+    vi.spyOn(mangadex, 'searchMangaByTitle').mockResolvedValue(null);
+    const body = (await (await GET(req('q=chainsaw&contentType=manga'))).json()) as {
+      providerErrors: ProviderErrors;
+    };
+    expect(body.providerErrors).toEqual([]);
+  });
+
+  it('names AniList when the manga search fails', async () => {
+    vi.spyOn(anilistCache, 'searchMangaCached').mockRejectedValue(new Error('AniList HTTP 429'));
+    const body = (await (await GET(req('q=chainsaw&contentType=manga'))).json()) as {
+      providerErrors: ProviderErrors;
+    };
+    expect(body.providerErrors).toEqual([
+      { provider: 'anilist', contentType: 'manga', message: 'AniList HTTP 429' },
+    ]);
+  });
+
+  it('names MyAnimeList when it fails and keeps the AniList results', async () => {
+    await malClientIdSetting.set('cid');
+    vi.spyOn(anilistCache, 'searchMangaCached').mockResolvedValue([anilistMangaHit]);
+    vi.spyOn(mangadex, 'searchMangaByTitle').mockResolvedValue(null);
+    vi.spyOn(malIndex, 'searchMangaMal').mockRejectedValue(new Error('MAL HTTP 500'));
+    const body = (await (await GET(req('q=chainsaw&contentType=manga'))).json()) as {
+      results: DiscoverResult[];
+      providerErrors: ProviderErrors;
+    };
+    expect(body.results).toHaveLength(1);
+    expect(body.providerErrors).toEqual([
+      { provider: 'mal', contentType: 'manga', message: 'MAL HTTP 500' },
+    ]);
+  });
+
+  it('names NovelUpdates when it fails and keeps the AniList novels', async () => {
+    vi.spyOn(anilistCache, 'searchNovelCached').mockResolvedValue([
+      { ...anilistMangaHit, anilistId: 5, titleEnglish: 'A Novel', format: 'NOVEL' },
+    ]);
+    vi.spyOn(nu, 'searchNovelUpdates').mockRejectedValue(new NovelUpdatesError('blocked', '403'));
+    const body = (await (await GET(req('q=novel&contentType=light_novel'))).json()) as {
+      results: DiscoverResult[];
+      providerErrors: ProviderErrors;
+    };
+    expect(body.results).toHaveLength(1);
+    expect(body.providerErrors.map((e) => [e.provider, e.contentType])).toEqual([
+      ['novelupdates', 'light_novel'],
+    ]);
+  });
+
+  it('names Audnex and keeps the iTunes audiobooks', async () => {
+    __setAudnexFetcherForTests(async () => ({ ok: false, status: 503, text: async () => '' }));
+    __setITunesFetcherForTests(async () => ({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          results: [
+            {
+              collectionId: 9,
+              collectionName: 'Greenlights',
+              artistName: 'Matthew McConaughey',
+              releaseDate: '2020-10-20T07:00:00Z',
+              artworkUrl100: 'https://is1.mzstatic.com/x/100x100bb.jpg',
+            },
+          ],
+        }),
+    }));
+    const body = (await (await GET(req('q=greenlights&contentType=audiobook'))).json()) as {
+      results: DiscoverResult[];
+      providerErrors: ProviderErrors;
+    };
+    expect(body.results.map((r) => r.source)).toEqual(['itunes']);
+    expect(body.providerErrors.map((e) => [e.provider, e.contentType])).toEqual([
+      ['audnex', 'audiobook'],
+    ]);
+  });
+
+  it('names iTunes when it fails and keeps Audnex audiobooks', async () => {
+    __setAudnexFetcherForTests(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify([]),
+    }));
+    __setITunesFetcherForTests(async () => ({ ok: false, status: 500, text: async () => '' }));
+    const body = (await (await GET(req('q=x&contentType=audiobook'))).json()) as {
+      providerErrors: ProviderErrors;
+    };
+    expect(body.providerErrors.map((e) => e.provider)).toEqual(['itunes']);
+  });
+
+  it('lists each failure in the all-types fan-out with its content type', async () => {
+    vi.spyOn(anilistCache, 'searchMangaCached').mockRejectedValue(new Error('anilist down'));
+    vi.spyOn(anilistCache, 'searchNovelCached').mockResolvedValue([]);
+    __setOpenLibraryFetcherForTests(async () => ({ ok: false, status: 503, text: async () => '' }));
+    __setAudnexFetcherForTests(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify([]),
+    }));
+    await comicVineApiKeySetting.set('');
+    const body = (await (await GET(req('q=test&contentType=all'))).json()) as {
+      providerErrors: ProviderErrors;
+    };
+    const pairs = body.providerErrors.map((e) => `${e.provider}:${e.contentType}`).sort();
+    expect(pairs).toEqual(['anilist:manga', 'openlibrary:ebook']);
+  });
+
+  it('redacts API keys that a provider echoes in its error message', async () => {
+    vi.spyOn(anilistCache, 'searchMangaCached').mockRejectedValue(
+      new Error('fetch failed for https://x.test/api?api_key=SECRET123&q=a&key=OTHER'),
+    );
+    const body = (await (await GET(req('q=a&contentType=manga'))).json()) as {
+      providerErrors: ProviderErrors;
+    };
+    const msg = body.providerErrors[0]!.message;
+    expect(msg).not.toContain('SECRET123');
+    expect(msg).not.toContain('OTHER');
+  });
+
+  it('honours contentType: an ebook search never reaches the manga providers', async () => {
+    const mangaSpy = vi.spyOn(anilistCache, 'searchMangaCached');
+    const novelSpy = vi.spyOn(anilistCache, 'searchNovelCached');
+    __setOpenLibraryFetcherForTests(async () => ({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({ numFound: 1, docs: [{ key: '/works/OL1W', title: 'Dune' }] }),
+    }));
+    const body = (await (await GET(req('q=dune&contentType=ebook'))).json()) as {
+      results: DiscoverResult[];
+    };
+    expect(body.results.map((r) => r.contentType)).toEqual(['ebook']);
+    expect(mangaSpy).not.toHaveBeenCalled();
+    expect(novelSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('GET /api/discover/search - providers that are not set up', () => {
+  it('skips NovelUpdates without FlareSolverr and reports it as not configured', async () => {
+    await flaresolverrSetting.set({ url: '' });
+    const spy = vi.spyOn(nu, 'searchNovelUpdates').mockResolvedValue([]);
+    vi.spyOn(anilistCache, 'searchNovelCached').mockResolvedValue([]);
+    const res = await GET(req('q=solo&contentType=light_novel'));
+    const body = (await res.json()) as {
+      providerErrors: Array<{ provider: string }>;
+      notConfigured: Array<{ provider: string; settingsPath: string }>;
+    };
+    expect(spy).not.toHaveBeenCalled();
+    expect(body.providerErrors).toEqual([]);
+    expect(body.notConfigured).toEqual([
+      {
+        provider: 'novelupdates',
+        contentType: 'light_novel',
+        settingsPath: '/settings/flaresolverr',
+      },
+    ]);
+  });
+
+  it('reports a ComicVine without key as not configured, not as an outage', async () => {
+    await comicVineApiKeySetting.set('');
+    const res = await GET(req('q=saga&contentType=comic'));
+    const body = (await res.json()) as {
+      providerErrors: unknown[];
+      notConfigured: Array<{ provider: string }>;
+    };
+    expect(body.providerErrors).toEqual([]);
+    expect(body.notConfigured.map((n) => n.provider)).toEqual(['comicvine']);
   });
 });

@@ -11,9 +11,18 @@ env:
 - launchApp: { clearState: true }
 - runFlow: { file: ../onboarding/connected.yaml }
 - tapOn: { id: 'btn-go-library' }
-- tapOn: { text: 'Settings' }
+- tapOn: { id: 'tab-settings' }
 - scrollUntilVisible:
     element: { id: 'row-updates' }
     centerElement: true
 - tapOn: { id: 'row-updates' }
 - assertVisible: { id: 'screen-updates' }
+# The status card, and the settings that save as you change them.
+- assertVisible: { id: 'updates-check-now' }
+- assertVisible: { id: 'updates-frequency-daily' }
+- tapOn: { id: 'updates-frequency-weekly' }
+# The deployment card sits below the fold: scroll to it first.
+- scrollUntilVisible:
+    element: { id: 'updates-deployment-docker' }
+    centerElement: true
+- assertVisible: { id: 'updates-deployment-docker' }

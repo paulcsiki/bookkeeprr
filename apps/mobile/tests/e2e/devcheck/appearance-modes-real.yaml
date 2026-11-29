@@ -1,0 +1,31 @@
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn: { id: 'btn-update-dismiss', optional: true }
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil: { visible: { id: 'screen-settings' }, timeout: 10000 }
+# Android: switching the in-app mode must not recreate the activity (navigation survives).
+- scrollUntilVisible: { element: { id: 'row-appearance' }, centerElement: true }
+- tapOn: { id: 'row-appearance' }
+- extendedWaitUntil: { visible: { id: 'screen-appearance' }, timeout: 10000 }
+- tapOn: { id: 'mode-light' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- assertVisible: { id: 'screen-appearance' }
+- takeScreenshot: mode-1-light
+- tapOn: { id: 'mode-dark' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- assertVisible: { id: 'screen-appearance' }
+- takeScreenshot: mode-2-dark
+- tapOn: { id: 'mode-system' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- assertVisible: { id: 'screen-appearance' }
+- takeScreenshot: mode-3-system
+- tapOn: { id: 'mode-light' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- assertVisible: { id: 'screen-appearance' }
+- tapOn: { id: 'mode-system' }
+- assertVisible: { id: 'screen-appearance' }

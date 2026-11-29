@@ -15,7 +15,7 @@ import { getDb } from '@/server/db/client';
 import { libraryFiles } from '@/server/db/schema';
 import { expectShape } from '../../helpers/assert-spec';
 import { MessageResponse } from '@/server/openapi/schemas/common';
-import { JobEnqueuedResponse } from '@/server/openapi/schemas/jobs';
+import { JobConflictResponse, JobEnqueuedResponse } from '@/server/openapi/schemas/jobs';
 import { LibraryRenamePreviewResponse } from '@/server/openapi/schemas/library';
 
 let h: SeedHandle;
@@ -117,6 +117,19 @@ describe('POST /api/library/rename-all', () => {
     expect(after).toHaveLength(1);
     expect(after[0]!.id).toBe(body.jobId);
     expect(after[0]!.status).toBe('pending');
+  });
+
+  it('409 with the existing job id while a rename-all is already pending', async () => {
+    const cookie = await adminCookie();
+    const first = await POST(req(cookie));
+    const { jobId } = (await first.json()) as { jobId: number };
+
+    const second = await POST(req(cookie));
+    expect(second.status).toBe(409);
+    await expectShape(JobConflictResponse, second, 'POST /api/library/rename-all');
+    const body = (await second.json()) as { existingJobId: number };
+    expect(body.existingJobId).toBe(jobId);
+    expect(await listJobsByKind('library_rename_all')).toHaveLength(1);
   });
 });
 

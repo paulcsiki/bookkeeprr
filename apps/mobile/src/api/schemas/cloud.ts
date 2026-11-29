@@ -15,7 +15,10 @@ export type CloudSettings = z.infer<typeof CloudSettings>;
 export const CloudSettingsResponse = z.object({ config: CloudSettings });
 export type CloudSettingsResponse = z.infer<typeof CloudSettingsResponse>;
 
-export const CloudDisconnectResponse = z.object({ devicesRemoved: z.number(), config: CloudSettings });
+export const CloudDisconnectResponse = z.object({
+  devicesRemoved: z.number(),
+  config: CloudSettings,
+});
 export type CloudDisconnectResponse = z.infer<typeof CloudDisconnectResponse>;
 
 export const CloudTerms = z.object({

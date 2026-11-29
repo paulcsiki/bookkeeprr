@@ -1,26 +1,21 @@
 import { useEffect } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { NavigationContainer, useNavigationContainerRef } from '@react-navigation/native';
 import type { LinkingOptions } from '@react-navigation/native';
 import type { RootStackParamList } from './types';
 import { OnboardingStack } from './OnboardingStack';
-import { AppTabs } from './AppTabs';
 import { useAuth } from '@/auth/AuthContext';
-import { useTokens } from '@/theme/ThemeProvider';
-import { useLayout } from '@/responsive/useLayout';
-import { TabletAppShell } from '@/components/TabletAppShell';
+import { useTheme, useTokens } from '@/theme/ThemeProvider';
+import { navTheme } from './navTheme';
+import { AppShell } from '@/components/TabletAppShell';
 import { InAppBanner } from '@/push/InAppBanner';
+import { RenamePromptHost } from '@/features/library/RenamePromptHost';
+import { SideInsetsRoot } from '@/components/SideInsets';
 import { ErrorBoundary } from '@/lib/ErrorBoundary';
+import SearchScreen from '@/features/search/SearchScreen';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
-
-// Selects the App screen body based on viewport class. Lives below the
-// NavigationContainer so navigation hooks have a navigator parent.
-function AppShell() {
-  const layout = useLayout();
-  return layout.isTablet ? <TabletAppShell /> : <AppTabs />;
-}
 
 const linking: LinkingOptions<RootStackParamList> = {
   prefixes: ['bookkeeprr://'],
@@ -46,10 +41,12 @@ const linking: LinkingOptions<RootStackParamList> = {
 export function RootNavigator() {
   const { state } = useAuth();
   const t = useTokens();
+  const { scheme } = useTheme();
   const navRef = useNavigationContainerRef<RootStackParamList>();
 
-  // When the session ends — a manual sign-out, or a 401/403 that clears the
-  // stored creds via onAuthFail → signOut — bounce back to onboarding.
+  // When the session ends - a manual sign-out, or a 401 that clears the stored
+  // creds via onAuthFail -> signOut - bounce back to onboarding. A 403 is a
+  // permission error and never signs out.
   // `initialRouteName` only applies on mount, so without this the app would
   // sit on a now-unauthenticated App screen with every query disabled — i.e.
   // Library spinning forever, never reaching the login flow.
@@ -63,18 +60,37 @@ export function RootNavigator() {
   const initialRoute = state.status === 'authenticated' ? 'App' : 'Onboarding';
   return (
     <ErrorBoundary>
-      <NavigationContainer ref={navRef} linking={linking}>
+      <NavigationContainer ref={navRef} linking={linking} theme={navTheme(scheme, t)}>
         <View style={{ flex: 1 }}>
           {/* contentStyle: keep the native card themed so transitions never
               reveal the system default (white in light mode) behind screens. */}
-          <Stack.Navigator
-            screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.bg } }}
-            initialRouteName={initialRoute}
-          >
-            <Stack.Screen name="Onboarding" component={OnboardingStack} />
-            <Stack.Screen name="App" component={AppShell} />
-          </Stack.Navigator>
+          <SideInsetsRoot>
+            <Stack.Navigator
+              screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.bg } }}
+              initialRouteName={initialRoute}
+            >
+              <Stack.Screen name="Onboarding" component={OnboardingStack} />
+              <Stack.Screen name="App" component={AppShell} />
+              {/* Global search. iOS: a transparent modal so the glass backdrop
+                blurs the screen it was opened from. Android: the M3 search
+                view, an opaque screen that fades in. */}
+              <Stack.Screen
+                name="Search"
+                component={SearchScreen}
+                options={
+                  Platform.OS === 'ios'
+                    ? {
+                        presentation: 'transparentModal',
+                        animation: 'fade',
+                        contentStyle: { backgroundColor: 'transparent' },
+                      }
+                    : { animation: 'fade' }
+                }
+              />
+            </Stack.Navigator>
+          </SideInsetsRoot>
           <InAppBanner />
+          <RenamePromptHost />
         </View>
       </NavigationContainer>
     </ErrorBoundary>

@@ -1,16 +1,23 @@
 import { NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
 import { getDb } from '@/server/db/client';
-import { libraryFiles, volumes, chapters } from '@/server/db/schema';
+import { ownedChapterNumbers } from '@/server/db/chapter-ownership';
+import { libraryFiles, volumes } from '@/server/db/schema';
 import { getSeries } from '@/server/db/series';
 import { getQualityProfile } from '@/server/db/quality-profiles';
-import { listEnabledIndexers, parseIndexerConfig, type IndexerConfig } from '@/server/db/indexers';
+import {
+  listEnabledIndexers,
+  isSearchExcludedIndexer,
+  parseIndexerConfig,
+  type IndexerConfig,
+} from '@/server/db/indexers';
 import {
   searchIndexer,
   buildIndexerInfoUrl,
   type IndexerResult,
   type IndexerKind,
 } from '@/server/integrations/indexers';
+import { siblingBookTitles } from '@/server/matcher/sibling-titles';
 import { parseReleaseTitle, refineForSeries, type ParsedRelease } from '@/server/parser/release';
 import { matchRelease, type MatchResult } from '@/server/matcher';
 import { upsertReleaseByGuid, findReleaseByIndexerGuid } from '@/server/db/releases';
@@ -19,6 +26,8 @@ import { buildQueries } from '@/server/jobs/kinds/indexer-poll';
 import { logger } from '@/server/logger';
 import { scoringWeightsSetting, adultFilterSetting } from '@/server/db/settings/matcher';
 import { InteractiveSearchBody } from '@/server/openapi/schemas/search';
+import { offeredResultCaller, rememberOfferedResult } from '@/server/search/offered-results';
+import { authenticateForGate } from '@/server/auth/require-admin';
 
 type Ownership = 'none' | 'in-library' | 'downloading';
 
@@ -95,6 +104,10 @@ export async function POST(req: Request): Promise<Response> {
     return NextResponse.json({ error: parsedBody.error.message }, { status: 400 });
   }
 
+  // Offered results are remembered for whoever searched (see offered-results.ts).
+  const auth = await authenticateForGate(req);
+  const caller = auth.kind === 'authenticated' ? offeredResultCaller(auth.actor) : null;
+
   const series = await getSeries(parsedBody.data.seriesId);
   if (!series) {
     return NextResponse.json({ error: 'series not found' }, { status: 404 });
@@ -116,12 +129,7 @@ export async function POST(req: Request): Promise<Response> {
       .where(eq(libraryFiles.seriesId, series.id));
     rows.forEach((r) => ownedVolumes.add(r.number));
   } else {
-    const rows = await getDb()
-      .select({ numberSort: chapters.numberSort })
-      .from(libraryFiles)
-      .innerJoin(chapters, eq(libraryFiles.chapterId, chapters.id))
-      .where(eq(libraryFiles.seriesId, series.id));
-    rows.forEach((r) => ownedChapters.add(r.numberSort));
+    (await ownedChapterNumbers(series)).forEach((n) => ownedChapters.add(n));
   }
 
   const [weights, adultFilter] = await Promise.all([
@@ -129,11 +137,18 @@ export async function POST(req: Request): Promise<Response> {
     adultFilterSetting.get(),
   ]);
 
-  const indexers = await listEnabledIndexers();
-  const errors: { indexerId: number; message: string }[] = [];
+  // MAM stays in (interactive search is its only path); the Manual and Suwayomi
+  // rows are never searched by query.
+  const indexers = (await listEnabledIndexers()).filter((i) => !isSearchExcludedIndexer(i.kind));
+  const errors: { indexerId: number; indexerName: string; message: string }[] = [];
+  // Names of the indexers actually queried (those covering the content type).
+  const searchedIndexers: string[] = [];
   const results: InteractiveSearchResult[] = [];
   const upsertedReleaseIds = new Map<string, number>(); // guid → releaseId
+  // Indexers actually queried, and those whose every query failed.
+  let failedIndexers = 0;
 
+  const siblingTitles = await siblingBookTitles(series.id);
   for (const idx of indexers) {
     const kind = idx.kind as IndexerKind;
     const cfg = parseCfg(idx.configJson, kind);
@@ -153,25 +168,57 @@ export async function POST(req: Request): Promise<Response> {
     if (queries.length === 0) continue;
 
     const itemsByGuid = new Map<string, IndexerResult>();
+    let answered = false;
     for (const q of queries) {
       try {
         const found = await searchIndexer(idx, cfg, { q, category });
+        answered = true;
         for (const it of found) if (!itemsByGuid.has(it.guid)) itemsByGuid.set(it.guid, it);
       } catch (err) {
         const message = (err as Error).message;
         log.warn({ indexerId: idx.id, q, err: message }, 'indexer error');
-        errors.push({ indexerId: idx.id, message });
+        errors.push({ indexerId: idx.id, indexerName: idx.name, message });
       }
     }
+    searchedIndexers.push(idx.name);
+    if (!answered) failedIndexers++;
 
     for (const item of itemsByGuid.values()) {
-      const parsed = refineForSeries(parseReleaseTitle(item.title), { granularity: series.granularity, totalVolumes: series.totalVolumes });
+      const parsed = refineForSeries(parseReleaseTitle(item.title), series);
       const existing = await findReleaseByIndexerGuid(idx.id, item.guid);
       const matchResult = matchRelease(
-        { parsed, series, profile, raw: item, rejectedAt: existing?.rejectedAt ?? null },
+        {
+          parsed,
+          series,
+          profile,
+          raw: item,
+          rejectedAt: existing?.rejectedAt ?? null,
+          siblingTitles,
+        },
         { weights, adultFilter },
       );
       const ownership = computeOwnership(parsed, series.granularity, ownedVolumes, ownedChapters);
+      // Lets this caller grab this result into this series even though it may
+      // not match, filed as shown here (see grab).
+      if (caller !== null) {
+        rememberOfferedResult(caller, {
+          seriesId: series.id,
+          indexerId: idx.id,
+          guid: item.guid,
+          title: item.title,
+          link: item.link,
+          sizeBytes: item.sizeBytes,
+          seeders: item.seeders,
+          leechers: item.leechers,
+          publishedAt: item.pubDate,
+          targetKind: parsed.targetKind,
+          targetLow: parsed.targetLow,
+          targetHigh: parsed.targetHigh,
+          group: parsed.group,
+          language: parsed.language,
+          score: matchResult.matches ? matchResult.score : null,
+        });
+      }
 
       let releaseId: number | null = null;
       if (matchResult.matches) {
@@ -237,9 +284,17 @@ export async function POST(req: Request): Promise<Response> {
     }
   }
 
-  // 502 only when every indexer failed AND no items collected (and there were enabled indexers)
-  if (errors.length === indexers.length && results.length === 0 && indexers.length > 0) {
-    return NextResponse.json({ error: 'all indexers failed', errors }, { status: 502 });
+  // 502 only when every indexer that was searched failed all its queries and
+  // nothing came back. Indexers that do not cover the content type don't count.
+  if (
+    searchedIndexers.length > 0 &&
+    failedIndexers === searchedIndexers.length &&
+    results.length === 0
+  ) {
+    return NextResponse.json(
+      { error: 'all indexers failed', errors, searchedIndexers },
+      { status: 502 },
+    );
   }
 
   // Sort: matches first, then by score desc within matches, then by seeders desc within non-matches
@@ -253,5 +308,5 @@ export async function POST(req: Request): Promise<Response> {
     return b.item.seeders - a.item.seeders;
   });
 
-  return NextResponse.json({ results, errors });
+  return NextResponse.json({ results, errors, searchedIndexers });
 }

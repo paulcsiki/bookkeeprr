@@ -1,9 +1,9 @@
 /**
  * Volume Read button e2e (Spec 36).
  *
- * The series-detail Volumes tab renders a per-volume "Read" button ONLY for
- * volumes that own a library file (VolumesTab.tsx gates the action row on the
- * file lookup). Clicking it navigates to /read/v/<volumeId>, where the generic
+ * The series-detail Volumes (Trades for comics) tab links a volume's cover to
+ * the reader ONLY for volumes that own a library file; the rest are "Not on
+ * disk" placeholders. Clicking it navigates to /read/v/<volumeId>, where the generic
  * <Reader> resolves the volume's manifest and mounts the matching surface —
  * for the seeded CBZ that's the comics reader (data-testid="reader-comics").
  *
@@ -54,7 +54,7 @@ test.beforeAll(async ({ browser }) => {
 });
 
 test.describe('Volume Read button', () => {
-  test('Volumes tab shows Read only for the owned volume; click opens /read/v/<id>', async ({
+  test('Trades tab shows Read only for the owned volume; click opens /read/v/<id>', async ({
     page,
   }) => {
     await signIn(page, ADMIN.username, ADMIN.password);
@@ -62,17 +62,34 @@ test.describe('Volume Read button', () => {
 
     await expect(page.getByRole('heading', { name: /Seed Comic/i })).toBeVisible();
 
-    // Open the Volumes tab (label carries the count, e.g. "Volumes (2)").
-    await page.getByRole('tab', { name: /^Volumes/ }).click();
+    // Comics call their volumes trades (issues are chapters): open the Trades tab (label carries the count).
+    await page.getByRole('tab', { name: /^Trades/ }).click();
 
-    // The owned volume's card links to /read/v/<volumeId>. Use exact: true so
-    // the header's "Read now" CTA (same href) doesn't match.
-    const readLink = page.getByRole('link', { name: 'Read', exact: true });
-    await expect(readLink).toHaveCount(1);
+    // The owned volume's cover links to its reader; the unowned one is a
+    // "Not on disk" placeholder that opens Search releases instead.
+    const owned = page.getByTestId('volume-1');
+    await expect(owned).toHaveAttribute('data-state', 'owned');
+    const readLink = owned.getByRole('link', { name: /^Read / });
     await expect(readLink).toHaveAttribute('href', `/read/v/${seed.comic.volumeId}`);
+    await expect(page.getByTestId('volume-2')).toHaveAttribute('data-state', 'missing');
 
-    // The unowned volume gets no Read button — nothing links to its reader URL.
+    // The unowned volume gets no Read link: nothing links to its reader URL.
     await expect(page.locator(`a[href="/read/v/${unownedVolumeId}"]`)).toHaveCount(0);
+
+    // The hero's primary Read button opens the first volume on disk.
+    await expect(page.getByTestId('hero-read')).toHaveAttribute(
+      'href',
+      `/read/v/${seed.comic.volumeId}`,
+    );
+
+    // Right-clicking the owned volume opens its actions menu (same items as
+    // the ellipsis button); the unowned one has no menu.
+    await owned.click({ button: 'right' });
+    const volMenu = page.getByRole('menu', { name: /^Actions for / });
+    await expect(volMenu.getByRole('menuitem', { name: 'Read', exact: true })).toBeVisible();
+    await expect(volMenu.getByRole('menuitem', { name: 'Mark as read' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(volMenu).toHaveCount(0);
 
     // Click Read → the volume-addressed reader route.
     await readLink.click();

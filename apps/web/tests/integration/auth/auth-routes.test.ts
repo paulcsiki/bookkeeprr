@@ -7,6 +7,14 @@ import { POST as login } from '@/app/api/auth/login/route';
 import { POST as logout } from '@/app/api/auth/logout/route';
 import { GET as me } from '@/app/api/auth/me/route';
 import { POST as changePassword } from '@/app/api/auth/change-password/route';
+import { POST as logoutAll } from '@/app/api/auth/logout/all/route';
+import { GET as getApiKey } from '@/app/api/settings/api-key/route';
+import {
+  createGrant,
+  issueTokenPair,
+  registerClient,
+  resolveAccessToken,
+} from '@/server/oauth/store';
 import { expectShape } from '../../helpers/assert-spec';
 import { withCookiesShim } from '../../helpers/cookies-shim';
 import { issueMobileToken } from '@/server/mobile/tokens';
@@ -46,7 +54,9 @@ function reqWithCookie(token: string, method = 'POST', body: unknown = {}): Requ
 
 describe('POST /api/auth/register-first-admin', () => {
   it('creates the first admin when users table is empty', async () => {
-    const r = await registerFirstAdmin(jsonReq({ email: 'admin@example.com', password: 'password123' }));
+    const r = await registerFirstAdmin(
+      jsonReq({ email: 'admin@example.com', password: 'password123' }),
+    );
     expect(r.status).toBe(201);
     await expectShape(RegisterFirstAdminResponse, r, 'POST /api/auth/register-first-admin');
     const setCookie = r.headers.get('set-cookie');
@@ -65,7 +75,9 @@ describe('POST /api/auth/register-first-admin', () => {
       role: 'admin',
       mustChangePassword: false,
     });
-    const r = await registerFirstAdmin(jsonReq({ email: 'newadmin@example.com', password: 'password123' }));
+    const r = await registerFirstAdmin(
+      jsonReq({ email: 'newadmin@example.com', password: 'password123' }),
+    );
     expect(r.status).toBe(409);
   });
 
@@ -75,7 +87,9 @@ describe('POST /api/auth/register-first-admin', () => {
   });
 
   it('first admin: email becomes the username and is stored', async () => {
-    const r = await registerFirstAdmin(jsonReq({ email: 'owner@example.com', password: 'password123' }));
+    const r = await registerFirstAdmin(
+      jsonReq({ email: 'owner@example.com', password: 'password123' }),
+    );
     expect(r.status).toBe(201);
     const body = (await r.json()) as { user: { username: string; email: string | null } };
     expect(body.user.username).toBe('owner@example.com');
@@ -85,6 +99,20 @@ describe('POST /api/auth/register-first-admin', () => {
   it('first admin: rejects a non-email identifier', async () => {
     const r = await registerFirstAdmin(jsonReq({ email: 'not-an-email', password: 'password123' }));
     expect(r.status).toBe(400);
+    expect(((await r.json()) as { message: string }).message).toBe('Enter a valid email address.');
+  });
+
+  it('first admin: applies the same email rule as the sign-up forms', async () => {
+    const { isValidEmail } = await import('@bookkeeprr/logic');
+    // Over the 64-character cap: refused by both.
+    const long = 'a'.repeat(53) + '@example.com';
+    expect(isValidEmail(long)).toBe(false);
+    const tooLong = await registerFirstAdmin(jsonReq({ email: long, password: 'password123' }));
+    expect(tooLong.status).toBe(400);
+    // Accepted by the shared rule (zod's stricter .email() refused it): accepted here too.
+    expect(isValidEmail('é@b.co')).toBe(true);
+    const ok = await registerFirstAdmin(jsonReq({ email: 'é@b.co', password: 'password123' }));
+    expect(ok.status).toBe(201);
   });
 });
 
@@ -183,6 +211,38 @@ describe('GET /api/auth/me', () => {
     expect(body.user?.role).toBe('admin');
   });
 
+  it('flags soleAdmin only for the one enabled admin', async () => {
+    const { createSession } = await import('@/server/db/sessions');
+    const a = await insertUser({
+      username: 'solo',
+      passwordHash: 'h',
+      role: 'admin',
+      mustChangePassword: false,
+    });
+    const u = await insertUser({
+      username: 'plain',
+      passwordHash: 'h',
+      role: 'user',
+      mustChangePassword: false,
+    });
+    const sa = await createSession({ userId: a.id, userAgent: null, ipAddress: null });
+    const su = await createSession({ userId: u.id, userAgent: null, ipAddress: null });
+    const ra = await me(reqWithCookie(sa.token, 'GET'));
+    await expectShape(MeResponse, ra, 'GET /api/auth/me (sole admin)');
+    expect(((await ra.json()) as { user: { soleAdmin: boolean } }).user.soleAdmin).toBe(true);
+    const ru = await me(reqWithCookie(su.token, 'GET'));
+    expect(((await ru.json()) as { user: { soleAdmin: boolean } }).user.soleAdmin).toBe(false);
+
+    await insertUser({
+      username: 'second',
+      passwordHash: 'h',
+      role: 'admin',
+      mustChangePassword: false,
+    });
+    const ra2 = await me(reqWithCookie(sa.token, 'GET'));
+    expect(((await ra2.json()) as { user: { soleAdmin: boolean } }).user.soleAdmin).toBe(false);
+  });
+
   it('returns { user: null } when not authenticated', async () => {
     const r = await me(withCookiesShim(new Request('http://localhost/api/auth/me')));
     expect(r.status).toBe(200);
@@ -242,7 +302,10 @@ describe('POST /api/auth/change-password', () => {
     const wrongR = await changePassword(
       reqWithCookie(s.token, 'POST', { currentPassword: 'wrong', newPassword: 'newpassword12' }),
     );
-    expect(wrongR.status).toBe(400);
+    expect(wrongR.status).toBe(403);
+    expect(((await wrongR.json()) as { message: string }).message).toBe(
+      'Current password incorrect',
+    );
     const okR = await changePassword(
       reqWithCookie(s.token, 'POST', {
         currentPassword: 'oldpassword',
@@ -298,5 +361,75 @@ describe('POST /api/auth/change-password', () => {
     const s = await createSession({ userId: u.id, userAgent: null, ipAddress: null });
     const r = await changePassword(reqWithCookie(s.token, 'POST', { newPassword: 'short' }));
     expect(r.status).toBe(400);
+  });
+});
+
+async function grantTokenFor(userId: number): Promise<string> {
+  const c = await registerClient({ clientName: 'Agent', redirectUris: ['http://localhost/cb'] });
+  const g = await createGrant({ userId, clientId: c.id, access: 'full', days: 30 });
+  const { accessToken } = await issueTokenPair(g);
+  expect(await resolveAccessToken(accessToken)).not.toBeNull();
+  return accessToken;
+}
+
+describe('MCP grant revocation', () => {
+  it("change-password revokes the user's agent grants", async () => {
+    const { createSession } = await import('@/server/db/sessions');
+    const u = await insertUser({
+      username: 'g1',
+      passwordHash: await hashPassword('oldpassword'),
+      role: 'user',
+      mustChangePassword: false,
+    });
+    const access = await grantTokenFor(u.id);
+    const s = await createSession({ userId: u.id, userAgent: null, ipAddress: null });
+    const r = await changePassword(
+      reqWithCookie(s.token, 'POST', {
+        currentPassword: 'oldpassword',
+        newPassword: 'newpassword12',
+      }),
+    );
+    expect(r.status).toBe(200);
+    expect(await resolveAccessToken(access)).toBeNull();
+  });
+
+  it("logout-all revokes the user's agent grants", async () => {
+    const { createSession } = await import('@/server/db/sessions');
+    const u = await insertUser({
+      username: 'g2',
+      passwordHash: 'h',
+      role: 'user',
+      mustChangePassword: false,
+    });
+    const access = await grantTokenFor(u.id);
+    const s = await createSession({ userId: u.id, userAgent: null, ipAddress: null });
+    const r = await logoutAll(reqWithCookie(s.token, 'POST'));
+    expect(r.status).toBe(200);
+    expect(await resolveAccessToken(access)).toBeNull();
+  });
+});
+
+describe('GET /api/settings/api-key gating', () => {
+  it('403 for a non-admin session, 200 for an admin, 401 anonymous', async () => {
+    const { createSession } = await import('@/server/db/sessions');
+    const u = await insertUser({
+      username: 'pleb',
+      passwordHash: 'h',
+      role: 'user',
+      mustChangePassword: false,
+    });
+    const a = await insertUser({
+      username: 'boss',
+      passwordHash: 'h',
+      role: 'admin',
+      mustChangePassword: false,
+    });
+    const us = await createSession({ userId: u.id, userAgent: null, ipAddress: null });
+    const as = await createSession({ userId: a.id, userAgent: null, ipAddress: null });
+    expect((await getApiKey(reqWithCookie(us.token, 'GET'))).status).toBe(403);
+    expect((await getApiKey(reqWithCookie(as.token, 'GET'))).status).toBe(200);
+    expect((await getApiKey(new Request('http://localhost/api/settings/api-key'))).status).toBe(
+      401,
+    );
   });
 });

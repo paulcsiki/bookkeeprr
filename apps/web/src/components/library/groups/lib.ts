@@ -20,9 +20,7 @@ export interface PickerOption {
 
 /** Direct children of `parentId`, sorted alphabetically. */
 export function childrenOf(groups: GroupNode[], parentId: number | null): GroupNode[] {
-  return groups
-    .filter((g) => g.parentId === parentId)
-    .sort((a, b) => a.name.localeCompare(b.name));
+  return groups.filter((g) => g.parentId === parentId).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**

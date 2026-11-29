@@ -200,3 +200,7 @@ const server = http.createServer((req, res) => {
 server.listen(PORT, '0.0.0.0', () => {
   process.stdout.write(`mock-nyaa listening on ${PORT} (info-hash ${infoHashHex})\n`);
 });
+
+// Node as PID 1 ignores SIGTERM unless it is handled, so `compose down` would
+// wait out the 10s grace period and SIGKILL this container. Exit at once.
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => process.exit(0));

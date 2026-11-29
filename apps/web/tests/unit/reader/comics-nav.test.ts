@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { tapAction, nextIndex, prevIndex, pagePair } from '@/components/reader/lib/comics-nav';
+import {
+  tapAction,
+  nextIndex,
+  prevIndex,
+  pagePair,
+  spreadPairs,
+  pairIndexOf,
+  spreadSlotJustify,
+} from '@/components/reader/lib/comics-nav';
 
 describe('comics-nav', () => {
   it('tap zones respect direction', () => {
@@ -33,5 +41,28 @@ describe('comics-nav', () => {
   it('pagePair orders by direction', () => {
     expect(pagePair(2, true)).toEqual([3, 2]); // rtl: right page first
     expect(pagePair(2, false)).toEqual([2, 3]); // ltr
+  });
+});
+
+describe('spread pairing', () => {
+  it('keeps the cover alone and pairs the rest from page 1', () => {
+    expect(spreadPairs(6, true)).toEqual([[0], [1, 2], [3, 4], [5]]);
+  });
+  it('pairs from page 0 when the cover is not alone', () => {
+    expect(spreadPairs(5, false)).toEqual([[0, 1], [2, 3], [4]]);
+  });
+  it('finds the pair holding a page', () => {
+    const pairs = spreadPairs(6, true);
+    expect(pairIndexOf(pairs, 0)).toBe(0);
+    expect(pairIndexOf(pairs, 2)).toBe(1);
+    expect(pairIndexOf(pairs, 5)).toBe(3);
+    expect(pairIndexOf(pairs, 99)).toBe(3);
+  });
+  // Regression (gap between the two pages of a spread): each page must hug
+  // the gutter rather than centre in its half.
+  it('aligns the two pages of a spread to the gutter', () => {
+    expect(spreadSlotJustify(0, 2)).toBe('flex-end');
+    expect(spreadSlotJustify(1, 2)).toBe('flex-start');
+    expect(spreadSlotJustify(0, 1)).toBe('center');
   });
 });

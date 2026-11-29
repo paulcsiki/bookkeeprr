@@ -88,11 +88,11 @@ describe('GET /api/mobile/me', () => {
     // via updateUser's patch surface.
     await getDb()
       .update(users)
-      .set({ avatarPath: 'avatars/3.png', updatedAt: new Date() })
+      .set({ avatarPath: 'avatars/3.png', avatarUpdatedAt: new Date(1700000000000) })
       .where(eq(users.id, user.id));
     const issued = await issueMobileToken(user.id);
     const res = await GET(mkReq(issued.token));
     const body = (await res.json()) as { avatarUrl: string | null };
-    expect(body.avatarUrl).toBe(`/api/auth/me/avatar/${user.id}`);
+    expect(body.avatarUrl).toBe(`/api/auth/me/avatar/${user.id}?v=1700000000000`);
   });
 });

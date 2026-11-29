@@ -1,0 +1,47 @@
+appId: com.bookkeeprr.app
+# Device check (Android), real server, run by hand: upload and remove a
+# profile photo through the system photo picker. Put a photo in the gallery
+# first:
+#   adb push photo.jpg /sdcard/Pictures/devcheck.jpg
+#   adb shell content call --method scan_volume --uri content://media --arg external_primary
+#   maestro test -e BOOKKEEPRR_E2E_SERVER_URL=http://localhost:13120 \
+#     tests/e2e/devcheck/avatar-upload.yaml
+---
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - runFlow: { file: subflows/sign-in.yaml }
+      - tapOn: { id: 'tab-settings' }
+      - tapOn: { id: 'settings-profile-card' }
+      - extendedWaitUntil:
+          visible: { id: 'btn-change-photo' }
+          timeout: 15000
+      - assertVisible: 'Upload a photo, or we use your Gravatar.'
+      - tapOn: { id: 'btn-change-photo' }
+      # The Android photo picker: the newest photo is the first tile.
+      - extendedWaitUntil:
+          visible: '.*(Photos|Albums).*'
+          timeout: 15000
+      - takeScreenshot: avatar-01-picker
+      # The first tile of the Photos grid (no stable text or id on it).
+      - tapOn: { point: '16%,34%' }
+      - takeScreenshot: avatar-01a-after-pick
+      - runFlow:
+          when:
+            visible: '.*(Done|Add).*'
+          commands:
+            - tapOn: '.*(Done|Add).*'
+      # The 3 s toast can be gone by now: wait for the photo state instead.
+      - extendedWaitUntil:
+          visible: { id: 'btn-remove-photo' }
+          timeout: 30000
+      - assertVisible: 'Your photo.'
+      - assertVisible: { id: 'btn-remove-photo' }
+      - takeScreenshot: avatar-02-uploaded
+      - tapOn: { id: 'btn-remove-photo' }
+      - extendedWaitUntil:
+          notVisible: { id: 'btn-remove-photo' }
+          timeout: 20000
+      - assertVisible: 'Upload a photo, or we use your Gravatar.'
+      - takeScreenshot: avatar-03-removed

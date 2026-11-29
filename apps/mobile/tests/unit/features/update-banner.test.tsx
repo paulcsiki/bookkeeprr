@@ -10,7 +10,7 @@ it('shows current version + handles onOpenChangelog', async () => {
     <ThemeProvider>
       <UpdateBanner
         mobile="0.1.0"
-        serverCurrent="0.2.0"
+        latest="0.2.0"
         onOpenChangelog={onOpenChangelog}
         onDismiss={onDismiss}
         onInstall={onInstall}
@@ -29,7 +29,7 @@ it('dismiss fires onDismiss', async () => {
     <ThemeProvider>
       <UpdateBanner
         mobile="0.1.0"
-        serverCurrent="0.2.0"
+        latest="0.2.0"
         onOpenChangelog={() => {}}
         onDismiss={onDismiss}
         onInstall={() => {}}
@@ -46,7 +46,7 @@ it('install fires onInstall', async () => {
     <ThemeProvider>
       <UpdateBanner
         mobile="0.1.0"
-        serverCurrent="0.2.0"
+        latest="0.2.0"
         onOpenChangelog={() => {}}
         onDismiss={() => {}}
         onInstall={onInstall}

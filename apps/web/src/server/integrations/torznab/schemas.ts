@@ -38,6 +38,8 @@ const Category = z.object({
 });
 export const TorznabCapsRoot = z.object({
   caps: z.object({
-    categories: z.object({ category: z.union([Category, z.array(Category)]).optional() }).optional(),
+    categories: z
+      .object({ category: z.union([Category, z.array(Category)]).optional() })
+      .optional(),
   }),
 });

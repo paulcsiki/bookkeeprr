@@ -1,5 +1,6 @@
-const MOCK_PORT = process.env.MOCK_OAUTH_PORT ?? '18080';
-const BASE = `http://localhost:${MOCK_PORT}`;
+import { OAUTH_PORT } from './ports';
+
+const BASE = `http://localhost:${OAUTH_PORT}`;
 
 export type OidcClaimOverride = {
   sub?: string;

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
 import { audiobookHydrateDescriptor } from '@/server/jobs/kinds/audiobook-hydrate';
+import { insertVolume, listVolumesBySeries } from '@/server/db/volumes';
 import { insertSeries, getSeries } from '@/server/db/series';
 import * as itunes from '@/server/integrations/itunes/client';
 import type { ITunesAudiobookHit } from '@/server/integrations/itunes/client';
@@ -30,6 +31,7 @@ function hit(overrides: Partial<ITunesAudiobookHit> = {}): ITunesAudiobookHit {
     collectionName: 'The Old Kingdom',
     trackName: 'Sabriel',
     description: 'Sent to a boarding school in Ancelstierre...',
+    releaseDate: '1995-10-01',
     ...overrides,
   };
 }
@@ -120,11 +122,12 @@ describe('audiobook_hydrate', () => {
       startYear: 2001,
       coverUrl: 'https://discover.example/cover.jpg',
     });
+    await insertVolume({ seriesId: id, number: 1, releaseDate: new Date('2001-01-01') });
     const spy = vi.spyOn(itunes, 'searchAudiobooks').mockResolvedValue([hit()]);
 
     const result = await audiobookHydrateDescriptor.handler({ seriesId: id }, 1);
 
-    // All backfillable fields (description/startYear/cover) are set, so there is
+    // All backfillable fields (description/startYear/cover/release date) are set, so there is
     // nothing to backfill and no search happens.
     expect(spy).not.toHaveBeenCalled();
     expect(result.fieldsUpdated).toEqual([]);
@@ -145,7 +148,7 @@ describe('audiobook_hydrate', () => {
 
     const result = await audiobookHydrateDescriptor.handler({ seriesId: id }, 1);
 
-    expect(result.fieldsUpdated).toEqual(['startYear']);
+    expect(result.fieldsUpdated).toEqual(['startYear', 'releaseDate']);
     const updated = await getSeries(id);
     expect(updated!.description).toBe('User-set synopsis');
     expect(updated!.startYear).toBe(1995);
@@ -246,5 +249,16 @@ describe('iTunes searchAudiobooks description mapping', () => {
 
     const hits = await itunes.searchAudiobooks('X');
     expect(hits[0]!.description).toBeNull();
+  });
+
+  it('stores the iTunes release date on the single volume for the calendar', async () => {
+    const id = await makeAudiobook({});
+    vi.spyOn(itunes, 'searchAudiobooks').mockResolvedValue([hit()]);
+    const result = await audiobookHydrateDescriptor.handler({ seriesId: id }, 1);
+    expect(result.fieldsUpdated).toContain('releaseDate');
+    const vols = await listVolumesBySeries(id);
+    expect(vols.map((v) => [v.number, v.releaseDate?.toISOString().slice(0, 10)])).toEqual([
+      [1, '1995-10-01'],
+    ]);
   });
 });

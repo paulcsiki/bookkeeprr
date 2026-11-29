@@ -4,6 +4,7 @@ import { expectShape } from '../../helpers/assert-spec';
 import { MessageResponse } from '@/server/openapi/schemas/common';
 import { MatcherGetResponse } from '@/server/openapi/schemas/settings';
 import { GET } from '@/app/api/settings/matcher/route';
+import { matcherAutoReplaySetting } from '@/server/db/settings/matcher';
 import { insertUser } from '@/server/db/users';
 import { createSession } from '@/server/db/sessions';
 import { hashPassword } from '@/server/auth/password';
@@ -73,5 +74,13 @@ describe('GET /api/settings/matcher', () => {
       enabled: true,
       blockedCategories: ['4_1', '4_2', '4_3', '4_4'],
     });
+    expect(body.autoReplay).toBe(false);
+  });
+
+  it('reports the replay-after-saving flag once it is switched on', async () => {
+    await matcherAutoReplaySetting.set(true);
+    const res = await GET(req(await adminCookie()));
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.autoReplay).toBe(true);
   });
 });

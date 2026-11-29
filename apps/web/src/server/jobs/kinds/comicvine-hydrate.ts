@@ -6,6 +6,7 @@ import { listIssues, ComicVineError } from '@/server/integrations/comicvine';
 import { logger } from '@/server/logger';
 import type { JobKindDescriptor } from '../types';
 import { DEFAULT_RETRY_POLICY, DEFAULT_TIMEOUT_MS } from '../types';
+import { settleFutureFloor } from '@/server/series/future-floor';
 
 const Payload = z.object({ seriesId: z.number().int().positive() });
 
@@ -22,7 +23,7 @@ export const comicvineHydrateDescriptor: JobKindDescriptor<
   kind: 'comicvine_hydrate',
   retryPolicy: DEFAULT_RETRY_POLICY,
   timeoutMs: DEFAULT_TIMEOUT_MS * 5,
-  handler: async (raw) => {
+  handler: async (raw, jobId) => {
     const log = logger().child({ component: 'comicvine_hydrate' });
     const { seriesId } = Payload.parse(raw);
     const series = await getSeries(seriesId);
@@ -53,14 +54,26 @@ export const comicvineHydrateDescriptor: JobKindDescriptor<
     }
 
     for (const issue of issues) {
+      // The release calendar shows issues on their store (on-sale) date, else
+      // the cover date.
+      const releaseDate = parseIssueDate(issue.storeDate ?? issue.coverDate);
       await upsertChapterByNumberSort(seriesId, issue.issueNumberSort, {
         numberText: issue.issueNumber,
         title: issue.name,
+        ...(releaseDate ? { releaseDate } : {}),
       });
     }
 
     await updateSeries(seriesId, { totalChapters: issues.length });
 
+    await settleFutureFloor(seriesId, jobId);
     return { seriesId, issuesUpserted: issues.length, totalIssuesReported: issues.length };
   },
 };
+
+/** `YYYY-MM-DD` from ComicVine as a UTC date; null when absent or malformed. */
+function parseIssueDate(raw: string | null): Date | null {
+  if (!raw || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+  const d = new Date(`${raw}T00:00:00.000Z`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}

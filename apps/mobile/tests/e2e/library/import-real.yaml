@@ -1,0 +1,72 @@
+appId: com.bookkeeprr.app
+# Real-server library import: Settings > Import from disk scans the seeded
+# media root and finds the untracked 'Seed Ebook - v02' and 'Seed Comic - v02'
+# files (apps/web/scripts/e2e-seed-readables.ts, seedImportCandidates). Each is
+# matched locally to its seeded series ("Add to ..."), so no metadata provider
+# is called. Importing the ebook adopts the file and the list reloads without
+# it; the comic stays. A retry finds the ebook already imported, so the import
+# steps run only while its row is there.
+#
+# Prerequisites: same as groups-real.yaml (seeded real server, login bypass,
+# Metro bundle with the real-server flags).
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 10000
+- scrollUntilVisible:
+    element: { id: 'row-library-scan' }
+    centerElement: true
+- tapOn: { id: 'row-library-scan' }
+- extendedWaitUntil:
+    visible: { id: 'import-options' }
+    timeout: 15000
+# The page scans the library folders as it opens.
+- extendedWaitUntil:
+    visible: { id: 'import-select-all' }
+    timeout: 90000
+- scrollUntilVisible:
+    element: { id: 'import-existing-Seed Comic' }
+    centerElement: true
+- takeScreenshot: import-01-found
+# Optional steps: a retry finds the ebook already imported.
+- scrollUntilVisible:
+    element: { id: 'import-existing-Seed Ebook' }
+    centerElement: true
+    optional: true
+# Untick the comic, so only the ebook is imported.
+- scrollUntilVisible:
+    element: { id: 'import-check-Seed Comic' }
+    centerElement: true
+    optional: true
+- tapOn:
+    id: 'import-check-Seed Comic'
+    optional: true
+- takeScreenshot: import-02-one-selected
+- scrollUntilVisible:
+    element: { id: 'import-run' }
+    centerElement: true
+    optional: true
+- tapOn:
+    id: 'import-run'
+    optional: true
+- extendedWaitUntil:
+    visible: '.*Imported 1 file across 1 series.*'
+    timeout: 30000
+    optional: true
+# The scan reloads: the imported file no longer shows, the comic still does.
+- extendedWaitUntil:
+    notVisible: { id: 'import-row-Seed Ebook' }
+    timeout: 90000
+- scrollUntilVisible:
+    element: { id: 'import-row-Seed Comic' }
+    centerElement: true
+- takeScreenshot: import-03-after

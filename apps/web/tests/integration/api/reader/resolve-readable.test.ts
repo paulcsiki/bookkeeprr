@@ -137,10 +137,7 @@ describe('resolveReadable — player routed by file format', () => {
   });
 
   it('audiobook volume with audio files resolves to the audio reader (unchanged)', async () => {
-    const volumeId = await seedVolume('audiobook', [
-      'Track 01.mp3',
-      'Track 02.mp3',
-    ]);
+    const volumeId = await seedVolume('audiobook', ['Track 01.mp3', 'Track 02.mp3']);
     const res = await resolveReadable({ volumeId });
     expect('error' in res).toBe(false);
     if ('error' in res) return;

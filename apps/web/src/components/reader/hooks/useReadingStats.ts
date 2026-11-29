@@ -13,11 +13,19 @@ export type ReadingStats = {
   totalUnits: number;
   streak: number;
   pacePerHour: number | null;
+  /** Books marked finished within the same 7-day window. */
+  finishedThisWeek?: number;
 };
 
-/** Fetch the user's last-7-days reading stats (totals, streak, pace). */
-export function useReadingStats(): UseQueryResult<ReadingStats, Error> {
+/**
+ * Fetch the user's last-7-days reading stats (totals, streak, pace).
+ * Long-lived surfaces (the sidebar) pass a `refetchInterval` to stay fresh.
+ */
+export function useReadingStats(
+  opts: { refetchInterval?: number } = {},
+): UseQueryResult<ReadingStats, Error> {
   return useQuery<ReadingStats, Error>({
+    refetchInterval: opts.refetchInterval,
     queryKey: ['reader-stats'],
     queryFn: async () => {
       const r = await apiFetch('/api/reader/stats');

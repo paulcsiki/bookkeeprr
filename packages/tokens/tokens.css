@@ -1,6 +1,6 @@
 /* =========================================================
    BOOKKEEPRR DESIGN SYSTEM — TOKENS
-   Canonical reference: apps/web/docs/design/bookkeeprr-design-system.html
+   Canonical reference: the bookkeeprr design system.
    Theme variants live in themes.css; import both.
    ========================================================= */
 @theme {
@@ -22,9 +22,11 @@
   --color-border: hsl(240 5% 16%);
   --color-input: hsl(240 5% 18%);
 
-  /* elevation scale — constant across themes. Recessed cells, raised headers,
-     chips, and the interactive hover state. Tokenized so surfaces stay in step
-     (e.g. .dtable headers + the calendar) instead of drifting as inline hsl. */
+  /* elevation scale - constant across accent themes. Recessed cells, raised
+     headers, chips, and the interactive hover state. Tokenized so surfaces stay
+     in step (e.g. .dtable headers + the calendar) instead of drifting as inline
+     hsl. Light mode flips them with the other neutrals (web: the
+     [data-mode='light'] block in apps/web/src/app/globals.css). */
   --color-sunken: hsl(240 6% 5%);
   --color-elevated: hsl(240 8% 7%);
   --color-elevated-2: hsl(240 8% 11%);
@@ -45,7 +47,13 @@
   /* status — OKLCH locked lightness so the traffic-light cues stay quiet */
   --color-ok: oklch(0.74 0.14 152);
   --color-warn: oklch(0.8 0.15 78);
+  /* dark ink for text on a solid --color-warn fill (the amber is light in both modes) */
+  --color-warn-foreground: oklch(0.25 0.06 78);
   --color-err: oklch(0.66 0.2 24);
+  /* dark ink for text on any solid status (--color-ok / --color-info /
+     --color-err) or content-type fill. Constant across modes: every status and
+     type accent is light enough to carry dark text, so the ink never flips. */
+  --color-status-foreground: oklch(0.2 0.02 260);
   --color-info: oklch(0.74 0.12 235);
 
   /* fonts — provided as CSS variables by next/font in the consuming app's layout */

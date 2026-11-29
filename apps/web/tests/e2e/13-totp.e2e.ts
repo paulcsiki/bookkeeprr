@@ -11,6 +11,30 @@ const ADMIN = { username: 'admin@example.com', password: 'hunter22' };
 let totpSecret: string;
 // Recovery codes issued at setup — used in test 3 to verify regeneration produces different codes.
 let initialRecoveryCodes: string[];
+// The server accepts each 30s time step once (replay guard), so every code
+// this suite submits must come from a later step than the previous one.
+let lastStep = -1;
+
+/**
+ * A TOTP code for the enrolled secret from a time step the server has not
+ * accepted yet, waiting for the next step when the current one is spent.
+ */
+async function freshCode(secret: string): Promise<string> {
+  let step = Math.floor(Date.now() / 30_000);
+  if (step <= lastStep) {
+    await new Promise((r) => setTimeout(r, (lastStep + 1) * 30_000 - Date.now() + 250));
+    step = Math.floor(Date.now() / 30_000);
+  }
+  lastStep = step;
+  return new TOTP({
+    issuer: 'bookkeeprr',
+    label: ADMIN.username,
+    algorithm: 'SHA1',
+    digits: 6,
+    period: 30,
+    secret: Secret.fromBase32(secret),
+  }).generate({ timestamp: step * 30_000 });
+}
 
 test.beforeAll(async ({ browser }) => {
   composeDownUp();
@@ -47,20 +71,18 @@ test.describe.serial('TOTP 2FA', () => {
     initialRecoveryCodes = setup.recoveryCodes;
 
     // Step 2: Generate a live TOTP code from the returned secret.
-    const code = new TOTP({
-      issuer: 'bookkeeprr',
-      label: ADMIN.username,
-      algorithm: 'SHA1',
-      digits: 6,
-      period: 30,
-      secret: Secret.fromBase32(setup.secret),
-    }).generate();
+    const code = await freshCode(setup.secret);
 
     expect(code).toMatch(/^\d{6}$/);
 
     // Step 3: Enable TOTP.
     const enableRes = await page.request.post('/api/auth/me/totp/enable', {
-      data: { secret: setup.secret, code, recoveryCodes: setup.recoveryCodes },
+      data: {
+        secret: setup.secret,
+        code,
+        recoveryCodes: setup.recoveryCodes,
+        currentPassword: ADMIN.password,
+      },
     });
     expect(enableRes.ok(), await enableRes.text()).toBe(true);
     const enableBody = (await enableRes.json()) as { ok: boolean };
@@ -96,14 +118,7 @@ test.describe.serial('TOTP 2FA', () => {
     const challengeToken = loginBody.challengeToken!;
 
     // Step 2: Generate a fresh TOTP code from the enrolled secret.
-    const code = new TOTP({
-      issuer: 'bookkeeprr',
-      label: ADMIN.username,
-      algorithm: 'SHA1',
-      digits: 6,
-      period: 30,
-      secret: Secret.fromBase32(totpSecret),
-    }).generate();
+    const code = await freshCode(totpSecret);
 
     // Step 3: Complete the challenge.
     const totpRes = await page.request.post('/api/auth/login/totp', {
@@ -119,6 +134,38 @@ test.describe.serial('TOTP 2FA', () => {
     const me = (await meRes.json()) as { user: { username: string } | null };
     expect(me.user).not.toBeNull();
     expect(me.user!.username).toBe(ADMIN.username);
+  });
+
+  test('sign-in page: two-factor code, then a recovery code', async ({ page }) => {
+    await signOut(page);
+    await page.goto('/login?next=/library');
+    await page.locator('#username').fill(ADMIN.username);
+    await page.locator('#password').fill(ADMIN.password);
+    await page.getByRole('button', { name: /^Sign in$/i }).click();
+    await expect(page.getByRole('heading', { name: 'Two-factor check' })).toBeVisible();
+
+    // A wrong code shows the alert and stays on the two-factor screen.
+    await page.locator('#totp-code').fill('000000');
+    await page.getByRole('button', { name: /^Verify$/ }).click();
+    await expect(page.locator('.login-card').getByRole('alert')).toContainText("didn't match");
+
+    const code = await freshCode(totpSecret);
+    await page.locator('#totp-code').fill(code);
+    await page.getByRole('button', { name: /^Verify$/ }).click();
+    await page.waitForURL((url) => url.pathname === '/library', { timeout: 15_000 });
+
+    // Recovery code path.
+    await signOut(page);
+    await page.goto('/login');
+    await page.locator('#username').fill(ADMIN.username);
+    await page.locator('#password').fill(ADMIN.password);
+    await page.getByRole('button', { name: /^Sign in$/i }).click();
+    await page.getByRole('button', { name: 'Use a recovery code' }).click();
+    await page.locator('#totp-code').fill(initialRecoveryCodes[0]!);
+    await page.getByRole('button', { name: /^Verify$/ }).click();
+    await page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 15_000 });
+    // That code is now spent; drop it so later tests don't reuse it.
+    initialRecoveryCodes = initialRecoveryCodes.slice(1);
   });
 
   test('TOTP recovery codes: POST /regenerate issues a fresh batch of 10 codes', async ({
@@ -139,14 +186,7 @@ test.describe.serial('TOTP 2FA', () => {
     expect(loginBody.requiresTotp).toBe(true);
     const challengeToken = loginBody.challengeToken!;
 
-    const code = new TOTP({
-      issuer: 'bookkeeprr',
-      label: ADMIN.username,
-      algorithm: 'SHA1',
-      digits: 6,
-      period: 30,
-      secret: Secret.fromBase32(totpSecret),
-    }).generate();
+    const code = await freshCode(totpSecret);
 
     const totpRes = await page.request.post('/api/auth/login/totp', {
       data: { challengeToken, code },

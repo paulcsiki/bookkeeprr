@@ -173,14 +173,21 @@ test.describe('Acquisition pipeline — slice 2 (full grab + WebSeed download)',
           downloaded: number;
         }>;
         last = list;
-        if (list.some((t) => t.progress >= 1 || ['uploading', 'stalledUP', 'pausedUP'].includes(t.state))) {
+        if (
+          list.some(
+            (t) => t.progress >= 1 || ['uploading', 'stalledUP', 'pausedUP'].includes(t.state),
+          )
+        ) {
           done = true;
           break;
         }
       }
       await page.waitForTimeout(500);
     }
-    expect(done, `qBit did not finish the download within 40s. last torrents.info: ${JSON.stringify(last)}`).toBe(true);
+    expect(
+      done,
+      `qBit did not finish the download within 40s. last torrents.info: ${JSON.stringify(last)}`,
+    ).toBe(true);
   });
 });
 
@@ -246,6 +253,8 @@ test.describe('Acquisition pipeline — slice 3 (import → organize → library
       }
       await page.waitForTimeout(500);
     }
-    expect(owned, `release ownership did not become in-library (last: ${lastOwnership})`).toBe(true);
+    expect(owned, `release ownership did not become in-library (last: ${lastOwnership})`).toBe(
+      true,
+    );
   });
 });

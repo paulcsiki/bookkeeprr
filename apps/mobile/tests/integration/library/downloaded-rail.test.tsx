@@ -3,6 +3,13 @@ import { ThemeProvider } from '@/theme/ThemeProvider';
 import { DownloadedRail } from '@/features/library/DownloadedRail';
 import type { OfflineItem } from '@/features/reader/lib/useOfflineDownloads';
 
+// Kit covers resolve against the signed-in server.
+jest.mock('@/auth/AuthContext', () => ({
+  useAuth: () => ({
+    state: { status: 'authenticated', creds: { serverUrl: 'https://srv', token: 't' } },
+  }),
+}));
+
 function offItem(o: Partial<OfflineItem> = {}): OfflineItem {
   return {
     readableKey: 'page_file_42',
@@ -45,23 +52,30 @@ it('renders one card per item with the title and a content-type pill', async () 
   await waitFor(() => expect(screen.getByTestId('downloaded-rail')).toBeTruthy());
   expect(screen.getByTestId('downloaded-card-page_file_42')).toBeTruthy();
   expect(screen.getByText('Berserk')).toBeTruthy();
-  expect(screen.getByText('manga')).toBeTruthy(); // ContentTypePill text node
+  expect(screen.getByText('Manga')).toBeTruthy(); // kit TypePill short label
 });
 
 it('shows a mono volume-count sub-label', async () => {
   renderRail([offItem({ readableKey: 'page_file_42', volumeCount: 3 })]);
-  await waitFor(() => expect(screen.getByText('3 VOLUMES')).toBeTruthy());
+  await waitFor(() => expect(screen.getByText('3 volumes')).toBeTruthy());
 });
 
 it('shows the singular volume label for one volume', async () => {
-  renderRail([offItem({ readableKey: 'audio_vol_5', volumeCount: 1, title: 'Mistborn', contentType: 'audio' })]);
-  await waitFor(() => expect(screen.getByText('1 VOLUME')).toBeTruthy());
+  renderRail([
+    offItem({
+      readableKey: 'audio_vol_5',
+      volumeCount: 1,
+      title: 'Mistborn',
+      contentType: 'audio',
+    }),
+  ]);
+  await waitFor(() => expect(screen.getByText('1 volume')).toBeTruthy());
 });
 
 it('calls onOpen with the item when a card is tapped', async () => {
   const item = offItem({ readableKey: 'page_file_42' });
   const { onOpen } = renderRail([item]);
   await waitFor(() => expect(screen.getByTestId('downloaded-card-page_file_42')).toBeTruthy());
-  fireEvent.press(screen.getByTestId('downloaded-card-page_file_42'));
+  await fireEvent.press(screen.getByTestId('downloaded-card-page_file_42'));
   expect(onOpen).toHaveBeenCalledWith(item);
 });

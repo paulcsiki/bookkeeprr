@@ -1,13 +1,34 @@
 appId: com.bookkeeprr.app
+# Search releases from the series hero: "Find missing (N)" opens the sheet on
+# the STORED releases (no indexer call on open), a stored release is grabbed,
+# then "Search indexers now" runs the live search.
 env:
   EXPO_PUBLIC_MOBILE_E2E: '1'
   EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
 ---
-- launchApp: { clearState: true }
 - runFlow: { file: ../onboarding/connected.yaml }
 - tapOn: { id: 'btn-go-library' }
+# Wait for the mock library to load (the groups strip renders with it) before
+# scrolling: a scroll started on the still-empty screen overshoots and the
+# card is then tapped off-screen.
+- extendedWaitUntil:
+    visible: { id: 'group-row-1' }
+    timeout: 10000
+- scrollUntilVisible:
+    element: { id: 'grid-card-1' }
+    centerElement: true
 - tapOn: { id: 'grid-card-1' }
+- assertVisible: { id: 'screen-series-overview' }
 - tapOn: { id: 'btn-interactive-search' }
-- assertVisible: { id: 'screen-interactive-search' }
-- assertVisible: { id: 'release-9' }
+- assertVisible: { id: 'releases-sheet' }
+- extendedWaitUntil:
+    visible: { id: 'release-9' }
+    timeout: 10000
 - tapOn: { id: 'btn-grab-9' }
+- extendedWaitUntil:
+    visible: 'Grabbed'
+    timeout: 10000
+- tapOn: { id: 'btn-search-indexers' }
+- extendedWaitUntil:
+    visible: '.*hidden.*'
+    timeout: 10000

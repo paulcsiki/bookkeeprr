@@ -1,5 +1,6 @@
 'use client';
 
+import { count } from '@bookkeeprr/logic';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -23,10 +24,6 @@ type Props = {
   /** Fired after a successful DELETE — the parent navigates + refreshes. */
   onDeleted: (group: GroupNode) => void;
 };
-
-function plural(n: number, word: string): string {
-  return `${n} ${n === 1 ? word : `${word}s`}`;
-}
 
 /**
  * Recursive-cascade delete confirmation. Content-bearing groups (any series
@@ -63,9 +60,7 @@ export function DeleteGroupDialog({
         throw new Error(body.message ?? body.error ?? `HTTP ${r.status}`);
       }
       const body = (await r.json()) as { deletedGroups: number; deletedSeries: number };
-      toast.success(
-        `Deleted ${plural(body.deletedGroups, 'group')} · ${body.deletedSeries} series`,
-      );
+      toast.success(`Deleted ${count(body.deletedGroups, 'group')} · ${body.deletedSeries} series`);
       onOpenChange(false);
       onDeleted(group);
     } catch (err) {
@@ -81,8 +76,9 @@ export function DeleteGroupDialog({
         <DialogHeader>
           <DialogTitle className="font-display">Delete “{group.name}”?</DialogTitle>
           <DialogDescription>
-            This deletes <strong className="font-semibold text-foreground">{plural(groupCount, 'group')}</strong> and{' '}
-            <strong className="font-semibold text-foreground">{seriesCount} series</strong> from
+            This deletes{' '}
+            <strong className="font-semibold text-foreground">{count(groupCount, 'group')}</strong>{' '}
+            and <strong className="font-semibold text-foreground">{seriesCount} series</strong> from
             your library. Files on disk are untouched.
           </DialogDescription>
         </DialogHeader>

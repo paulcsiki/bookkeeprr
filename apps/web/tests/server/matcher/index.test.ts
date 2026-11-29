@@ -189,7 +189,11 @@ describe('matchRelease pipeline', () => {
     };
     const r = matchRelease({
       parsed: parsedComic,
-      series: makeSeries({ granularity: 'volume', contentType: 'light_novel', titleEnglish: 'Solo Leveling' }),
+      series: makeSeries({
+        granularity: 'volume',
+        contentType: 'light_novel',
+        titleEnglish: 'Solo Leveling',
+      }),
       profile,
       raw,
     });
@@ -210,7 +214,11 @@ describe('matchRelease pipeline', () => {
     };
     const r = matchRelease({
       parsed: parsedAudio,
-      series: makeSeries({ granularity: 'volume', contentType: 'ebook', titleEnglish: 'Atomic Habits' }),
+      series: makeSeries({
+        granularity: 'volume',
+        contentType: 'ebook',
+        titleEnglish: 'Atomic Habits',
+      }),
       profile,
       raw,
     });
@@ -231,7 +239,11 @@ describe('matchRelease pipeline', () => {
     };
     const r = matchRelease({
       parsed: parsedProse,
-      series: makeSeries({ granularity: 'volume', contentType: 'audiobook', titleEnglish: 'Atomic Habits' }),
+      series: makeSeries({
+        granularity: 'volume',
+        contentType: 'audiobook',
+        titleEnglish: 'Atomic Habits',
+      }),
       profile,
       raw,
     });
@@ -277,13 +289,49 @@ describe('matchRelease pipeline', () => {
     };
     const r = matchRelease({
       parsed: parsedBig,
-      series: makeSeries({ granularity: 'volume', contentType: 'ebook', titleEnglish: 'Atomic Habits' }),
+      series: makeSeries({
+        granularity: 'volume',
+        contentType: 'ebook',
+        titleEnglish: 'Atomic Habits',
+      }),
       profile,
       raw: { ...raw, sizeBytes: 200 * 1024 * 1024 }, // 200 MiB — audiobook territory
     });
     expect(r.matches).toBe(false);
     if (!r.matches) expect(r.reason).toBe('content-type-mismatch');
   });
+
+  it.each([
+    [2 * 1024 * 1024, null, false],
+    [2 * 1024 * 1024, 'audio', true],
+    [300 * 1024 * 1024, null, true],
+  ] as const)(
+    'audiobook series: a %d-byte release with hint %s matches=%s (20 MiB floor unless tagged audio)',
+    (sizeBytes, hint, expected) => {
+      const parsed: ParsedRelease = {
+        ...parsedVol,
+        cleanTitle: 'Project Hail Mary',
+        targetKind: 'batch',
+        targetLow: 1,
+        targetHigh: 1,
+        isBatch: true,
+        contentTypeHint: hint,
+        debug: { matched: 'batch', stripped: 'Project Hail Mary' },
+      };
+      const r = matchRelease({
+        parsed,
+        series: makeSeries({
+          granularity: 'volume',
+          contentType: 'audiobook',
+          titleEnglish: 'Project Hail Mary',
+        }),
+        profile,
+        raw: { ...raw, sizeBytes },
+      });
+      expect(r.matches).toBe(expected);
+      if (!r.matches) expect(r.reason).toBe('content-type-mismatch');
+    },
+  );
 
   it('accepts a normal-sized ebook release against an ebook series', () => {
     const parsedSmall: ParsedRelease = {
@@ -298,7 +346,11 @@ describe('matchRelease pipeline', () => {
     };
     const r = matchRelease({
       parsed: parsedSmall,
-      series: makeSeries({ granularity: 'volume', contentType: 'ebook', titleEnglish: 'Atomic Habits' }),
+      series: makeSeries({
+        granularity: 'volume',
+        contentType: 'ebook',
+        titleEnglish: 'Atomic Habits',
+      }),
       profile,
       raw: { ...raw, sizeBytes: 6 * 1024 * 1024 }, // 6 MiB epub
     });
@@ -318,7 +370,11 @@ describe('matchRelease pipeline', () => {
     };
     const r = matchRelease({
       parsed: parsedTagged,
-      series: makeSeries({ granularity: 'volume', contentType: 'ebook', titleEnglish: 'Atomic Habits' }),
+      series: makeSeries({
+        granularity: 'volume',
+        contentType: 'ebook',
+        titleEnglish: 'Atomic Habits',
+      }),
       profile,
       raw: { ...raw, sizeBytes: 200 * 1024 * 1024 },
     });
@@ -338,7 +394,11 @@ describe('matchRelease pipeline', () => {
     };
     const r = matchRelease({
       parsed: parsedUntagged,
-      series: makeSeries({ granularity: 'volume', contentType: 'light_novel', titleEnglish: 'Solo Leveling' }),
+      series: makeSeries({
+        granularity: 'volume',
+        contentType: 'light_novel',
+        titleEnglish: 'Solo Leveling',
+      }),
       profile,
       raw,
     });
@@ -358,7 +418,11 @@ describe('matchRelease pipeline', () => {
     };
     const r = matchRelease({
       parsed: parsedProse,
-      series: makeSeries({ granularity: 'volume', contentType: 'light_novel', titleEnglish: 'Solo Leveling' }),
+      series: makeSeries({
+        granularity: 'volume',
+        contentType: 'light_novel',
+        titleEnglish: 'Solo Leveling',
+      }),
       profile,
       raw,
     });
@@ -391,7 +455,11 @@ describe('matchRelease pipeline', () => {
     };
     const r = matchRelease({
       parsed: parsedComic,
-      series: makeSeries({ granularity: 'volume', contentType: 'audiobook', titleEnglish: 'Atomic Habits' }),
+      series: makeSeries({
+        granularity: 'volume',
+        contentType: 'audiobook',
+        titleEnglish: 'Atomic Habits',
+      }),
       profile,
       raw,
     });
@@ -412,7 +480,11 @@ describe('matchRelease pipeline', () => {
     };
     const r = matchRelease({
       parsed: parsedAudio,
-      series: makeSeries({ granularity: 'volume', contentType: 'ebook', titleEnglish: 'Atomic Habits' }),
+      series: makeSeries({
+        granularity: 'volume',
+        contentType: 'ebook',
+        titleEnglish: 'Atomic Habits',
+      }),
       profile,
       raw,
     });

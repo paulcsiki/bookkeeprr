@@ -5,10 +5,9 @@ import { useRouter } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { apiFetch } from '@/lib/api-fetch';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { ArrowLeft, KeyRound, Loader2, Search, Server, Zap } from 'lucide-react';
+import { CONTENT_TYPE_LABEL, CONTENT_TYPE_VAR } from '@bookkeeprr/ui';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import {
   Select,
   SelectContent,
@@ -16,7 +15,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { PageHeader } from '@/components/shell/PageHeader';
+import {
+  CardBody,
+  Cards,
+  NumIn,
+  PageHead,
+  Row,
+  Secret,
+  SelectIn,
+  SettingsCard,
+  TextIn,
+} from '@/components/settings/ui';
+import { cn } from '@/lib/utils';
 import type { IndexerView } from './IndexersList';
 import { CONTENT_TYPES, type ContentType } from '@/server/content-type';
 
@@ -200,16 +210,18 @@ function TorznabCategoryPicker({
   const remove = (id: string): void => onChange(selected.filter((s) => s !== id).join(','));
 
   return (
-    <div className="flex-1 space-y-1.5">
+    <div className="w-full min-w-0 space-y-1.5">
       {selected.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {selected.map((id) => (
             <span
               key={id}
-              className="inline-flex items-center gap-1 rounded-md border border-border bg-muted px-2 py-0.5 text-xs"
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-card pl-2 pr-1 text-[12.5px]"
             >
               <span className="font-mono">{id}</span>
-              {labelById.get(id) && <span className="text-muted-foreground">{labelById.get(id)}</span>}
+              {labelById.get(id) && (
+                <span className="text-muted-foreground">{labelById.get(id)}</span>
+              )}
               <button
                 type="button"
                 onClick={() => remove(id)}
@@ -224,7 +236,9 @@ function TorznabCategoryPicker({
       )}
       <Select value="" onValueChange={add}>
         <SelectTrigger>
-          <SelectValue placeholder={selected.length ? 'Add another category…' : 'Select categories…'} />
+          <SelectValue
+            placeholder={selected.length ? 'Add another category…' : 'Select categories…'}
+          />
         </SelectTrigger>
         <SelectContent className="max-h-72">
           {available.length === 0 ? (
@@ -232,7 +246,7 @@ function TorznabCategoryPicker({
           ) : (
             available.map((o) => (
               <SelectItem key={o.id} value={o.id}>
-                <span className="font-mono">{o.id}</span> — {o.label}
+                <span className="font-mono">{o.id}</span> - {o.label}
               </SelectItem>
             ))
           )}
@@ -262,9 +276,7 @@ export function IndexerForm(props: Props): React.JSX.Element {
     },
     enabled: !isCreate,
   });
-  const indexer = isCreate
-    ? null
-    : (listQ.data?.find((i) => i.id === props.id) ?? null);
+  const indexer = isCreate ? null : (listQ.data?.find((i) => i.id === props.id) ?? null);
 
   if (!isCreate && listQ.isLoading)
     return <p className="text-sm text-muted-foreground">Loading…</p>;
@@ -308,9 +320,6 @@ function IndexerFormBody({
     return defaultNyaa();
   });
 
-  const [showPasskey, setShowPasskey] = useState(false);
-  const [showMamId, setShowMamId] = useState(false);
-  const [showApiKey, setShowApiKey] = useState(false);
   const [torznabCaps, setTorznabCaps] = useState<
     { id: string; name: string; subcats: { id: string; name: string }[] }[] | null
   >(null);
@@ -368,6 +377,7 @@ function IndexerFormBody({
   }
 
   const baseUrl = isCreate ? createBaseUrl : indexer!.baseUrl;
+  const secretStored = indexer?.secretStored === true;
 
   const capsMutation = useMutation({
     mutationFn: async () => {
@@ -401,7 +411,7 @@ function IndexerFormBody({
         }
         return { ...prev, categoryByContentType: next };
       });
-      toast.success(`Connected — ${categories.length} categories`);
+      toast.success(`Connected: ${categories.length} categories`);
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -444,150 +454,227 @@ function IndexerFormBody({
   });
 
   const title = isCreate ? 'Add indexer' : `Edit ${indexer!.name}`;
+  const kind = isCreate ? createKind : form.kind;
+  const managed = form.kind === 'torznab' && form.prowlarrIndexerId !== undefined;
 
   return (
-    <div className="space-y-6">
-      <PageHeader
+    <>
+      <PageHead
         title={title}
+        desc={
+          managed
+            ? 'Managed by Prowlarr: its name and URL follow Prowlarr on each sync. Your changes to content types, categories, the query template, the poll interval and on/off are kept.'
+            : isCreate
+              ? 'New indexers start disabled. Turn them on from the indexer list once they are set up.'
+              : undefined
+        }
         actions={
           <Button variant="ghost" onClick={() => router.push('/settings/indexers')}>
-            ← Back to indexers
+            <ArrowLeft aria-hidden />
+            Back to indexers
           </Button>
         }
       />
-
-      {/* Create-mode only: kind picker, name, baseUrl */}
-      {isCreate && (
-        <>
-          <div className="space-y-2">
-            <Label htmlFor="kind">Kind</Label>
-            <Select
-              value={createKind}
-              onValueChange={(v) => handleKindChange(v as 'nyaa' | 'filelist' | 'torznab' | 'mam')}
-            >
-              <SelectTrigger id="kind">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="nyaa">nyaa</SelectItem>
-                <SelectItem value="filelist">filelist</SelectItem>
-                <SelectItem value="torznab">Torznab (Prowlarr/Jackett)</SelectItem>
-                <SelectItem value="mam">MyAnonaMouse</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="name">Name</Label>
-            <Input
-              id="name"
-              value={createName}
-              onChange={(e) => setCreateName(e.target.value)}
-              placeholder="e.g. Nyaa"
-            />
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="baseUrl">
-              {createKind === 'torznab' ? 'Torznab URL' : 'Base URL'}
-            </Label>
-            <Input
-              id="baseUrl"
-              value={createBaseUrl}
-              onChange={(e) => setCreateBaseUrl(e.target.value)}
-              placeholder={
-                createKind === 'torznab'
-                  ? 'e.g. http://prowlarr:9696/1/api'
-                  : 'e.g. https://nyaa.si'
-              }
-            />
-            {createKind === 'torznab' && (
-              <p className="text-xs text-muted-foreground">
-                The Torznab endpoint of a single Prowlarr/Jackett indexer, e.g.{' '}
-                <code className="font-mono">http://prowlarr:9696/1/api</code>.
-              </p>
-            )}
-          </div>
-        </>
-      )}
-
-      <div className="space-y-2">
-        <Label htmlFor="template">Query template</Label>
-        <Input
-          id="template"
-          value={form.queryTemplate}
-          onChange={(e) => setForm((prev) => ({ ...prev, queryTemplate: e.target.value }))}
-        />
-        <p className="text-xs text-muted-foreground">
-          Tokens: <code>{'{title}'}</code>, <code>{'{extra}'}</code>.
-        </p>
-      </div>
-
-      <div className="space-y-2">
-        <Label>Content types</Label>
-        <div className="grid grid-cols-2 gap-2">
-          {CONTENT_TYPES.map((ct) => (
-            <label key={ct} className="flex items-center gap-2 text-sm">
-              <Checkbox
-                checked={form.contentTypes.includes(ct)}
-                onCheckedChange={() => toggleType(ct)}
+      <Cards>
+        {isCreate && (
+          <SettingsCard title="Indexer" icon={Server}>
+            <Row label="Kind" htmlFor="kind">
+              <SelectIn
+                id="kind"
+                label="Kind"
+                value={createKind}
+                onChange={(v) => handleKindChange(v as 'nyaa' | 'filelist' | 'torznab' | 'mam')}
+                options={[
+                  { v: 'nyaa', l: 'Nyaa' },
+                  { v: 'filelist', l: 'FileList' },
+                  { v: 'torznab', l: 'Torznab (Prowlarr/Jackett)' },
+                  { v: 'mam', l: 'MyAnonaMouse' },
+                ]}
               />
-              {ct}
-            </label>
-          ))}
-        </div>
-      </div>
-
-      {form.kind === 'torznab' && (
-        <div className="space-y-2">
-          <Label htmlFor="apiKey">API key</Label>
-          <div className="flex gap-2">
-            <Input
-              id="apiKey"
-              type={showApiKey ? 'text' : 'password'}
-              value={form.apiKey}
-              onChange={(e) => setForm((prev) => ({ ...prev, apiKey: e.target.value }))}
-              placeholder={isCreate ? 'Torznab API key' : 'leave empty to keep current'}
-            />
-            <Button variant="outline" type="button" onClick={() => setShowApiKey((v) => !v)}>
-              {showApiKey ? 'Hide' : 'Show'}
-            </Button>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              type="button"
-              onClick={() => capsMutation.mutate()}
-              disabled={capsMutation.isPending || !baseUrl}
+            </Row>
+            <Row label="Name" htmlFor="name">
+              <TextIn
+                id="name"
+                value={createName}
+                onChange={setCreateName}
+                placeholder="e.g. Nyaa"
+              />
+            </Row>
+            <Row
+              label={createKind === 'torznab' ? 'Torznab URL' : 'Base URL'}
+              htmlFor="baseUrl"
+              help={
+                createKind === 'torznab' ? (
+                  <>
+                    The Torznab endpoint of a single Prowlarr/Jackett indexer, e.g.{' '}
+                    <code className="font-mono">http://prowlarr:9696/1/api</code>.
+                  </>
+                ) : undefined
+              }
             >
-              {capsMutation.isPending ? 'Connecting…' : 'Fetch capabilities'}
-            </Button>
-            <p className="text-xs text-muted-foreground">
-              Tests the connection and discovers Newznab categories.
-            </p>
-          </div>
-        </div>
-      )}
+              <TextIn
+                id="baseUrl"
+                mono
+                value={createBaseUrl}
+                onChange={setCreateBaseUrl}
+                placeholder={
+                  createKind === 'torznab'
+                    ? 'e.g. http://prowlarr:9696/1/api'
+                    : 'e.g. https://nyaa.si'
+                }
+              />
+            </Row>
+          </SettingsCard>
+        )}
 
-      {form.contentTypes.length > 0 && (
-        <div className="space-y-2">
-          <Label>Categories</Label>
-          {form.contentTypes.map((ct) => (
-            <div key={ct} className="flex items-start gap-2">
-              <span className="text-sm w-24 pt-2">{ct}</span>
-              {form.kind === 'nyaa' ? (
-                <Select
-                  value={form.categoryByContentType[ct] ?? '3_1'}
-                  onValueChange={(v) => setCategory(ct, v)}
+        {(kind === 'torznab' || kind === 'filelist' || kind === 'mam') && (
+          <SettingsCard title="Credentials" icon={KeyRound}>
+            {form.kind === 'torznab' && (
+              <>
+                <Row label="API key">
+                  <Secret
+                    id="apiKey"
+                    label="API key"
+                    stored={secretStored}
+                    value={form.apiKey}
+                    onChange={(v) => setForm((prev) => ({ ...prev, apiKey: v }))}
+                    placeholder="Torznab API key"
+                  />
+                </Row>
+                <CardBody className="flex flex-wrap items-center gap-3">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    onClick={() => capsMutation.mutate()}
+                    disabled={capsMutation.isPending || !baseUrl}
+                  >
+                    {capsMutation.isPending ? (
+                      <Loader2 className="animate-spin" aria-hidden />
+                    ) : (
+                      <Zap aria-hidden />
+                    )}
+                    {capsMutation.isPending ? 'Connecting...' : 'Fetch capabilities'}
+                  </Button>
+                  <span className="text-[12.5px] text-muted-foreground">
+                    Tests the connection and discovers Newznab categories.
+                  </span>
+                </CardBody>
+              </>
+            )}
+            {form.kind === 'filelist' && (
+              <>
+                <Row label="Username" htmlFor="username">
+                  <TextIn
+                    id="username"
+                    value={form.username}
+                    onChange={(v) => setForm((prev) => ({ ...prev, username: v }))}
+                    autoComplete="off"
+                  />
+                </Row>
+                <Row label="Passkey">
+                  <Secret
+                    id="passkey"
+                    label="Passkey"
+                    stored={secretStored}
+                    value={form.passkey}
+                    onChange={(v) => setForm((prev) => ({ ...prev, passkey: v }))}
+                  />
+                </Row>
+              </>
+            )}
+            {form.kind === 'mam' && (
+              <>
+                <Row
+                  label="mam_id session"
+                  help="The session is IP/ASN-locked. Create a dedicated session in MAM's security settings."
                 >
-                  <SelectTrigger className="flex-1">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="3_1">3_1 — Literature (English-translated)</SelectItem>
-                    <SelectItem value="3_3">3_3 — Literature (Raw)</SelectItem>
-                  </SelectContent>
-                </Select>
+                  <Secret
+                    id="mamId"
+                    label="mam_id session"
+                    stored={secretStored}
+                    value={form.mamId}
+                    onChange={(v) => setForm((prev) => ({ ...prev, mamId: v }))}
+                    placeholder="mam_id cookie value"
+                  />
+                </Row>
+                <Row
+                  label="gluetun HTTP proxy URL"
+                  htmlFor="proxyUrl"
+                  help="Search and .torrent downloads egress through this proxy so MAM sees the same IP as qBittorrent's announce. Leave empty to egress directly (dev only)."
+                >
+                  <TextIn
+                    id="proxyUrl"
+                    mono
+                    value={form.proxyUrl}
+                    onChange={(v) => setForm((prev) => ({ ...prev, proxyUrl: v }))}
+                    placeholder="http://gluetun-httpproxy.media.svc.cluster.local:8888"
+                  />
+                </Row>
+              </>
+            )}
+          </SettingsCard>
+        )}
+
+        <SettingsCard title="Searching" icon={Search}>
+          <Row
+            label="Query template"
+            htmlFor="template"
+            help={
+              <>
+                Tokens: <code className="font-mono">{'{title}'}</code>,{' '}
+                <code className="font-mono">{'{extra}'}</code>.
+              </>
+            }
+          >
+            <TextIn
+              id="template"
+              mono
+              value={form.queryTemplate}
+              onChange={(v) => setForm((prev) => ({ ...prev, queryTemplate: v }))}
+            />
+          </Row>
+          <Row label="Search for" help="Content types this indexer is used for." stack>
+            <div className="flex flex-wrap gap-1.5">
+              {CONTENT_TYPES.map((ct) => {
+                const on = form.contentTypes.includes(ct);
+                return (
+                  <button
+                    key={ct}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => toggleType(ct)}
+                    className={cn(
+                      'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[13px] font-medium transition-colors',
+                      on
+                        ? 'bg-elevated text-foreground'
+                        : 'border-border text-muted-foreground hover:text-foreground',
+                    )}
+                    style={on ? { borderColor: `var(${CONTENT_TYPE_VAR[ct]})` } : undefined}
+                  >
+                    <span
+                      className="size-2 rounded-[2px]"
+                      style={{ background: `var(${CONTENT_TYPE_VAR[ct]})` }}
+                      aria-hidden
+                    />
+                    {CONTENT_TYPE_LABEL[ct]}
+                  </button>
+                );
+              })}
+            </div>
+          </Row>
+          {form.contentTypes.map((ct) => (
+            <Row key={ct} label={`${CONTENT_TYPE_LABEL[ct]} category`}>
+              {form.kind === 'nyaa' ? (
+                <SelectIn
+                  label={`${CONTENT_TYPE_LABEL[ct]} category`}
+                  value={form.categoryByContentType[ct] ?? '3_1'}
+                  onChange={(v) => setCategory(ct, v)}
+                  options={[
+                    { v: '3_1', l: '3_1 - Literature (English-translated)' },
+                    { v: '3_3', l: '3_3 - Literature (Raw)' },
+                  ]}
+                />
               ) : form.kind === 'torznab' ? (
                 torznabCapOptions.length > 0 ? (
                   <TorznabCategoryPicker
@@ -596,132 +683,57 @@ function IndexerFormBody({
                     onChange={(csv) => setCategory(ct, csv)}
                   />
                 ) : (
-                  <Input
-                    className="flex-1 font-mono"
+                  <TextIn
+                    mono
+                    label={`${CONTENT_TYPE_LABEL[ct]} category`}
                     value={form.categoryByContentType[ct] ?? ''}
-                    onChange={(e) => setCategory(ct, e.target.value)}
+                    onChange={(v) => setCategory(ct, v)}
                     placeholder="Fetch capabilities to pick categories, or enter ids"
                   />
                 )
               ) : (
-                <Input
+                <TextIn
+                  mono
                   type="number"
-                  value={form.categoryByContentType[ct] ?? ''}
-                  onChange={(e) => setCategory(ct, e.target.value)}
+                  label={`${CONTENT_TYPE_LABEL[ct]} category`}
+                  value={String(form.categoryByContentType[ct] ?? '')}
+                  onChange={(v) => setCategory(ct, v)}
                   placeholder="numeric category id"
                 />
               )}
-            </div>
+            </Row>
           ))}
+          <Row
+            label="Poll every"
+            help={`60 to 86400 seconds (${Math.round(form.pollIntervalSeconds / 60)} min).`}
+          >
+            <NumIn
+              id="pollInterval"
+              label="Poll every (seconds)"
+              unit="s"
+              min={60}
+              max={86400}
+              step={60}
+              value={form.pollIntervalSeconds}
+              onChange={(n) => setForm((prev) => ({ ...prev, pollIntervalSeconds: n }))}
+            />
+          </Row>
+        </SettingsCard>
+
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={() => router.push('/settings/indexers')}>
+            Cancel
+          </Button>
+          <Button
+            onClick={() => mutation.mutate()}
+            disabled={mutation.isPending}
+            className="rounded-lg px-4 font-semibold"
+          >
+            {mutation.isPending && <Loader2 className="animate-spin" aria-hidden />}
+            {mutation.isPending ? 'Saving...' : 'Save'}
+          </Button>
         </div>
-      )}
-
-      {form.kind === 'torznab' && form.prowlarrIndexerId !== undefined && (
-        <p className="text-xs text-muted-foreground">
-          Managed by Prowlarr — its name, URL, categories, and enabled state mirror
-          Prowlarr and are re-applied on each sync (disable it in Prowlarr to stop
-          polling). Your poll interval is preserved.
-        </p>
-      )}
-
-      {form.kind === 'filelist' && (
-        <>
-          <div className="space-y-2">
-            <Label htmlFor="username">Username</Label>
-            <Input
-              id="username"
-              value={form.username}
-              onChange={(e) => setForm((prev) => ({ ...prev, username: e.target.value }))}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="passkey">Passkey</Label>
-            <div className="flex gap-2">
-              <Input
-                id="passkey"
-                type={showPasskey ? 'text' : 'password'}
-                value={form.passkey}
-                onChange={(e) => setForm((prev) => ({ ...prev, passkey: e.target.value }))}
-                placeholder="leave empty to keep current"
-              />
-              <Button variant="outline" type="button" onClick={() => setShowPasskey((v) => !v)}>
-                {showPasskey ? 'Hide' : 'Show'}
-              </Button>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Stored in plain JSON. Empty input preserves the existing value.
-            </p>
-          </div>
-        </>
-      )}
-
-      {form.kind === 'mam' && (
-        <>
-          <div className="space-y-2">
-            <Label htmlFor="mamId">mam_id session</Label>
-            <div className="flex gap-2">
-              <Input
-                id="mamId"
-                type={showMamId ? 'text' : 'password'}
-                value={form.mamId}
-                onChange={(e) => setForm((prev) => ({ ...prev, mamId: e.target.value }))}
-                placeholder={isCreate ? 'mam_id cookie value' : 'leave empty to keep current'}
-                className="font-mono"
-              />
-              <Button variant="outline" type="button" onClick={() => setShowMamId((v) => !v)}>
-                {showMamId ? 'Hide' : 'Show'}
-              </Button>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              The session is IP/ASN-locked. Create a dedicated session in MAM&apos;s security
-              settings. Empty input preserves the existing value.
-            </p>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="proxyUrl">gluetun HTTP proxy URL</Label>
-            <Input
-              id="proxyUrl"
-              value={form.proxyUrl}
-              onChange={(e) => setForm((prev) => ({ ...prev, proxyUrl: e.target.value }))}
-              placeholder="http://gluetun-httpproxy.media.svc.cluster.local:8888"
-              className="font-mono"
-            />
-            <p className="text-xs text-muted-foreground">
-              Search and .torrent downloads egress through this proxy so MAM sees the same IP as
-              qBittorrent&apos;s announce. Leave empty to egress directly (dev only).
-            </p>
-          </div>
-        </>
-      )}
-
-      <div className="space-y-2">
-        <Label htmlFor="pollInterval">Poll every (seconds)</Label>
-        <Input
-          id="pollInterval"
-          type="number"
-          min={60}
-          max={86400}
-          value={form.pollIntervalSeconds}
-          onChange={(e) => {
-            const n = Number(e.target.value);
-            if (Number.isFinite(n)) {
-              setForm((prev) => ({ ...prev, pollIntervalSeconds: n }));
-            }
-          }}
-        />
-        <p className="text-xs text-muted-foreground">
-          Range: 60–86400 seconds ({Math.round(form.pollIntervalSeconds / 60)} min).
-        </p>
-      </div>
-
-      <div className="flex gap-2 justify-end">
-        <Button variant="ghost" onClick={() => router.push('/settings/indexers')}>
-          Cancel
-        </Button>
-        <Button onClick={() => mutation.mutate()} disabled={mutation.isPending}>
-          {mutation.isPending ? 'Saving…' : 'Save'}
-        </Button>
-      </div>
-    </div>
+      </Cards>
+    </>
   );
 }

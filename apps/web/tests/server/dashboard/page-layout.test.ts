@@ -34,10 +34,7 @@ describe('packRows', () => {
   });
 
   it('leaves a trailing non-full widget alone', () => {
-    expect(packRows(['personal', 'goals', 'format'])).toEqual([
-      ['personal', 'goals'],
-      ['format'],
-    ]);
+    expect(packRows(['personal', 'goals', 'format'])).toEqual([['personal', 'goals'], ['format']]);
   });
 
   it('does not pair across a full-span widget', () => {

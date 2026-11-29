@@ -19,14 +19,20 @@ import type { Download } from '@/api/schemas';
 
 interface Props {
   download: Download;
+  /**
+   * Row testID; defaults to `queue-row-<id>`. Pass null when an accessible
+   * wrapper (SwipeToDelete) carries it instead, since iOS collapses an
+   * accessible element's children out of the UI-test tree.
+   */
+  testID?: string | null;
 }
 
-export function QueueRow({ download: d }: Props) {
+export function QueueRow({ download: d, testID }: Props) {
   const t = useTokens();
   const { state } = useAuth();
   const serverUrl = state.status === 'authenticated' ? state.creds.serverUrl : '';
   const coverUri = resolveAssetUri(serverUrl, downloadCoverUrl(d));
-  const coverHue = downloadCoverHue(d);
+  const coverHue = downloadCoverHue(d, t);
   const live = d.status === 'downloading' || d.status === 'importing';
   const hasProgress = d.progress != null;
   const pct = Math.round((d.progress ?? 0) * 100);
@@ -38,7 +44,7 @@ export function QueueRow({ download: d }: Props) {
 
   return (
     <View
-      testID={`queue-row-${d.id}`}
+      testID={testID === null ? undefined : (testID ?? `queue-row-${d.id}`)}
       style={{
         flexDirection: 'row',
         gap: 12,

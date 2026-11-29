@@ -1,0 +1,1 @@
+ALTER TABLE `series` ADD `owned_through_chapter` real;

@@ -3,9 +3,10 @@ import { Geist, Geist_Mono, Space_Grotesk } from 'next/font/google';
 import './globals.css';
 import { getAppVersion } from '../lib/version';
 import { VersionProvider } from './components/VersionProvider';
+import './home/home.css';
 
 const geist = Geist({
-  variable: '--font-geist',
+  variable: '--font-geist-sans',
   subsets: ['latin'],
   display: 'swap',
 });
@@ -17,7 +18,7 @@ const geistMono = Geist_Mono({
 });
 
 const spaceGrotesk = Space_Grotesk({
-  variable: '--font-space-grotesk',
+  variable: '--font-display-face',
   subsets: ['latin'],
   display: 'swap',
 });
@@ -28,15 +29,14 @@ const spaceGrotesk = Space_Grotesk({
 //  - og-preview.png   1200x630 RGBA (the link card hero)
 //  - icon-512.png      512x512 RGBA (favicon, touch icon, mask icon)
 const SITE_URL = 'https://bookkeeprr.app';
-const SITE_TITLE = 'bookkeeprr · a reading-room for the *arr stack';
+const SITE_TITLE = 'bookkeeprr - Manga, comics and books, watched for you.';
 const SITE_DESC =
-  'Self-hosted monitoring & library management for manga, light novels, comics, ebooks, and audiobooks.';
+  'Self-hosted manager for manga, comics, light novels, ebooks and audiobooks. Bring your own qBittorrent or rTorrent. Web and mobile.';
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: SITE_TITLE,
-  description:
-    'Self-hosted monitoring & library management for manga, light novels, comics, ebooks, and audiobooks. The *arr-style app the *arr stack forgot.',
+  description: SITE_DESC,
   applicationName: 'bookkeeprr',
   openGraph: {
     type: 'website',

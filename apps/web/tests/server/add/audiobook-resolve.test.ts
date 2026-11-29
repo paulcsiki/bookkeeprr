@@ -107,9 +107,7 @@ describe('resolveAudiobook', () => {
   });
 
   it('returns null when the endpoint reports no match', async () => {
-    mockedFetch.mockResolvedValue(
-      new Response(JSON.stringify({ result: null }), { status: 200 }),
-    );
+    mockedFetch.mockResolvedValue(new Response(JSON.stringify({ result: null }), { status: 200 }));
     expect(await resolveAudiobook(librivoxResult())).toBeNull();
   });
 

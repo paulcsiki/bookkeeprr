@@ -1,3 +1,4 @@
+import { NON_ADMIN_SETTINGS_HOME } from '@/components/shell/settings-nav';
 import { redirect } from 'next/navigation';
 import { getActor } from '@/server/auth/get-actor';
 import { CLOUD_FEATURES_ENABLED } from '@/lib/features';
@@ -10,7 +11,7 @@ export default async function CloudConnectPage(): Promise<React.JSX.Element> {
   if (!CLOUD_FEATURES_ENABLED) redirect('/settings');
   const actor = await getActor();
   if (actor === null) redirect('/login?next=/settings/cloud/connect');
-  if (actor.role !== 'admin') redirect('/settings');
+  if (actor.role !== 'admin') redirect(NON_ADMIN_SETTINGS_HOME);
 
   const cfg = await cloudSettings.get();
   // Already connected: the connect form is meaningless (and re-POSTing would hit

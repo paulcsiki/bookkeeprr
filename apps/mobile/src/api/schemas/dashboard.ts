@@ -16,6 +16,8 @@ const ContinueItem = z.object({
   pct: z.number(),
   seriesId: z.number(),
   readerHref: z.string().nullable(),
+  positionLabel: z.string().nullable().optional(),
+  lastReadAt: z.string().optional(),
 });
 
 const LeaderboardEntry = z.object({
@@ -32,6 +34,7 @@ const ReleaseItem = z.object({
   title: z.string(),
   contentType: ContentType,
   coverUrl: z.string().nullable(),
+  date: z.string().optional(),
   whenLabel: z.string(),
   detail: z.string(),
   soon: z.boolean(),
@@ -43,6 +46,7 @@ const RecentItem = z.object({
   contentType: ContentType,
   coverUrl: z.string().nullable(),
   author: z.string().nullable(),
+  addedAt: z.string().optional(),
 });
 
 const FeedItem = z.object({
@@ -54,6 +58,8 @@ const FeedItem = z.object({
   coverUrl: z.string().nullable(),
   contentType: ContentType.nullable(),
   createdAt: z.string(),
+  // Absent on servers that predate it; null for system/job events.
+  actorId: z.number().nullable().optional(),
   actorName: z.string().nullable(),
   actorAvatarUrl: z.string().nullable(),
 });
@@ -101,3 +107,13 @@ export const DashboardResponse = z.object({
   feed: z.array(FeedItem),
 });
 export type DashboardResponse = z.infer<typeof DashboardResponse>;
+export type DashboardLeaderboardEntry = z.infer<typeof LeaderboardEntry>;
+export type DashboardFeedItem = z.infer<typeof FeedItem>;
+
+/** Reading goals as PUT to /api/reader/goals (null clears a goal). */
+export const ReadingGoals = z.object({
+  yearlyBooks: z.number().nullable(),
+  weeklyMinutes: z.number().nullable(),
+  streakDays: z.number().nullable(),
+});
+export type ReadingGoals = z.infer<typeof ReadingGoals>;

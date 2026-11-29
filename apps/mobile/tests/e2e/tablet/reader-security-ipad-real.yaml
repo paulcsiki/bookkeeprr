@@ -1,0 +1,179 @@
+appId: com.bookkeeprr.app
+# iPad variant of reader/offline-security-ios-real (harness --tablet, iPad
+# simulator, one-column portrait layout, so Settings is the single list): the hostile EPUB (series 12) and
+# MOBI (series 13) are downloaded, opened from Settings > Downloads, and the
+# https link in each asks first (sheet with the URL) and
+# "Open in browser" hands over to Safari at example.org. Seed:
+# apps/web/scripts/e2e-seed-readables.ts (seedHostileBooks).
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+  - runFlow: { file: subflows/connected-real-server.yaml }
+  - tapOn:
+      id: 'btn-update-dismiss'
+      optional: true
+
+  # ── 1. Download both hostile books. ──
+  - scrollUntilVisible:
+      element: { id: 'grid-card-12' }
+      centerElement: true
+      timeout: 30000
+  - tapOn: { id: 'grid-card-12' }
+  - extendedWaitUntil:
+      visible: { id: 'btn-download-phone' }
+      timeout: 15000
+  - tapOn: { id: 'btn-download-phone' }
+  - extendedWaitUntil:
+      visible: { id: 'ctx-menu' }
+      timeout: 10000
+  - tapOn: { id: 'ctx-choice-0' }
+  - extendedWaitUntil:
+      notVisible: { id: 'ctx-menu' }
+      timeout: 10000
+  - assertNotVisible: "Couldn't save this book offline"
+  - tapOn: { id: 'tab-library' }
+  - tapOn: { id: 'tab-library' }
+  - extendedWaitUntil:
+      visible: { id: 'screen-library-grid' }
+      timeout: 15000
+  - scrollUntilVisible:
+      element: { id: 'grid-card-13' }
+      centerElement: true
+      timeout: 30000
+  - tapOn: { id: 'grid-card-13' }
+  - extendedWaitUntil:
+      visible: { id: 'btn-download-phone' }
+      timeout: 15000
+  - tapOn: { id: 'btn-download-phone' }
+  - extendedWaitUntil:
+      visible: { id: 'ctx-menu' }
+      timeout: 10000
+  - tapOn: { id: 'ctx-choice-0' }
+  - extendedWaitUntil:
+      notVisible: { id: 'ctx-menu' }
+      timeout: 10000
+  - tapOn: { id: 'tab-library' }
+  - tapOn: { id: 'tab-library' }
+  - extendedWaitUntil:
+      visible: { id: 'screen-library-grid' }
+      timeout: 15000
+
+  # Both openable from Settings > Downloads (one-column portrait list).
+  - tapOn: { id: 'tab-settings' }
+  - extendedWaitUntil:
+      visible: { id: 'screen-settings' }
+      timeout: 15000
+  - scrollUntilVisible:
+      element: { id: 'row-downloads' }
+      centerElement: true
+  - tapOn: { id: 'row-downloads' }
+  - extendedWaitUntil:
+      visible: { id: 'download-group-toggle-s-12' }
+      timeout: 20000
+  - tapOn: { id: 'download-group-toggle-s-12' }
+  - waitForAnimationToEnd: { timeout: 3000 }
+  - runFlow:
+      when:
+        visible: 'Open .*'
+      commands:
+        - tapOn: 'Open .*'
+  - runFlow:
+      when:
+        visible: { id: 'download-group-toggle-s-1[23]' }
+        notVisible: 'Open .*'
+      commands:
+        - tapOn: { point: '93%,74%' }
+  - extendedWaitUntil:
+      visible: { id: 'reader-epub' }
+      timeout: 30000
+  - extendedWaitUntil:
+      visible: 'Book scripts are blocked.'
+      timeout: 30000
+  - assertNotVisible: 'SCRIPT RAN'
+  - assertNotVisible: '.*FILE READ.*'
+  - tapOn: 'External site'
+  - extendedWaitUntil:
+      visible: { id: 'reader-link-url' }
+      timeout: 10000
+  - assertVisible: { id: 'reader-link-url', text: 'https://example.org/bookkeeprr-test' }
+  - takeScreenshot: ipad-link-sheet-epub
+  - tapOn: { id: 'reader-link-open' }
+  - extendedWaitUntil:
+      notVisible: { id: 'reader-epub' }
+      timeout: 15000
+  # Safari is in front, pointed at example.org.
+  - extendedWaitUntil:
+      visible: '.*example.org.*'
+      timeout: 20000
+      optional: true
+  - waitForAnimationToEnd: { timeout: 5000 }
+  - takeScreenshot: ipad-safari-epub
+  - launchApp: { appId: com.bookkeeprr.app, stopApp: false }
+  - extendedWaitUntil:
+      visible: { id: 'reader-epub' }
+      timeout: 20000
+  - assertVisible: 'Book scripts are blocked.'
+  - runFlow:
+      when:
+        notVisible: { id: 'reader-back' }
+      commands:
+        - tapOn: { id: 'reader-epub', point: '50%,50%' }
+  - tapOn: { id: 'reader-back' }
+  - tapOn: { id: 'tab-settings' }
+  - waitForAnimationToEnd: { timeout: 3000 }
+  - runFlow:
+      when:
+        notVisible: { id: 'download-group-toggle-s-13' }
+      commands:
+        - scrollUntilVisible:
+            element: { id: 'row-downloads' }
+            centerElement: true
+        - tapOn: { id: 'row-downloads' }
+  - extendedWaitUntil:
+      visible: { id: 'download-group-toggle-s-13' }
+      timeout: 20000
+  - tapOn: { id: 'download-group-toggle-s-13' }
+  - waitForAnimationToEnd: { timeout: 3000 }
+  - runFlow:
+      when:
+        visible: 'Open .*'
+      commands:
+        - tapOn: 'Open .*'
+  - runFlow:
+      when:
+        visible: { id: 'download-group-toggle-s-1[23]' }
+        notVisible: 'Open .*'
+      commands:
+        - tapOn: { point: '93%,65%' }
+  - extendedWaitUntil:
+      visible: { id: 'reader-mobi' }
+      timeout: 30000
+  - extendedWaitUntil:
+      visible: 'Book scripts are blocked.'
+      timeout: 30000
+  - assertNotVisible: 'SCRIPT RAN'
+  - assertNotVisible: '.*FILE READ.*'
+  - tapOn: 'External site'
+  - extendedWaitUntil:
+      visible: { id: 'reader-link-url' }
+      timeout: 10000
+  - assertVisible: { id: 'reader-link-url', text: 'https://example.org/bookkeeprr-test' }
+  - takeScreenshot: ipad-link-sheet-mobi
+  - tapOn: { id: 'reader-link-open' }
+  - extendedWaitUntil:
+      notVisible: { id: 'reader-mobi' }
+      timeout: 15000
+  # Safari is in front, pointed at example.org.
+  - extendedWaitUntil:
+      visible: '.*example.org.*'
+      timeout: 20000
+      optional: true
+  - waitForAnimationToEnd: { timeout: 5000 }
+  - takeScreenshot: ipad-safari-mobi
+  - launchApp: { appId: com.bookkeeprr.app, stopApp: false }
+  - extendedWaitUntil:
+      visible: { id: 'reader-mobi' }
+      timeout: 20000
+  - assertVisible: 'Book scripts are blocked.'

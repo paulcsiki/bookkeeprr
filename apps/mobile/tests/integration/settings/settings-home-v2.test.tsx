@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { NavigationContainer } from '@react-navigation/native';
 import Settings from '@/screens/settings/SettingsHome';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 import { AuthProvider } from '@/auth/AuthContext';
@@ -19,6 +20,10 @@ jest.mock('@/auth/token-store', () => ({
     clear: jest.fn(),
   },
 }));
+jest.mock('@/features/reader/lib/useOfflineDownloads', () => ({
+  useOfflineDownloads: () => ({ items: [{ bytes: 2 * 1024 * 1024 }] }),
+}));
+
 it('renders grouped sections + profile card with admin rows', async () => {
   server.use(
     http.get('https://srv/api/mobile/me', () =>
@@ -36,24 +41,64 @@ it('renders grouped sections + profile card with admin rows', async () => {
     <ThemeProvider>
       <AuthProvider>
         <QueryClientProvider client={qc}>
-          <Settings />
+          <NavigationContainer>
+            <Settings />
+          </NavigationContainer>
         </QueryClientProvider>
       </AuthProvider>
     </ThemeProvider>,
   );
-  await waitFor(() => expect(screen.getByText('LIBRARY')).toBeTruthy());
-  expect(screen.getByText('GENERAL')).toBeTruthy();
-  expect(screen.getByText('SOURCES')).toBeTruthy();
-  expect(screen.getByText('ACCESS')).toBeTruthy();
-  expect(screen.getByText('SYSTEM')).toBeTruthy();
-  expect(screen.getByText('APP')).toBeTruthy();
-  expect(screen.getByTestId('row-integrations')).toBeTruthy();
-  expect(screen.getByTestId('row-users')).toBeTruthy();
-  expect(screen.getByTestId('row-auth')).toBeTruthy();
-  expect(screen.getByTestId('row-audit')).toBeTruthy();
-  // Logs is a native admin-gated row in the System group.
-  expect(screen.getByTestId('row-logs')).toBeTruthy();
+  await waitFor(() => expect(screen.getByTestId('settings-group-Library')).toBeTruthy());
+  for (const g of [
+    'You',
+    'On this phone',
+    'Library',
+    'Downloads',
+    'Metadata',
+    'Alerts',
+    'Access',
+    'System',
+  ]) {
+    expect(screen.getByTestId(`settings-group-${g}`)).toBeTruthy();
+  }
+  // Profile card: name falls back to the username, role badge, own email.
+  expect(screen.getByTestId('settings-profile-card')).toBeTruthy();
+  expect(screen.getByText('admin')).toBeTruthy();
+  expect(screen.getByText('ADMIN')).toBeTruthy();
+  for (const id of [
+    'row-devices',
+    'row-my-api-keys',
+    'row-agents',
+    'row-my-notifications',
+    'row-appearance',
+    'row-downloads',
+    'row-version',
+    'row-storage',
+    'row-naming',
+    'row-library-scan',
+    'row-library-sync',
+    'row-indexers',
+    'row-qbittorrent',
+    'row-matcher',
+    'row-auto-grab',
+    'row-metadata',
+    'row-integrations',
+    'row-users',
+    'row-auth',
+    'row-api',
+    'row-updates',
+    'row-housekeeping',
+    'row-audit',
+    'row-logs',
+  ]) {
+    expect(screen.getByTestId(id)).toBeTruthy();
+  }
+  // Local rows carry their values: on-device downloads size and the app version.
+  expect(screen.getByText('2.0 MB')).toBeTruthy();
+  expect(screen.getByText('1.2.0')).toBeTruthy();
+  expect(screen.queryByTestId('settings-member-note')).toBeNull();
   // Cloud Connection is gated off until the cloud service ships
   // (CLOUD_FEATURES_ENABLED=false), so its row must NOT render.
   expect(screen.queryByTestId('row-cloud')).toBeNull();
+  expect(screen.getByTestId('settings-footer')).toBeTruthy();
 });

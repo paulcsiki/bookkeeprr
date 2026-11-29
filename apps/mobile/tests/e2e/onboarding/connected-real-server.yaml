@@ -3,8 +3,8 @@ appId: com.bookkeeprr.app
 #
 # Unlike every other flow under tests/e2e/, this one drives a LIVE bookkeeprr
 # instance instead of the in-app fetch mock. Prerequisites:
-#   1. apps/web running with `BOOKKEEPRR_E2E_LOGIN_BYPASS=1` and a seeded user
-#      (see apps/web/scripts/e2e-seed-user.ts).
+#   1. apps/web running with a seeded user (apps/web/scripts/e2e-seed-user.ts:
+#      username `e2e`, password `e2e-password-1234`).
 #   2. The server reachable from the device/emulator at $BOOKKEEPRR_E2E_SERVER_URL
 #      (e.g. http://10.0.2.2:3000 for an Android emulator reaching the host).
 #
@@ -12,24 +12,76 @@ appId: com.bookkeeprr.app
 #   maestro test -e BOOKKEEPRR_E2E_SERVER_URL=http://10.0.2.2:3000 \
 #     tests/e2e/onboarding/connected-real-server.yaml
 #
-# REAL_SERVER=1 tells the app NOT to install the fetch mock; AUTOAUTH=1 skips
-# the browser handoff and posts the fixed bypass code to the real server.
+# REAL_SERVER=1 tells the app NOT to install the fetch mock. Sign-in is the
+# native form against POST /api/mobile/auth/login, so this also proves the
+# live contract. (AUTOAUTH only short-circuits the single sign-on browser.)
 env:
   EXPO_PUBLIC_MOBILE_E2E: '1'
   EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
   EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
 ---
 - launchApp: { clearState: true }
+# A device left in landscape by an earlier flow would hide the sign-in fields.
+- setOrientation: PORTRAIT
+- assertVisible: { id: 'screen-welcome' }
 - tapOn: { id: 'btn-get-started' }
-- tapOn: { id: 'btn-continue' }
+- assertVisible: { id: 'screen-server-url' }
 - tapOn: { id: 'input-server-url' }
 - inputText: '${BOOKKEEPRR_E2E_SERVER_URL}'
-# Submit via the keyboard's return key (ServerUrl input onSubmitEditing) —
-# avoids the flaky iOS hideKeyboard and the keyboard covering btn-connect.
+# Submit via the keyboard's return key (the input's onSubmitEditing).
 - pressKey: Enter
-# AuthHandoff auto-launches the browser on mount; the AUTOAUTH bypass posts
-# the fixed exchange code to the real server, so no manual tap is needed.
-- assertVisible: { id: 'screen-connected' }
+- extendedWaitUntil:
+    visible: { id: 'screen-sign-in' }
+    timeout: 20000
+- tapOn: { id: 'input-email' }
+- inputText: 'e2e'
+# Return moves to the password field; Return there submits. Let the secure field
+# take focus first and tap it: on iPad (iOS 27) text typed straight away is lost.
+- pressKey: Enter
+- waitForAnimationToEnd: { timeout: 3000 }
+- tapOn: { id: 'input-password' }
+- inputText: 'e2e-password-1234'
+- pressKey: Enter
+# iOS may offer to save the password in a system sheet Maestro can't see
+# (it lives outside the app). Give it a moment and tap where its "Not Now"
+# sits; with no sheet the tap lands on empty space.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      # iOS 27 raises the sheet later on a freshly booted simulator: wait for
+      # its "Not Now" (visible to Maestro on some iOS versions, invisible on
+      # others, hence optional) before the fixed-point tap.
+      - extendedWaitUntil:
+          visible: { text: 'Not Now' }
+          timeout: 10000
+          optional: true
+      # iPad shows the sheet as a centred card Maestro can see: tap its Not Now by
+      # text. The iPhone sheet is invisible to Maestro, so the fixed point is
+      # always tapped too (with no sheet it lands on empty space).
+      - tapOn: { text: 'Not Now', optional: true }
+      - tapOn: { point: '32%,63%' }
+      # iPad: the card can arrive after the taps above (it was seen over the
+      # connected screen). Give it a moment and dismiss it by text if it is still up.
+      - extendedWaitUntil:
+          visible: { text: 'Not Now' }
+          timeout: 4000
+          optional: true
+      - runFlow:
+          when: { visible: { text: 'Not Now' } }
+          commands:
+            - tapOn: { text: 'Not Now' }
+      # The iPad card is invisible to Maestro here (the app's hierarchy is hidden
+      # behind it, so screen-connected is not found either) and its Not Now sits
+      # at 41%,59%, not where the iPhone sheet's does: while the app is still
+      # hidden, tap there (the tablet sign-in subflow uses the same point).
+      - runFlow:
+          when: { notVisible: { id: 'screen-connected' } }
+          commands:
+            - tapOn: { point: '41%,59%' }
+- extendedWaitUntil:
+    visible: { id: 'screen-connected' }
+    timeout: 20000
 - assertVisible: { id: 'btn-go-library' }
 - tapOn: { id: 'btn-go-library' }
 - assertVisible: { id: 'screen-library-grid' }

@@ -1,0 +1,53 @@
+appId: com.bookkeeprr.app
+# Harness-only measurement flow (run via --flows; works on any seed, the bulk
+# one for the large-library numbers and the default one for the baseline).
+# It only marks the phases in the Maestro log ("GFX-RESET-slow" ...); a
+# watcher outside the flow runs `adb shell dumpsys gfxinfo ... reset` and the
+# dump when it sees each marker (see the perf notes in the run's results).
+#
+#   slow: four long-duration drags (2000 ms), alternating down and up.
+#   fling: eight fast flings (100 ms), alternating down and up.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+onFlowStart:
+  - setOrientation: PORTRAIT
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil:
+    visible: { id: 'screen-library-grid' }
+    timeout: 30000
+- extendedWaitUntil:
+    visible: { id: 'grid-card-.*' }
+    timeout: 60000
+- waitForAnimationToEnd: { timeout: 5000 }
+
+- evalScript: ${console.log('GFX-RESET-slow')}
+- extendedWaitUntil: { visible: { id: 'never-present' }, timeout: 4000, optional: true }
+- swipe: { start: '50%,80%', end: '50%,25%', duration: 2000 }
+- swipe: { start: '50%,80%', end: '50%,25%', duration: 2000 }
+- swipe: { start: '50%,25%', end: '50%,80%', duration: 2000 }
+- swipe: { start: '50%,25%', end: '50%,80%', duration: 2000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- evalScript: ${console.log('GFX-DUMP-slow')}
+- extendedWaitUntil: { visible: { id: 'never-present' }, timeout: 4000, optional: true }
+
+- evalScript: ${console.log('GFX-RESET-fling')}
+- extendedWaitUntil: { visible: { id: 'never-present' }, timeout: 4000, optional: true }
+- swipe: { start: '50%,85%', end: '50%,15%', duration: 100 }
+- swipe: { start: '50%,85%', end: '50%,15%', duration: 100 }
+- swipe: { start: '50%,85%', end: '50%,15%', duration: 100 }
+- swipe: { start: '50%,85%', end: '50%,15%', duration: 100 }
+- swipe: { start: '50%,15%', end: '50%,85%', duration: 100 }
+- swipe: { start: '50%,15%', end: '50%,85%', duration: 100 }
+- swipe: { start: '50%,15%', end: '50%,85%', duration: 100 }
+- swipe: { start: '50%,15%', end: '50%,85%', duration: 100 }
+- waitForAnimationToEnd: { timeout: 8000 }
+- evalScript: ${console.log('GFX-DUMP-fling')}
+- extendedWaitUntil: { visible: { id: 'never-present' }, timeout: 4000, optional: true }
+- assertVisible: { id: 'grid-card-.*' }

@@ -1,0 +1,61 @@
+{
+  "_synthetic": true,
+  "data": {
+    "downloadStatus": {
+      "state": "STARTED",
+      "queue": [
+        {
+          "position": 0,
+          "progress": 0.4,
+          "state": "DOWNLOADING",
+          "tries": 0,
+          "chapter": {
+            "id": 1,
+            "mangaId": 1,
+            "chapterNumber": 1,
+            "isDownloaded": false,
+            "pageCount": 3
+          },
+          "manga": {
+            "id": 1,
+            "title": "Test Manga"
+          }
+        },
+        {
+          "position": 1,
+          "progress": 0,
+          "state": "QUEUED",
+          "tries": 0,
+          "chapter": {
+            "id": 2,
+            "mangaId": 1,
+            "chapterNumber": 2,
+            "isDownloaded": false,
+            "pageCount": -1
+          },
+          "manga": {
+            "id": 1,
+            "title": "Test Manga"
+          }
+        },
+        {
+          "position": 2,
+          "progress": 0,
+          "state": "ERROR",
+          "tries": 3,
+          "chapter": {
+            "id": 3,
+            "mangaId": 1,
+            "chapterNumber": 0.5,
+            "isDownloaded": false,
+            "pageCount": 3
+          },
+          "manga": {
+            "id": 1,
+            "title": "Test Manga"
+          }
+        }
+      ]
+    }
+  }
+}

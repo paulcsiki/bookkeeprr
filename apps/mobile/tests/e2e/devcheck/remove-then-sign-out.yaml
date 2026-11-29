@@ -1,0 +1,70 @@
+appId: com.bookkeeprr.app
+# Device check, real server behind the fault proxy (setup as in
+# server-down-recovery.yaml), run by hand: remove a download, then sign out
+# inside the 5 s Undo window. The removal belongs to the old session, so it
+# is dropped: no DELETE reaches the server, and after signing in again the
+# download is still there. Seed: download 1 'Seed Manga v03' (downloading).
+---
+- runScript: { file: scripts/proxy.js, env: { DC: 'reset' } }
+- runFlow:
+    file: subflows/sign-in.yaml
+    env:
+      BK_SERVER_URL: '${BK_PROXY_URL}'
+# Park Settings at the bottom so Sign out is one tap away later.
+- tapOn: { id: 'tab-settings' }
+- scrollUntilVisible:
+    element: { id: 'btn-signout' }
+    visibilityPercentage: 50
+    centerElement: true
+    timeout: 40000
+- tapOn:
+    id: 'tab-home'
+    repeat: 2
+- extendedWaitUntil:
+    visible: { id: 'home-activity-button' }
+    timeout: 10000
+- tapOn: { id: 'home-activity-button' }
+- extendedWaitUntil:
+    visible: { id: 'queue-open-1' }
+    timeout: 15000
+- tapOn: { id: 'queue-open-1' }
+- extendedWaitUntil:
+    visible: { id: 'queue-detail-remove' }
+    timeout: 10000
+- tapOn: { id: 'queue-detail-remove' }
+- extendedWaitUntil:
+    visible: { id: 'remove-confirm' }
+    timeout: 5000
+- runScript: { file: scripts/proxy.js, env: { DC: 'now', DC_KEY: 't0' } }
+- tapOn: { id: 'remove-confirm' }
+# Inside the Undo window: sign out.
+- tapOn: { id: 'tab-settings' }
+- tapOn: { id: 'btn-signout' }
+- tapOn: { id: 'btn-signout-confirm' }
+- extendedWaitUntil:
+    visible: { id: 'screen-.*(welcome|sign-in|server-url).*' }
+    timeout: 20000
+- runScript: { file: scripts/proxy.js, env: { DC: 'now', DC_KEY: 't1' } }
+- assertTrue: ${output.t1.now - output.t0.now < 5}
+# Past the window: still no DELETE.
+- extendedWaitUntil:
+    visible: { id: 'never-present' }
+    timeout: 8000
+    optional: true
+- runScript:
+    file: scripts/proxy.js
+    env: { DC: 'count?prefix=/api/downloads&method=DELETE&since=${output.t0.now}', DC_KEY: 'del' }
+- assertTrue: ${output.del.count == 0}
+# Signed in again: the download is still there.
+- runFlow:
+    file: subflows/sign-in.yaml
+    env:
+      BK_SERVER_URL: '${BK_PROXY_URL}'
+- tapOn:
+    id: 'tab-home'
+    repeat: 2
+- tapOn: { id: 'home-activity-button' }
+- extendedWaitUntil:
+    visible: { id: 'queue-row-1' }
+    timeout: 15000
+- takeScreenshot: remove-signout-01-still-there

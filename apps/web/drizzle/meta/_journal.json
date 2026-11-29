@@ -288,6 +288,181 @@
       "when": 1782038840137,
       "tag": "0040_downloads_stall_tracking",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1794525835714,
+      "tag": "0041_downloads_client_ref",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1794525841020,
+      "tag": "0042_downloads_drop_qbt_hash",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "6",
+      "when": 1794530333592,
+      "tag": "0043_suwayomi_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "6",
+      "when": 1794531494949,
+      "tag": "0044_series_owned_through_chapter",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1794564158073,
+      "tag": "0045_library_files_bundled_chapters",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "6",
+      "when": 1794678633826,
+      "tag": "0046_white_the_hand",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1795209112341,
+      "tag": "0047_sessions_remember",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1795215867559,
+      "tag": "0048_flashy_lake",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1795288249767,
+      "tag": "0049_shallow_krista_starr",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1795303972344,
+      "tag": "0050_users_credential_epoch",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "6",
+      "when": 1795310297903,
+      "tag": "0051_mobile_tokens_install_id",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "6",
+      "when": 1795345723056,
+      "tag": "0052_future_floor",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "6",
+      "when": 1795356538280,
+      "tag": "0053_users_totp_last_step",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "6",
+      "when": 1795363979581,
+      "tag": "0054_reading_progress_up_next_placeholder",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "6",
+      "when": 1795551155786,
+      "tag": "0055_series_monitoring_auto_disabled",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "6",
+      "when": 1795551406833,
+      "tag": "0056_series_added_by_user",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1795551944835,
+      "tag": "0057_release_stall_count",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "6",
+      "when": 1795552296746,
+      "tag": "0058_user_push_preferences",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "6",
+      "when": 1795563567719,
+      "tag": "0059_many_stone_men",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "6",
+      "when": 1795563760757,
+      "tag": "0060_silky_rafael_vega",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "6",
+      "when": 1795563839004,
+      "tag": "0061_seed_user_push_from_server",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "6",
+      "when": 1795565320745,
+      "tag": "0062_wandering_joshua_kane",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "6",
+      "when": 1795567717117,
+      "tag": "0063_third_sandman",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "6",
+      "when": 1795567862735,
+      "tag": "0064_needy_korvac",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "6",
+      "when": 1795571836508,
+      "tag": "0065_famous_james_howlett",
+      "breakpoints": true
     }
   ]
 }

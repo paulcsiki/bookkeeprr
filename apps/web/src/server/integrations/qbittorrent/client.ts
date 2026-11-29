@@ -55,6 +55,8 @@ const defaultFetcher: Fetcher = async (url, init) => {
 let activeFetcher: Fetcher = defaultFetcher;
 
 let sessionCookie: string | null = null;
+/** Which pause/resume endpoint names the server speaks (null = not yet known). */
+let runActionNames: 'v4' | 'v5' | null = null;
 
 export function __setQbtFetcherForTests(f: Fetcher): void {
   activeFetcher = f;
@@ -62,6 +64,7 @@ export function __setQbtFetcherForTests(f: Fetcher): void {
 export function __resetQbtForTests(): void {
   activeFetcher = defaultFetcher;
   sessionCookie = null;
+  runActionNames = null;
 }
 
 function baseUrl(c: QbtConnection): string {
@@ -117,6 +120,13 @@ export async function testConnection(c: QbtConnection): Promise<void> {
   if (!res.ok) throw new QbittorrentError(`torrents/info HTTP ${res.status}`, res.status);
 }
 
+/** The qBittorrent application version, e.g. `v5.0.2`. */
+export async function getAppVersion(c: QbtConnection): Promise<string> {
+  const res = await authedCall(c, `${baseUrl(c)}/api/v2/app/version`);
+  if (!res.ok) throw new QbittorrentError(`app/version HTTP ${res.status}`, res.status);
+  return (await res.text()).trim();
+}
+
 export type AddTorrentInput = {
   /** Magnet URI or http(s) URL. Used when `torrentFile` is not provided. */
   url?: string;
@@ -125,7 +135,8 @@ export type AddTorrentInput = {
   torrentFile?: Uint8Array;
   category: string;
   tags: string[];
-  savePath: string;
+  /** Omitted: qBittorrent uses its own default save path. */
+  savePath?: string;
 };
 
 export async function addTorrent(c: QbtConnection, input: AddTorrentInput): Promise<void> {
@@ -144,7 +155,7 @@ export async function addTorrent(c: QbtConnection, input: AddTorrentInput): Prom
   }
   form.set('category', input.category);
   if (input.tags.length > 0) form.set('tags', input.tags.join(','));
-  form.set('savepath', input.savePath);
+  if (input.savePath) form.set('savepath', input.savePath);
   const res = await authedCall(c, `${baseUrl(c)}/api/v2/torrents/add`, {
     method: 'POST',
     body: form,
@@ -249,24 +260,46 @@ export async function getTorrentFiles(c: QbtConnection, hash: string): Promise<Q
   return v.data;
 }
 
+// qBittorrent 5.0 (WebAPI 2.11) renamed torrents/pause + torrents/resume to
+// torrents/stop + torrents/start and removed the old names (they answer 404).
+// Try the 4.x name first, fall back to the 5.x name on a 404, and remember
+// which one this server speaks so later calls make a single request.
+type RunAction = 'pause' | 'resume';
+const V5_ACTION: Record<RunAction, string> = { pause: 'stop', resume: 'start' };
+
+async function postRunAction(c: QbtConnection, action: RunAction, hashes: string): Promise<void> {
+  const body = new URLSearchParams({ hashes }).toString();
+  const post = (name: string) =>
+    authedCall(c, `${baseUrl(c)}/api/v2/torrents/${name}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body,
+    });
+  const names: Record<'v4' | 'v5', string> = { v4: action, v5: V5_ACTION[action] };
+  const first = runActionNames ?? 'v4';
+  const second = first === 'v4' ? 'v5' : 'v4';
+  let res = await post(names[first]);
+  if (res.ok) {
+    runActionNames = first;
+    return;
+  }
+  // Only a 404 means "wrong API generation"; anything else is a real error.
+  if (res.status !== 404) {
+    throw new QbittorrentError(`torrents/${names[first]} HTTP ${res.status}`, res.status);
+  }
+  res = await post(names[second]);
+  if (!res.ok) {
+    throw new QbittorrentError(`torrents/${names[second]} HTTP ${res.status}`, res.status);
+  }
+  runActionNames = second;
+}
+
 export async function pauseTorrent(c: QbtConnection, hash: string): Promise<void> {
-  const body = new URLSearchParams({ hashes: hash });
-  const res = await authedCall(c, `${baseUrl(c)}/api/v2/torrents/pause`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: body.toString(),
-  });
-  if (!res.ok) throw new QbittorrentError(`torrents/pause HTTP ${res.status}`, res.status);
+  await postRunAction(c, 'pause', hash);
 }
 
 export async function resumeTorrent(c: QbtConnection, hash: string): Promise<void> {
-  const body = new URLSearchParams({ hashes: hash });
-  const res = await authedCall(c, `${baseUrl(c)}/api/v2/torrents/resume`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: body.toString(),
-  });
-  if (!res.ok) throw new QbittorrentError(`torrents/resume HTTP ${res.status}`, res.status);
+  await postRunAction(c, 'resume', hash);
 }
 
 export async function deleteTorrent(
@@ -311,11 +344,5 @@ export async function pauseTorrentsByCategory(
     }
   }
   if (hashes.length === 0) return;
-  const body = new URLSearchParams({ hashes: hashes.join('|') });
-  const res = await authedCall(c, `${baseUrl(c)}/api/v2/torrents/pause`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: body.toString(),
-  });
-  if (!res.ok) throw new QbittorrentError(`torrents/pause HTTP ${res.status}`, res.status);
+  await postRunAction(c, 'pause', hashes.join('|'));
 }

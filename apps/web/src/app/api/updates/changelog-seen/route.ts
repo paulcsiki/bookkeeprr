@@ -1,17 +1,19 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getSessionByToken } from '@/server/db/sessions';
 import { getUser, updateUser } from '@/server/db/users';
-import { readSessionCookie } from '@/server/auth/session-cookie';
+import { authenticateForGate } from '@/server/auth/require-admin';
 
 export const dynamic = 'force-dynamic';
 
+/**
+ * The signed-in user: any user credential (session cookie, forward-auth,
+ * mobile Bearer, personal API key, AI agent). The X-Api-Key system actor has
+ * no user (401).
+ */
 async function resolveUserId(req: Request): Promise<number | null> {
-  const token = readSessionCookie(req);
-  if (token === null) return null;
-  const session = await getSessionByToken(token);
-  if (session === null || session.expiresAt <= new Date()) return null;
-  const user = await getUser(session.userId);
+  const auth = await authenticateForGate(req);
+  if (auth.kind !== 'authenticated' || auth.actor === 'system') return null;
+  const user = await getUser(auth.actor.userId);
   if (user === null || user.disabled) return null;
   return user.id;
 }

@@ -114,7 +114,13 @@ describe('mapOfflineGroups', () => {
       entry({
         readableKey: 'page_file_8',
         bytes: 100,
-        manifest: { type: 'comics', localPaths: ['/d/p0'], title: 'Solo Volume', seriesId: 8, downloadedAt: 1 },
+        manifest: {
+          type: 'comics',
+          localPaths: ['/d/p0'],
+          title: 'Solo Volume',
+          seriesId: 8,
+          downloadedAt: 1,
+        },
       }),
     ]);
     expect(withTitle[0]!.seriesName).toBe('Solo Volume');
@@ -134,12 +140,24 @@ describe('mapOfflineGroups', () => {
       entry({
         readableKey: 'page_file_1',
         bytes: 100,
-        manifest: { type: 'comics', localPaths: ['/d/a'], seriesName: 'S', seriesId: 5, downloadedAt: 2000 },
+        manifest: {
+          type: 'comics',
+          localPaths: ['/d/a'],
+          seriesName: 'S',
+          seriesId: 5,
+          downloadedAt: 2000,
+        },
       }),
       entry({
         readableKey: 'page_file_2',
         bytes: 200,
-        manifest: { type: 'comics', localPaths: ['/d/b'], seriesName: 'S', seriesId: 5, downloadedAt: 1000 },
+        manifest: {
+          type: 'comics',
+          localPaths: ['/d/b'],
+          seriesName: 'S',
+          seriesId: 5,
+          downloadedAt: 1000,
+        },
       }),
     ]);
     expect(items).toHaveLength(1);
@@ -203,7 +221,13 @@ describe('mapOfflineGroups', () => {
       entry({
         readableKey: 'page_file_7',
         bytes: 50,
-        manifest: { type: 'comics', localPaths: ['/d/a'], seriesName: 'S', seriesId: 9, downloadedAt: 1 },
+        manifest: {
+          type: 'comics',
+          localPaths: ['/d/a'],
+          seriesName: 'S',
+          seriesId: 9,
+          downloadedAt: 1,
+        },
       }),
     ]);
     expect(items[0]!.volumes[0]!.title).toBe('S');

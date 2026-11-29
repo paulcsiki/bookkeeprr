@@ -6,6 +6,7 @@
  */
 
 import type { ContentType } from '@bookkeeprr/types';
+import { continuePositionLabel } from '@bookkeeprr/logic';
 import { listContinueReading } from '@/server/db/reading-progress';
 import {
   getPeriodStatsWithDelta,
@@ -55,6 +56,10 @@ export type ContinueItem = {
    * null when neither is known (the widget falls back to the series page).
    */
   readerHref: string | null;
+  /** Per-content-type position label ("Vol. 8", "Issue 3", a title), or null. */
+  positionLabel: string | null;
+  /** ISO timestamp of the newest progress write (the "last read" note). */
+  lastReadAt?: string;
 };
 
 /** A recently-added library tile. */
@@ -64,6 +69,8 @@ export type RecentItem = {
   contentType: ContentType;
   coverUrl: string | null;
   author: string | null;
+  /** ISO timestamp the series was added (the "added 2d ago" note). */
+  addedAt: string;
 };
 
 /** A resolved upcoming-release row. */
@@ -73,6 +80,8 @@ export type ReleaseItem = {
   title: string;
   contentType: ContentType;
   coverUrl: string | null;
+  /** Release day (YYYY-MM-DD, UTC) for the date tile. */
+  date: string;
   /** Pre-formatted "in N days" / "Tomorrow" / date label. */
   whenLabel: string;
   /** Mono detail, e.g. "Vol. 14". */
@@ -122,9 +131,7 @@ function bestTitle(r: {
   titleRomaji?: string | null;
   titleNative?: string | null;
 }): string {
-  return (
-    r.title ?? r.titleEnglish ?? r.titleRomaji ?? r.titleNative ?? 'Untitled'
-  );
+  return r.title ?? r.titleEnglish ?? r.titleRomaji ?? r.titleNative ?? 'Untitled';
 }
 
 /** Map a per-type format mix to the dominant content type (the fav). */
@@ -172,6 +179,36 @@ function formatReleaseWhen(date: string, today: string): { label: string; soon: 
 }
 
 /**
+ * In-progress (not finished, has some position) titles for a user, newest
+ * first. Shared by the dashboard and the library's continue-reading shelf.
+ */
+export async function loadContinueItems(userId: number, limit: number): Promise<ContinueItem[]> {
+  const rows = await listContinueReading(userId, limit, { inProgressOnly: true });
+  return rows
+    .filter((r) => !r.finished && r.position > 0 && r.position < 0.999)
+    .map((r) => ({
+      readableKey: r.readableKey,
+      title: bestTitle(r),
+      contentType: r.contentType as ContentType,
+      coverUrl: r.coverUrl,
+      pct: Math.round(Math.max(0, Math.min(1, r.position)) * 100),
+      seriesId: r.seriesId,
+      readerHref:
+        r.libraryFileId != null
+          ? `/read/f/${r.libraryFileId}`
+          : r.volumeId != null
+            ? `/read/v/${r.volumeId}`
+            : null,
+      positionLabel: continuePositionLabel({
+        contentType: r.contentType as ContentType,
+        volumeNumber: r.volumeNumber,
+        volumeTitle: r.volumeTitle,
+      }),
+      lastReadAt: r.updatedAt.toISOString(),
+    }));
+}
+
+/**
  * Assemble the full dashboard payload for a user + period. Designed to be called
  * from the server page (and from tests) with an injectable `today` for
  * determinism.
@@ -183,7 +220,7 @@ export async function loadDashboardData(
   today: string = utcDayString(new Date()),
 ): Promise<DashboardData> {
   const [
-    continueRows,
+    continueItems,
     statsDelta,
     distribution,
     trendPoints,
@@ -198,7 +235,7 @@ export async function loadDashboardData(
     leaderboards,
     server,
   ] = await Promise.all([
-    listContinueReading(userId, CONTINUE_LIMIT),
+    loadContinueItems(userId, CONTINUE_LIMIT),
     getPeriodStatsWithDelta(userId, period, today),
     getDailyDistribution(userId, period, today),
     getWeeklyTrend(userId, 12, today),
@@ -216,24 +253,6 @@ export async function loadDashboardData(
     Promise.all(METRICS.map((m) => getLeaderboard(period, m, today))),
     getServerTotals(period, today),
   ]);
-
-  // Continue reading: in-progress (not finished, has some position) titles.
-  const continueItems: ContinueItem[] = continueRows
-    .filter((r) => !r.finished && r.position > 0 && r.position < 0.999)
-    .map((r) => ({
-      readableKey: r.readableKey,
-      title: bestTitle(r),
-      contentType: r.contentType as ContentType,
-      coverUrl: r.coverUrl,
-      pct: Math.round(Math.max(0, Math.min(1, r.position)) * 100),
-      seriesId: r.seriesId,
-      readerHref:
-        r.libraryFileId != null
-          ? `/read/f/${r.libraryFileId}`
-          : r.volumeId != null
-            ? `/read/v/${r.volumeId}`
-            : null,
-    }));
 
   // Format mix: drop the `other` sentinel from the typed donut view.
   const byType: Partial<Record<ContentType, number>> = {};
@@ -253,19 +272,21 @@ export async function loadDashboardData(
       contentType: s.contentType as ContentType,
       coverUrl: s.coverUrl,
       author: s.author,
+      addedAt: s.addedAt.toISOString(),
     }));
 
   const releases: ReleaseItem[] = calendarRows.slice(0, RELEASES_LIMIT).map((c: CalendarEntry) => {
     const { label, soon } = formatReleaseWhen(c.date, today);
     const isAudio = c.contentType === 'audiobook';
-    const detail =
-      c.volumeTitle ?? (isAudio ? c.seriesTitle : `Vol. ${c.volumeNumber}`);
+    const detail = c.volumeTitle ?? (isAudio ? c.seriesTitle : `Vol. ${c.volumeNumber}`);
     return {
       seriesId: c.seriesId,
-      volumeId: c.volumeId,
+      // The default (volumes-only) calendar listing always carries a volume id.
+      volumeId: c.volumeId as number,
       title: c.seriesTitle,
       contentType: c.contentType,
       coverUrl: c.coverUrl,
+      date: c.date,
       whenLabel: label,
       detail,
       soon,

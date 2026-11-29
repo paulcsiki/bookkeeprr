@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { ChevronLeft, Check, Compass, Globe, Plus, Search, SearchX } from 'lucide-react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { EmptyState } from '@bookkeeprr/ui';
@@ -19,8 +21,19 @@ import {
 import { RiffleLoader } from './RiffleLoader';
 import { Cover } from '@/components/Cover';
 import { DiscoverDetailDialog } from './DiscoverDetailDialog';
-import type { DiscoverResult } from '@/app/api/discover/search/route';
-import type { DiscoverSource } from '@/app/api/discover/sources/route';
+import { SuwayomiSearchResults, SuwayomiTile } from './SuwayomiResults';
+import { RetryErrorLine } from './RetryErrorLine';
+import { ProviderErrorNotice } from './ProviderErrorNotice';
+import { NotConfiguredHint } from './NotConfiguredHint';
+import { useDiscoverFilter } from '@/components/discover/useDiscoverFilter';
+import { ProviderPicker } from '@/components/discover/ProviderPicker';
+import { SuwayomiSourcePicker } from '@/components/discover/SuwayomiSourcePicker';
+import { providerServes } from '@/server/discover/providers';
+import type {
+  DiscoverProviderError,
+  DiscoverResult,
+  NotConfiguredProvider,
+} from '@/app/api/discover/search/route';
 import type { BrowseRow } from '@/server/discover/browse';
 
 type Mode = 'browse' | 'searching' | 'results' | 'category';
@@ -31,6 +44,36 @@ type CategoryPage = {
   hasMore: boolean;
 };
 type Filter = 'all' | DType;
+
+// One page of /api/discover/search. `hasNextPage` is set only for a single
+// Suwayomi source; every other search is one page.
+type SearchPage = {
+  results: DiscoverResult[];
+  tookMs: number;
+  errors?: Record<string, string>;
+  /** Providers that failed for this request; the others' results are kept. */
+  providerErrors?: DiscoverProviderError[];
+  /** Providers that are on but not set up (skipped; shown as a hint). */
+  notConfigured?: NotConfiguredProvider[];
+  hasNextPage?: boolean;
+};
+
+/** Throws with the route's `error` / `message` text when it sends one. */
+async function readJson<T>(r: Response): Promise<T> {
+  if (!r.ok) {
+    const body = (await r.json().catch(() => null)) as { error?: string; message?: string } | null;
+    throw new Error(body?.error ?? body?.message ?? `HTTP ${r.status}`);
+  }
+  return r.json() as Promise<T>;
+}
+
+const SUWAYOMI_SETTINGS_LINK = { href: '/settings/suwayomi', label: 'Suwayomi settings' };
+
+/** Type order for picking a browse type under the All chip. */
+const BROWSE_TYPE_ORDER: DType[] = ['manga', 'comic', 'light_novel', 'ebook', 'audiobook'];
+
+/** Suwayomi browse rows carry their source; "See all" needs it too. */
+const isSuwayomiRow = (id: string): boolean => id.startsWith('suwayomi-');
 
 // Display shape for a tile: the lossy BrowseItem projection plus the original
 // DiscoverResult, which the detail modal / add flow needs in full.
@@ -80,6 +123,7 @@ function browseItemFromApi(item: BrowseRow['items'][number]): TileItem {
     inLib: item.inLib,
     malId: item.malId ?? null,
     sources: item.sources,
+    ...(item.suwayomi ? { suwayomi: item.suwayomi } : {}),
   });
 }
 
@@ -121,39 +165,40 @@ function DiscoverTile({
           alt=""
           hideType
         >
-        {/* type pill */}
-        <span
-          className="absolute left-2 top-2 z-10 font-mono text-[9px] uppercase tracking-[0.1em]"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            height: 18,
-            padding: '0 6px',
-            borderRadius: 999,
-            color: `var(--color-${TOKEN_FOR_TYPE[d.k]})`,
-            // Solid card background (matches <ContentTypePill>) — never a
-            // translucent tint, which reads faint over cover art.
-            background: 'var(--color-card)',
-            border: `1px solid oklch(from var(--color-${TOKEN_FOR_TYPE[d.k]}) l c h / 0.5)`,
-          }}
-        >
-          {DLABEL[d.k]}
-        </span>
-        {inLib ? (
-          <span className="absolute right-2 top-2 z-10 grid h-5 w-5 place-items-center rounded-full border border-border bg-card">
-            <Check className="h-3 w-3 text-ok" strokeWidth={2.4} />
-          </span>
-        ) : (
+          {/* type pill */}
           <span
-            className="absolute bottom-2 right-2 z-10 grid h-7 w-7 place-items-center rounded-md bg-primary text-primary-foreground opacity-0 transition-opacity group-hover:opacity-100"
+            className="absolute left-2 top-2 z-10 font-mono text-[9px] uppercase tracking-[0.1em]"
             style={{
-              boxShadow: '0 6px 16px -4px color-mix(in oklab, var(--color-primary) 60%, transparent)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              height: 18,
+              padding: '0 6px',
+              borderRadius: 999,
+              color: `var(--color-${TOKEN_FOR_TYPE[d.k]})`,
+              // Solid card background (matches <ContentTypePill>) — never a
+              // translucent tint, which reads faint over cover art.
+              background: 'var(--color-card)',
+              border: `1px solid oklch(from var(--color-${TOKEN_FOR_TYPE[d.k]}) l c h / 0.5)`,
             }}
-            aria-label="Add to library"
           >
-            <Plus className="h-4 w-4" strokeWidth={2.4} />
+            {DLABEL[d.k]}
           </span>
-        )}
+          {inLib ? (
+            <span className="absolute right-2 top-2 z-10 grid h-5 w-5 place-items-center rounded-full border border-border bg-card">
+              <Check className="h-3 w-3 text-ok" strokeWidth={2.4} />
+            </span>
+          ) : (
+            <span
+              className="absolute bottom-2 right-2 z-10 grid h-7 w-7 place-items-center rounded-md bg-primary text-primary-foreground opacity-0 transition-opacity group-hover:opacity-100"
+              style={{
+                boxShadow:
+                  '0 6px 16px -4px color-mix(in oklab, var(--color-primary) 60%, transparent)',
+              }}
+              aria-label="Add to library"
+            >
+              <Plus className="h-4 w-4" strokeWidth={2.4} />
+            </span>
+          )}
         </Cover>
       </div>
       <div className="min-w-0">
@@ -171,6 +216,21 @@ function DiscoverTile({
   );
 }
 
+/** Suwayomi results get their own card (proxied cover, source line). */
+function Tile({
+  d,
+  onOpen,
+}: {
+  d: TileItem;
+  onOpen: (r: DiscoverResult) => void;
+}): React.JSX.Element {
+  return d.result.suwayomi ? (
+    <SuwayomiTile result={d.result} onOpen={onOpen} />
+  ) : (
+    <DiscoverTile d={d} onOpen={onOpen} />
+  );
+}
+
 // The CSS variable for discover grid columns.
 // Default: 6 columns; tablet (768-1023px) overrides to 5 via discover.css.
 const GRID_STYLE = {
@@ -183,18 +243,21 @@ export function DiscoverClient(_props?: { cols?: number }): React.JSX.Element {
   const [mode, setMode] = useState<Mode>('browse');
   // The content-type filter. Defaults to manga on first visit and persists the
   // last choice; it drives both the browse rails and the search content-type.
-  const [activeType, setActiveType] = useLocalStorage<Filter>('bookkeeprr.discover.type', 'manga');
+  const [savedType, setSavedType] = useLocalStorage<Filter>('bookkeeprr.discover.type', 'manga');
+  // A session-only type override (a `?q=` deep link searches every type without
+  // touching the saved choice). An explicit chip pick clears it and persists.
+  const [typeOverride, setTypeOverride] = useState<Filter | null>(null);
+  const activeType: Filter = typeOverride ?? savedType;
+  const setActiveType = useCallback(
+    (v: Filter) => {
+      setTypeOverride(null);
+      setSavedType(v);
+    },
+    [setSavedType],
+  );
   const [query, setQuery] = useState('');
   // The query that was last submitted (drives the search API call).
   const [submittedQuery, setSubmittedQuery] = useState('');
-  // The submitted content-type filter at time of search.
-  // Transient filter applied to search results in results mode. Kept separate
-  // from the persisted `activeType` so re-filtering results never overwrites the
-  // user's persisted browse type.
-  const [resultFilter, setResultFilter] = useState<Filter>('all');
-  // Real search results from the API.
-  const [searchResults, setSearchResults] = useState<TileItem[]>([]);
-  const [searchMeta, setSearchMeta] = useState<{ query: string; tookMs: number } | null>(null);
   // The result whose detail modal is open (null = closed).
   const [detailResult, setDetailResult] = useState<DiscoverResult | null>(null);
   // The category being browsed in 'category' mode (the "See all" infinite view).
@@ -203,35 +266,52 @@ export function DiscoverClient(_props?: { cols?: number }): React.JSX.Element {
     label: string;
     meta: string;
     contentType: DType;
+    sourceId?: string;
   } | null>(null);
+  // Provider (+ Suwayomi source) filter, persisted. Queries wait for `hydrated`
+  // so nothing fires for `all` before the stored choice applies.
+  const filter = useDiscoverFilter(activeType, 'bookkeeprr.discover');
+  const { provider, hydrated } = filter;
+  const sourceId = provider === 'suwayomi' ? filter.sourceId : null;
+  const needsSource = provider === 'suwayomi' && sourceId === null;
 
-  // -------------------------------------------------------------------------
-  // Sources: /api/discover/sources
-  // -------------------------------------------------------------------------
-  const sourcesQuery = useQuery<{ sources: DiscoverSource[] }>({
-    queryKey: ['discover-sources'],
-    queryFn: async () => {
-      const r = await fetch('/api/discover/sources');
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return r.json() as Promise<{ sources: DiscoverSource[] }>;
-    },
-    staleTime: 5 * 60_000,
-  });
-  const configuredCount = sourcesQuery.data?.sources.filter((s) => s.configured).length
-    ?? DSOURCES.length;
+  // Connected metadata sources, from the filter's /api/discover/sources query
+  // (Suwayomi is not counted; it is not a metadata source).
+  const metadataSources = filter.options.providers.filter((p) => p.id !== 'suwayomi');
+  const configuredCount =
+    metadataSources.length > 0
+      ? metadataSources.filter((s) => s.configured).length
+      : DSOURCES.length;
+  const suwayomiError = provider === 'suwayomi' ? filter.options.suwayomiError : undefined;
+  // "All sources" searches the preferred sources; with none set it has nothing to search.
+  const noPreferredSources =
+    provider === 'suwayomi' &&
+    sourceId === null &&
+    !filter.options.suwayomiSources.some((s) => s.preferredRank !== null);
 
   // -------------------------------------------------------------------------
   // Browse: /api/discover/browse?contentType=<type> (live data; loader shown
   // while fetching). The "All" filter has no cross-type browse source yet, so it
-  // falls back to the manga rails.
+  // falls back to the manga rails, or with a provider picked to the first type
+  // that provider serves (ComicVine browses comics).
   // -------------------------------------------------------------------------
-  const browseType: DType = activeType === 'all' ? 'manga' : activeType;
-  const browseQuery = useQuery<{ rows: BrowseRow[] }>({
-    queryKey: ['discover-browse', browseType],
+  const browseType: DType =
+    activeType !== 'all'
+      ? activeType
+      : provider === 'all'
+        ? 'manga'
+        : (BROWSE_TYPE_ORDER.find((t) => providerServes(provider, t)) ?? 'manga');
+  const browseQuery = useQuery<{ rows: BrowseRow[]; providerErrors?: DiscoverProviderError[] }>({
+    queryKey: ['discover-browse', browseType, provider, sourceId],
+    // Suwayomi browse needs a source; the body shows a prompt instead.
+    enabled: hydrated && !needsSource,
     queryFn: async () => {
-      const r = await fetch(`/api/discover/browse?contentType=${browseType}`);
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return r.json() as Promise<{ rows: BrowseRow[] }>;
+      const qs = new URLSearchParams({ contentType: browseType });
+      if (provider !== 'all') qs.set('provider', provider);
+      if (sourceId) qs.set('sourceId', sourceId);
+      return readJson<{ rows: BrowseRow[]; providerErrors?: DiscoverProviderError[] }>(
+        await fetch(`/api/discover/browse?${qs.toString()}`),
+      );
     },
     staleTime: 5 * 60_000,
   });
@@ -243,28 +323,49 @@ export function DiscoverClient(_props?: { cols?: number }): React.JSX.Element {
   // -------------------------------------------------------------------------
   // Search: /api/discover/search
   // -------------------------------------------------------------------------
-  const searchQuery = useQuery<{
-    results: DiscoverResult[];
-    tookMs: number;
-    errors?: Record<string, string>;
-  }>({
-    // Always search every type (no server narrowing) so the result-filter chips
-    // keep their real counts and stay clickable — narrowing by type would zero
-    // out the other chips and trap the selection until "All" is re-picked.
-    queryKey: ['discover-search', submittedQuery],
-    enabled: submittedQuery.trim().length > 0 && mode === 'searching',
-    queryFn: async () => {
+  const searchQuery = useInfiniteQuery<SearchPage>({
+    // The selected content type is sent to the server, which routes the search
+    // to that type's providers only (and returns that type's full result set,
+    // not a slice of the capped all-types fan-out). "All" searches every type.
+    queryKey: ['discover-search', submittedQuery, activeType, provider, sourceId],
+    enabled:
+      hydrated && submittedQuery.trim().length > 0 && (mode === 'searching' || mode === 'results'),
+    initialPageParam: 1,
+    queryFn: async ({ pageParam }) => {
       const qs = new URLSearchParams({ q: submittedQuery });
-      const r = await fetch(`/api/discover/search?${qs.toString()}`);
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return r.json() as Promise<{
-        results: DiscoverResult[];
-        tookMs: number;
-        errors?: Record<string, string>;
-      }>;
+      if (activeType !== 'all') qs.set('contentType', activeType);
+      if (provider !== 'all') qs.set('provider', provider);
+      if (sourceId) qs.set('sourceId', sourceId);
+      if ((pageParam as number) > 1) qs.set('page', String(pageParam));
+      return readJson<SearchPage>(await fetch(`/api/discover/search?${qs.toString()}`));
     },
+    // Only a single Suwayomi source pages ("Load more").
+    getNextPageParam: (last, pages) => (last.hasNextPage ? pages.length + 1 : undefined),
     staleTime: 30_000,
+    // A refetch would re-request every loaded page; keep Load more pages stable.
+    refetchOnWindowFocus: false,
   });
+
+  const searchPages = searchQuery.data?.pages;
+  const searchResults = useMemo<TileItem[]>(() => {
+    // A source's pages can overlap when its listing shifts between requests.
+    const seen = new Set<string>();
+    return (searchPages ?? [])
+      .flatMap((p) => p.results)
+      .filter((r) => {
+        if (!r.suwayomi) return true;
+        if (seen.has(r.sourceId)) return false;
+        seen.add(r.sourceId);
+        return true;
+      })
+      .map(resultToTileItem);
+  }, [searchPages]);
+  const searchErrors = useMemo<Record<string, string>>(
+    () => Object.assign({}, ...(searchPages ?? []).map((p) => p.errors ?? {})),
+    [searchPages],
+  );
+  const searchTookMs = searchPages?.[0]?.tookMs ?? null;
+  const searchProviderErrors = searchPages?.[0]?.providerErrors;
 
   // -------------------------------------------------------------------------
   // Category: /api/discover/category (infinite scroll for a single browse row,
@@ -272,24 +373,25 @@ export function DiscoverClient(_props?: { cols?: number }): React.JSX.Element {
   // backend reports hasMore=false.
   // -------------------------------------------------------------------------
   const categoryQuery = useInfiniteQuery<CategoryPage>({
-    queryKey: ['discover-category', category?.contentType, category?.rowId],
+    queryKey: ['discover-category', category?.contentType, category?.rowId, category?.sourceId],
     enabled: mode === 'category' && category != null,
     initialPageParam: 1,
     queryFn: async ({ pageParam }) => {
       if (!category) return { items: [], hasMore: false };
-      const r = await fetch(
-        `/api/discover/category?contentType=${category.contentType}&row=${category.rowId}&page=${pageParam as number}`,
-      );
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return r.json() as Promise<CategoryPage>;
+      const qs = new URLSearchParams({
+        contentType: category.contentType,
+        row: category.rowId,
+        page: String(pageParam as number),
+      });
+      if (category.sourceId) qs.set('sourceId', category.sourceId);
+      return readJson<CategoryPage>(await fetch(`/api/discover/category?${qs.toString()}`));
     },
     getNextPageParam: (last, pages) => (last.hasMore ? pages.length + 1 : undefined),
     staleTime: 5 * 60_000,
   });
 
   const categoryItems = useMemo<TileItem[]>(
-    () =>
-      (categoryQuery.data?.pages ?? []).flatMap((p) => p.items.map(browseItemFromApi)),
+    () => (categoryQuery.data?.pages ?? []).flatMap((p) => p.items.map(browseItemFromApi)),
     [categoryQuery.data],
   );
 
@@ -316,44 +418,71 @@ export function DiscoverClient(_props?: { cols?: number }): React.JSX.Element {
     return () => observer.disconnect();
   }, [mode, hasNextPage, isFetchingNextPage, fetchNextPage, categoryItems.length]);
 
-  const openCategory = useCallback((row: BrowseRow, contentType: DType) => {
-    setCategory({ rowId: row.id, label: row.label, meta: row.meta, contentType });
-    setMode('category');
-  }, []);
-
-  // Transition: searching → results when query resolves.
-  useEffect(() => {
-    if (mode !== 'searching') return;
-    if (searchQuery.isSuccess && searchQuery.data) {
-      const items = searchQuery.data.results.map(resultToTileItem);
-      setSearchResults(items);
-      setSearchMeta({ query: submittedQuery, tookMs: searchQuery.data.tookMs });
-      setMode('results');
-    }
-  }, [mode, searchQuery.isSuccess, searchQuery.data, submittedQuery]);
-
-  // Transition: searching → results (error path — show empty)
-  useEffect(() => {
-    if (mode !== 'searching') return;
-    if (searchQuery.isError) {
-      setSearchResults([]);
-      setSearchMeta({ query: submittedQuery, tookMs: 0 });
-      setMode('results');
-    }
-  }, [mode, searchQuery.isError, submittedQuery]);
-
-  const runSearch = useCallback(
-    () => {
-      const q = query.trim();
-      if (!q) return;
-      setSubmittedQuery(q);
-      // Start results unfiltered. Every type is fetched (no server narrowing),
-      // so all result-filter chips keep real counts and you can switch freely.
-      setResultFilter('all');
-      setMode('searching');
+  const openCategory = useCallback(
+    (row: BrowseRow, contentType: DType) => {
+      setCategory({
+        rowId: row.id,
+        label: row.label,
+        meta: row.meta,
+        contentType,
+        ...(isSuwayomiRow(row.id) && sourceId ? { sourceId } : {}),
+      });
+      setMode('category');
     },
-    [query],
+    [sourceId],
   );
+
+  // Transition: searching → results once the query settles (success or error;
+  // an error shows as empty results, or the Suwayomi error line).
+  useEffect(() => {
+    if (mode !== 'searching') return;
+    if (searchQuery.isSuccess || searchQuery.isError) setMode('results');
+  }, [mode, searchQuery.isSuccess, searchQuery.isError]);
+  // A provider / source change while showing results refetches under a new
+  // key: show the loader until it lands.
+  const searchLoading = mode === 'searching' || (mode === 'results' && searchQuery.isPending);
+
+  const runSearch = useCallback(() => {
+    const q = query.trim();
+    if (!q) return;
+    setSubmittedQuery(q);
+    // Searches the selected content type (or every type under "All").
+    setMode('searching');
+  }, [query]);
+
+  // `?q=` deep link (the global search palette's "Search Discover for ..."
+  // row): run that search on arrival, and again when the param changes.
+  // Runs once per distinct query so re-renders never reset the box or the type.
+  // Leaving search drops `?q=` from the URL, so the palette can run the same
+  // query again; losing `?q=` ends the deep link's session type override.
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const urlQuery = (searchParams?.get('q') ?? '').trim();
+  const handledUrlQuery = useRef<string | null>(null);
+  const dropUrlQuery = useCallback(() => {
+    if (!urlQuery) return;
+    const params = new URLSearchParams(searchParams?.toString() ?? '');
+    params.delete('q');
+    const rest = params.toString();
+    router.replace(`${window.location.pathname}${rest ? `?${rest}` : ''}`, { scroll: false });
+  }, [urlQuery, searchParams, router]);
+  useEffect(() => {
+    if (!urlQuery) {
+      if (handledUrlQuery.current !== null) {
+        handledUrlQuery.current = null;
+        setTypeOverride(null);
+      }
+      return;
+    }
+    if (handledUrlQuery.current === urlQuery) return;
+    handledUrlQuery.current = urlQuery;
+    setQuery(urlQuery);
+    setSubmittedQuery(urlQuery);
+    // A palette search doesn't know the content type, so search every type for
+    // this session only; the saved type is left alone.
+    setTypeOverride('all');
+    setMode('searching');
+  }, [urlQuery]);
 
   // Counts for the content-type filter chips.
   const browsePool = useMemo(
@@ -363,12 +492,34 @@ export function DiscoverClient(_props?: { cols?: number }): React.JSX.Element {
   const browseCounts = useMemo(() => computeCounts(browsePool), [browsePool]);
 
   const counts = useMemo(() => computeCounts(searchResults), [searchResults]);
+  // Suwayomi sources tag everything manga; never filter its results by type.
   const shown =
-    resultFilter === 'all' ? searchResults : searchResults.filter((r) => r.k === resultFilter);
+    activeType === 'all' || provider === 'suwayomi'
+      ? searchResults
+      : searchResults.filter((r) => r.k === activeType);
 
   // Browse has rows only for manga / light_novel / ebook; comic / audiobook
   // (and any all-filter pointing at an empty source) yield no curated rows.
   const browseEmpty = activeBrowseRows.every((row) => row.items.length === 0);
+
+  const pickers = (
+    <div className="flex items-center gap-2">
+      <ProviderPicker
+        value={provider}
+        onChange={filter.setProvider}
+        providers={filter.options.providers}
+        contentType={activeType}
+      />
+      {provider === 'suwayomi' ? (
+        <SuwayomiSourcePicker
+          value={filter.sourceId}
+          onChange={filter.setSourceId}
+          sources={filter.options.suwayomiSources}
+          error={filter.options.suwayomiError}
+        />
+      ) : null}
+    </div>
+  );
 
   return (
     <div className="discover-client -m-6 flex h-[calc(100%+3rem)] flex-col">
@@ -408,8 +559,9 @@ export function DiscoverClient(_props?: { cols?: number }): React.JSX.Element {
               onClick={() => {
                 setQuery('');
                 setMode('browse');
-                setResultFilter('all');
                 setCategory(null);
+                setTypeOverride(null);
+                dropUrlQuery();
               }}
               className="text-[12px] font-medium text-muted-foreground hover:text-foreground"
             >
@@ -418,26 +570,53 @@ export function DiscoverClient(_props?: { cols?: number }): React.JSX.Element {
           ) : null}
         </div>
         {mode === 'browse' || mode === 'results' ? (
-          mode === 'browse' ? (
-            <ContentTypeFilter
-              selectorOnly
-              counts={browseCounts}
-              selected={activeType as ContentTypeFilterValue}
-              onSelect={(v) => setActiveType(v as Filter)}
-            />
-          ) : (
-            <ContentTypeFilter
-              counts={counts}
-              selected={resultFilter as ContentTypeFilterValue}
-              onSelect={(v) => setResultFilter(v as Filter)}
-            />
-          )
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="min-w-0 flex-1">
+              {mode === 'browse' ? (
+                <ContentTypeFilter
+                  selectorOnly
+                  counts={browseCounts}
+                  selected={activeType as ContentTypeFilterValue}
+                  onSelect={(v) => setActiveType(v as Filter)}
+                />
+              ) : (
+                // One selector for browse and results: picking a type re-runs
+                // the search for that type. Counts only make sense for "All",
+                // where every type was searched.
+                <ContentTypeFilter
+                  selectorOnly={activeType !== 'all'}
+                  counts={counts}
+                  selected={activeType as ContentTypeFilterValue}
+                  onSelect={(v) => setActiveType(v as Filter)}
+                />
+              )}
+            </div>
+            {pickers}
+          </div>
         ) : null}
       </div>
 
       {/* body */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-6 pb-10 pt-6">
-        {mode === 'browse' && browseQuery.isPending ? (
+        {mode === 'browse' && needsSource ? (
+          <div key="browse-pick-source" className="disc-fade-up">
+            {suwayomiError ? (
+              <RetryErrorLine
+                message={suwayomiError}
+                onRetry={filter.reloadSources}
+                link={SUWAYOMI_SETTINGS_LINK}
+              />
+            ) : (
+              <EmptyState
+                variant="muted"
+                icon={<Compass />}
+                title="Pick a source to browse its Popular and Latest lists."
+              />
+            )}
+          </div>
+        ) : null}
+
+        {mode === 'browse' && !needsSource && browseQuery.isPending ? (
           <div key="browse-loading" className="disc-fade-up grid min-h-[420px] place-items-center">
             <div className="flex flex-col items-center gap-7">
               <RiffleLoader unit={96} />
@@ -448,9 +627,29 @@ export function DiscoverClient(_props?: { cols?: number }): React.JSX.Element {
           </div>
         ) : null}
 
-        {mode === 'browse' && !browseQuery.isPending ? (
-          <div key={`browse-${browseType}`} className="disc-fade-up">
-            {browseEmpty ? (
+        {mode === 'browse' && !needsSource && !browseQuery.isPending ? (
+          <div key={`browse-${browseType}-${provider}`} className="disc-fade-up">
+            {!browseQuery.isError ? (
+              <ProviderErrorNotice
+                errors={browseQuery.data?.providerErrors}
+                onRetry={() => void browseQuery.refetch()}
+                retrying={browseQuery.isFetching}
+              />
+            ) : null}
+            {browseQuery.isError ? (
+              <RetryErrorLine
+                message={browseQuery.error.message}
+                onRetry={() => void browseQuery.refetch()}
+                retrying={browseQuery.isFetching}
+              />
+            ) : browseEmpty && provider !== 'all' ? (
+              <EmptyState
+                variant="muted"
+                icon={<Compass />}
+                title="Browse lists aren't available for this provider."
+                body="Search above to find titles from it."
+              />
+            ) : browseEmpty ? (
               <EmptyState
                 variant="muted"
                 icon={<Compass />}
@@ -464,7 +663,7 @@ export function DiscoverClient(_props?: { cols?: number }): React.JSX.Element {
                     <span className="font-display text-[17px] font-semibold tracking-tight text-foreground">
                       {row.label}
                     </span>
-                    <span className="ml-3 font-mono text-[10.5px] uppercase tracking-[0.08em] text-muted-foreground">
+                    <span className="ml-3 rounded border border-border px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.14em] text-muted-foreground">
                       {row.meta}
                     </span>
                     <button
@@ -477,7 +676,7 @@ export function DiscoverClient(_props?: { cols?: number }): React.JSX.Element {
                   </div>
                   <div className="discover-grid" style={GRID_STYLE}>
                     {row.items.map((item, i) => (
-                      <DiscoverTile key={i} d={browseItemFromApi(item)} onOpen={setDetailResult} />
+                      <Tile key={i} d={browseItemFromApi(item)} onOpen={setDetailResult} />
                     ))}
                   </div>
                 </div>
@@ -486,7 +685,7 @@ export function DiscoverClient(_props?: { cols?: number }): React.JSX.Element {
           </div>
         ) : null}
 
-        {mode === 'searching' ? (
+        {searchLoading ? (
           <div key="searching" className="disc-fade-up grid min-h-[420px] place-items-center">
             <div className="flex flex-col items-center gap-7">
               <RiffleLoader unit={96} />
@@ -497,38 +696,90 @@ export function DiscoverClient(_props?: { cols?: number }): React.JSX.Element {
           </div>
         ) : null}
 
-        {mode === 'results' ? (
+        {mode === 'results' && !searchLoading ? (
           <div key="results" className="disc-pop">
             <div className="mb-4 flex items-baseline">
               <span className="font-display text-[17px] font-semibold tracking-tight text-foreground">
-                {shown.length}{' '}
-                {resultFilter === 'all' ? 'results' : `${DLABEL[resultFilter as DType]} results`}
+                {shown.length} {activeType === 'all' ? 'results' : `${DLABEL[activeType]} results`}
               </span>
               <span className="ml-3 text-[14px] text-muted-foreground">
-                for &quot;{searchMeta?.query ?? submittedQuery}&quot;
+                for &quot;{submittedQuery}&quot;
               </span>
-              {searchMeta ? (
+              {searchTookMs != null ? (
                 <span className="ml-auto font-mono text-[10.5px] uppercase tracking-[0.06em] text-muted-foreground">
-                  {searchMeta.tookMs}ms
+                  {searchTookMs}ms
                 </span>
               ) : null}
             </div>
-            {shown.length === 0 ? (
+            {provider !== 'suwayomi' ? (
+              <>
+                <ProviderErrorNotice
+                  errors={searchProviderErrors}
+                  onRetry={() => void searchQuery.refetch()}
+                  retrying={searchQuery.isFetching}
+                />
+                <NotConfiguredHint
+                  items={searchPages?.[0]?.notConfigured}
+                  className="mb-4 space-y-1"
+                />
+              </>
+            ) : null}
+            {provider === 'suwayomi' && searchQuery.isError ? (
+              <RetryErrorLine
+                message={searchQuery.error.message}
+                onRetry={() => void searchQuery.refetch()}
+                retrying={searchQuery.isFetching}
+              />
+            ) : provider === 'suwayomi' &&
+              (shown.length > 0 || Object.keys(searchErrors).length > 0) ? (
+              <SuwayomiSearchResults
+                results={shown.map((d) => d.result)}
+                errors={searchErrors}
+                sources={filter.options.suwayomiSources}
+                singleSource={sourceId !== null}
+                hasNextPage={searchQuery.hasNextPage}
+                isFetchingNextPage={searchQuery.isFetchingNextPage}
+                isRefetching={searchQuery.isRefetching}
+                onLoadMore={() => void searchQuery.fetchNextPage()}
+                onRetry={() => void searchQuery.refetch()}
+                onOpen={setDetailResult}
+              />
+            ) : provider === 'suwayomi' && suwayomiError ? (
+              <RetryErrorLine
+                message={suwayomiError}
+                onRetry={filter.reloadSources}
+                link={SUWAYOMI_SETTINGS_LINK}
+              />
+            ) : shown.length === 0 && noPreferredSources ? (
               <EmptyState
                 variant="muted"
                 icon={<SearchX />}
-                title={`No matches for "${searchMeta?.query ?? submittedQuery}"`}
+                title="No preferred Suwayomi sources to search"
+                body="Pick a source above, or set preferred sources in Settings > Suwayomi."
+                actions={
+                  <Button variant="outline" asChild>
+                    <Link href={SUWAYOMI_SETTINGS_LINK.href}>Suwayomi settings</Link>
+                  </Button>
+                }
+              />
+            ) : shown.length === 0 ? (
+              <EmptyState
+                variant="muted"
+                icon={<SearchX />}
+                title={`No matches for "${submittedQuery}"`}
                 body="Try clearing filters or widening the type."
                 actions={
-                  <Button variant="outline" onClick={() => setResultFilter('all')}>
-                    Clear filters
-                  </Button>
+                  activeType !== 'all' ? (
+                    <Button variant="outline" onClick={() => setActiveType('all')}>
+                      Search all types
+                    </Button>
+                  ) : undefined
                 }
               />
             ) : (
               <div className="discover-grid" style={GRID_STYLE}>
                 {shown.map((d, i) => (
-                  <DiscoverTile key={i} d={d} onOpen={setDetailResult} />
+                  <Tile key={i} d={d} onOpen={setDetailResult} />
                 ))}
               </div>
             )}
@@ -552,7 +803,7 @@ export function DiscoverClient(_props?: { cols?: number }): React.JSX.Element {
                 <h2 className="font-display text-[22px] font-semibold tracking-tight text-foreground">
                   {category.label}
                 </h2>
-                <span className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-muted-foreground">
+                <span className="rounded border border-border px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.14em] text-muted-foreground">
                   {category.meta}
                 </span>
               </div>
@@ -567,6 +818,12 @@ export function DiscoverClient(_props?: { cols?: number }): React.JSX.Element {
                   </div>
                 </div>
               </div>
+            ) : categoryQuery.isError && categoryItems.length === 0 ? (
+              <RetryErrorLine
+                message={categoryQuery.error.message}
+                onRetry={() => void categoryQuery.refetch()}
+                retrying={categoryQuery.isFetching}
+              />
             ) : categoryItems.length === 0 ? (
               <EmptyState
                 variant="muted"
@@ -578,7 +835,7 @@ export function DiscoverClient(_props?: { cols?: number }): React.JSX.Element {
               <>
                 <div className="discover-grid" style={GRID_STYLE}>
                   {categoryItems.map((d, i) => (
-                    <DiscoverTile key={i} d={d} onOpen={setDetailResult} />
+                    <Tile key={i} d={d} onOpen={setDetailResult} />
                   ))}
                 </div>
                 {/* Infinite-scroll sentinel: intersecting triggers fetchNextPage. */}
@@ -596,6 +853,7 @@ export function DiscoverClient(_props?: { cols?: number }): React.JSX.Element {
 
       <DiscoverDetailDialog
         result={detailResult}
+        contentTypeHint={activeType}
         open={detailResult != null}
         onOpenChange={(o) => {
           if (!o) setDetailResult(null);

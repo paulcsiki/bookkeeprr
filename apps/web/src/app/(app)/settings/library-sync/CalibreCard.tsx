@@ -1,17 +1,25 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Button } from '@/components/ui/button';
-import { Switch } from '@/components/ui/switch';
-import { Checkbox } from '@/components/ui/checkbox';
-import { SettingsSection, SettingRow } from '@/components/shell/SettingsSection';
-import { useUnsavedChanges } from '@/components/hooks/useUnsavedChanges';
-import { CONTENT_TYPES, type ContentType } from '@/server/content-type';
+import { Database } from 'lucide-react';
+import {
+  CardBody,
+  Conn,
+  Row,
+  SaveBar,
+  Secret,
+  SettingsCard,
+  TestButton,
+  TextIn,
+  Toggle,
+  useConnCheck,
+  useDraft,
+} from '@/components/settings/ui';
+import type { ContentType } from '@/server/content-type';
 import { apiFetch } from '@/lib/api-fetch';
+import { readJson } from '@/lib/api-error';
+import { TypeToggles } from './TypeToggles';
 
 type Settings = {
   baseUrl: string | null;
@@ -23,10 +31,21 @@ type Settings = {
   configured: boolean;
 };
 
+const SETTINGS_KEY = ['library-sync-calibre-settings'];
+
+/** Runs the saved-settings refresh test; resolves on success, throws the server's error. */
+async function callTest(): Promise<void> {
+  const r = await apiFetch('/api/settings/library-sync/calibre/test', { method: 'POST' });
+  const result = (await readJson<{ ok?: boolean; error?: string }>(r)) ?? {
+    ok: false,
+    error: `HTTP ${r.status}`,
+  };
+  if (!result.ok) throw new Error(result.error ?? 'failed');
+}
+
 export function CalibreCard(): React.JSX.Element {
-  const qc = useQueryClient();
   const settings = useQuery({
-    queryKey: ['library-sync-calibre-settings'],
+    queryKey: SETTINGS_KEY,
     queryFn: async (): Promise<Settings> => {
       const r = await apiFetch('/api/settings/library-sync/calibre');
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -34,22 +53,50 @@ export function CalibreCard(): React.JSX.Element {
     },
   });
 
-  const [baseUrl, setBaseUrl] = useState('');
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [libraryId, setLibraryId] = useState('0');
-  const [contentTypes, setContentTypes] = useState<ContentType[]>(['ebook']);
-  const [enabled, setEnabled] = useState(false);
+  if (!settings.data) {
+    return (
+      <SettingsCard title="Calibre Content Server" icon={Database}>
+        <CardBody className="text-[13.5px] text-muted-foreground">Loading...</CardBody>
+      </SettingsCard>
+    );
+  }
+  return <CalibreForm data={settings.data} />;
+}
 
-  useEffect(() => {
-    if (!settings.data) return;
-    setBaseUrl(settings.data.baseUrl ?? '');
-    setUsername(settings.data.username ?? '');
-    setPassword('');
-    setLibraryId(settings.data.libraryId);
-    setContentTypes(settings.data.contentTypes);
-    setEnabled(settings.data.enabled);
-  }, [settings.data]);
+type Draft = {
+  baseUrl: string;
+  username: string;
+  password: string;
+  passwordRemoved: boolean;
+  libraryId: string;
+  contentTypes: ContentType[];
+  enabled: boolean;
+};
+
+function toDraft(data: Settings): Draft {
+  return {
+    baseUrl: data.baseUrl ?? '',
+    username: data.username ?? '',
+    password: '',
+    passwordRemoved: false,
+    libraryId: data.libraryId,
+    contentTypes: data.contentTypes,
+    enabled: data.enabled,
+  };
+}
+
+function CalibreForm({ data }: { data: Settings }): React.JSX.Element {
+  const qc = useQueryClient();
+  const d = useDraft<Draft>(toDraft(data));
+
+  const conn = useConnCheck(
+    data.configured,
+    async () => {
+      await callTest();
+      return 'Library refreshed';
+    },
+    { auto: false },
+  );
 
   const save = useMutation({
     mutationFn: async () => {
@@ -57,12 +104,13 @@ export function CalibreCard(): React.JSX.Element {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          baseUrl,
-          username: username || null,
-          password,
-          libraryId,
-          contentTypes,
-          enabled,
+          baseUrl: d.v.baseUrl,
+          username: d.v.username || null,
+          // "" keeps the stored password; null clears it.
+          password: d.v.passwordRemoved ? null : d.v.password,
+          libraryId: d.v.libraryId,
+          contentTypes: d.v.contentTypes,
+          enabled: d.v.enabled,
         }),
       });
       if (!r.ok) {
@@ -70,137 +118,117 @@ export function CalibreCard(): React.JSX.Element {
         throw new Error(body.error ?? `HTTP ${r.status}`);
       }
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       toast.success('Saved');
-      // Clear the password input so the form goes clean (a password-only change
-      // returns an identical masked GET, so the refetch sync effect won't reset it).
-      setPassword('');
-      void qc.invalidateQueries({ queryKey: ['library-sync-calibre-settings'] });
+      // Re-baseline from the server's view (an empty field means "keep", so the
+      // stored value may differ from the draft); this also clears the password draft.
+      await qc.invalidateQueries({ queryKey: SETTINGS_KEY });
+      const fresh = qc.getQueryData<Settings>(SETTINGS_KEY);
+      d.commit(fresh ? toDraft(fresh) : { ...d.v, password: '', passwordRemoved: false });
     },
     onError: (err: Error) => toast.error(err.message),
   });
 
-  const test = useMutation({
-    mutationFn: async (): Promise<{ ok?: boolean; error?: string }> => {
-      const r = await apiFetch('/api/settings/library-sync/calibre/test', { method: 'POST' });
-      return r.json();
-    },
-    onSuccess: (result) => {
-      if (result.ok) toast.success('Calibre: refresh triggered');
-      else toast.error(`Calibre: ${result.error ?? 'failed'}`);
-    },
-    onError: (err: Error) => toast.error(err.message),
-  });
-
-  function toggleType(t: ContentType): void {
-    setContentTypes((cur) => (cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t]));
+  async function runTest(): Promise<string> {
+    try {
+      await callTest();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      toast.error(`Calibre: ${msg}`);
+      throw new Error(msg, { cause: err });
+    }
+    toast.success('Calibre: refresh triggered');
+    return 'Refresh triggered';
   }
 
-  // Dirty when the masked password has input or a visible field diverges from
-  // the last-fetched server state. A successful save invalidates the query, the
-  // effect re-syncs these fields, and the form goes clean again.
-  const d = settings.data;
-  const dirty =
-    d != null &&
-    (password.length > 0 ||
-      baseUrl !== (d.baseUrl ?? '') ||
-      username !== (d.username ?? '') ||
-      libraryId !== d.libraryId ||
-      enabled !== d.enabled ||
-      JSON.stringify(contentTypes) !== JSON.stringify(d.contentTypes));
-  useUnsavedChanges(dirty);
-
-  if (!settings.data) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  const passwordStored = data.password !== null;
 
   return (
-    <SettingsSection
-      name={
-        <span className="flex items-center gap-2">
-          Calibre Content Server
-          {settings.data.configured && (
-            <span className="font-mono text-[10px] uppercase tracking-[0.10em] text-[var(--color-ok)]">
-              Connected
-            </span>
-          )}
-        </span>
-      }
-      description="Trigger a library refresh in your Calibre Content Server when matching content is imported."
-    >
-      <div className="space-y-3">
-        <div className="space-y-2">
-          <Label htmlFor="cb-url">Base URL</Label>
-          <Input
+    <>
+      <SettingsCard
+        title="Calibre Content Server"
+        desc="Trigger a library refresh in your Calibre Content Server when matching content is imported."
+        icon={Database}
+        right={
+          <>
+            <Conn state={conn.state} word={conn.word} detail={conn.detail} />
+            <Toggle
+              id="cb-enabled"
+              label="Enable Calibre"
+              on={d.v.enabled}
+              onChange={(enabled) => d.patch({ enabled })}
+            />
+          </>
+        }
+      >
+        {!d.v.enabled && (
+          <CardBody className="text-[13.5px] text-muted-foreground">
+            Off: these settings are saved but not used until you turn it on. You can still test the
+            connection.
+          </CardBody>
+        )}
+        <Row label="Server URL" htmlFor="cb-url">
+          <TextIn
             id="cb-url"
-            value={baseUrl}
-            onChange={(e) => setBaseUrl(e.target.value)}
+            mono
+            value={d.v.baseUrl}
+            onChange={(baseUrl) => d.patch({ baseUrl })}
             placeholder="http://calibre.local:8080"
           />
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor="cb-username">Username (optional)</Label>
-          <Input
+        </Row>
+        <Row label="Username" htmlFor="cb-username" help="Leave empty if Calibre has no login.">
+          <TextIn
             id="cb-username"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            placeholder="leave blank if your Calibre runs unauthenticated"
+            value={d.v.username}
+            onChange={(username) => d.patch({ username })}
+            autoComplete="off"
           />
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor="cb-password">Password</Label>
-          <Input
+        </Row>
+        <Row label="Password">
+          <Secret
             id="cb-password"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder={
-              settings.data.configured && settings.data.password
-                ? '•••••••• (leave blank to keep)'
-                : ''
-            }
+            label="Password"
+            stored={passwordStored}
+            value={d.v.password}
+            onChange={(password) => d.patch({ password })}
+            removed={d.v.passwordRemoved}
+            onRemove={(passwordRemoved) => d.patch({ passwordRemoved, password: '' })}
           />
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor="cb-library">Library ID</Label>
-          <Input
+        </Row>
+        <Row label="Library ID" htmlFor="cb-library" help="0 is the default Calibre library.">
+          <TextIn
             id="cb-library"
-            value={libraryId}
-            onChange={(e) => setLibraryId(e.target.value)}
-            placeholder="0 (default Calibre library)"
+            mono
+            value={d.v.libraryId}
+            onChange={(libraryId) => d.patch({ libraryId })}
+            placeholder="0"
           />
-        </div>
-
-        <div className="space-y-2">
-          <Label>Refresh on imports of</Label>
-          <div className="flex flex-wrap gap-3">
-            {CONTENT_TYPES.map((t) => (
-              <label key={t} className="flex items-center gap-2 text-sm">
-                <Checkbox
-                  checked={contentTypes.includes(t)}
-                  onCheckedChange={() => toggleType(t)}
-                />
-                {t}
-              </label>
-            ))}
-          </div>
-        </div>
-
-        <SettingRow
-          label="Enabled"
-          control={<Switch id="cb-enabled" checked={enabled} onCheckedChange={setEnabled} />}
-        />
-
-        <div className="flex justify-between pt-2">
-          <Button variant="outline" onClick={() => test.mutate()} disabled={test.isPending}>
-            {test.isPending ? 'Testing…' : 'Send test refresh'}
-          </Button>
-          <Button onClick={() => save.mutate()} disabled={save.isPending}>
-            {save.isPending ? 'Saving…' : 'Save'}
-          </Button>
-        </div>
-      </div>
-    </SettingsSection>
+        </Row>
+        <Row label="Refresh after importing">
+          <TypeToggles
+            label="Refresh after importing"
+            value={d.v.contentTypes}
+            onChange={(contentTypes) => d.patch({ contentTypes })}
+          />
+        </Row>
+        <CardBody className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <TestButton
+            label="Send test refresh"
+            okText="Refresh triggered"
+            onTest={runTest}
+            onState={conn.onState}
+          />
+          <span className="text-[12px] text-muted-foreground">
+            {data.baseUrl ? 'Uses the saved settings.' : 'Save a server URL to test.'}
+          </span>
+        </CardBody>
+      </SettingsCard>
+      <SaveBar
+        dirty={d.dirty}
+        saving={save.isPending}
+        onDiscard={d.reset}
+        onSave={() => save.mutate()}
+      />
+    </>
   );
 }

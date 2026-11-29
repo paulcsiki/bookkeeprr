@@ -1,13 +1,6 @@
-import { AccountSection } from '../components/AccountSection';
-import { TotpSection } from '../components/TotpSection';
+import { redirect } from 'next/navigation';
 
-export default function AccountTwoFactorPage(): React.JSX.Element {
-  return (
-    <AccountSection
-      title="Two-factor"
-      desc="A TOTP code from your authenticator app, required on every new device."
-    >
-      <TotpSection />
-    </AccountSection>
-  );
+/** Two-factor now lives on Sign-in & security; keep old links working. */
+export default function AccountTwoFactorPage(): never {
+  redirect('/account/security');
 }

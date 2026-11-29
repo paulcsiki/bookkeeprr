@@ -46,7 +46,12 @@ it('POSTs a new user', async () => {
     await Promise.resolve();
   });
   await waitFor(() => expect(result.current).not.toBeNull());
-  await result.current.mutateAsync({ username: 'kib', password: 'password1', role: 'user', mustChangePassword: true });
+  await result.current.mutateAsync({
+    username: 'kib',
+    password: 'password1',
+    role: 'user',
+    mustChangePassword: true,
+  });
   expect(received).toMatchObject({ username: 'kib', role: 'user' });
 });
 

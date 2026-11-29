@@ -1,11 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
+import { requestWith, sessionCookie } from '../helpers/sessions';
 import { expectShape } from '../../helpers/assert-spec';
-import { ErrorResponse } from '@/server/openapi/schemas/common';
-import {
-  NotificationsGetResponse,
-  SettingsOkResponse,
-} from '@/server/openapi/schemas/settings';
+import { ErrorResponse, MessageResponse } from '@/server/openapi/schemas/common';
+import { NotificationsGetResponse, SettingsOkResponse } from '@/server/openapi/schemas/settings';
 import { GET, PATCH } from '@/app/api/settings/notifications/route';
 import { notificationsSetting } from '@/server/db/settings/notifications';
 import { insertUser } from '@/server/db/users';
@@ -42,7 +40,7 @@ function req(method: 'GET' | 'PATCH', cookie: string | null, body?: unknown): Re
 
 describe('GET /api/settings/notifications', () => {
   it('returns defaults with empty URLs', async () => {
-    const res = await GET();
+    const res = await GET(requestWith(await sessionCookie('admin', 'reader-admin')));
     expect(res.status).toBe(200);
     await expectShape(NotificationsGetResponse, res, 'GET /api/settings/notifications');
     const body = (await res.json()) as Record<string, unknown>;
@@ -66,7 +64,7 @@ describe('GET /api/settings/notifications', () => {
       pushFailure: true,
       pushUpdateAvailable: true,
     });
-    const res = await GET();
+    const res = await GET(requestWith(await sessionCookie('admin', 'reader-admin')));
     const body = (await res.json()) as Record<string, unknown>;
     expect(body.discordWebhookUrl).toBe('••••••••');
     expect(body.appriseUrl).toBe('••••••••');
@@ -170,5 +168,19 @@ describe('PATCH /api/settings/notifications', () => {
     const res = await PATCH(req('PATCH', cookie, { eventGrabSuccess: 'not-a-bool' }));
     expect(res.status).toBe(400);
     await expectShape(ErrorResponse, res, 'PATCH /api/settings/notifications (400)');
+  });
+});
+
+describe('GET /api/settings/notifications is admin-only', () => {
+  it('401 without a session', async () => {
+    const res = await GET(requestWith(null));
+    expect(res.status).toBe(401);
+    await expectShape(MessageResponse, res, 'GET /api/settings/notifications (401)');
+  });
+
+  it('403 for a member', async () => {
+    const res = await GET(requestWith(await sessionCookie('user', 'reader-member')));
+    expect(res.status).toBe(403);
+    await expectShape(MessageResponse, res, 'GET /api/settings/notifications (403)');
   });
 });

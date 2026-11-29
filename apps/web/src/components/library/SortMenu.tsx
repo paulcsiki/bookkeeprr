@@ -27,7 +27,6 @@ type Props = {
 /**
  * Sort dropdown — compact 34px trigger (sort icon + current value + chevron),
  * single-choice, closes on selection. Tints primary when sort != default.
- * Source: docs/design/bookkeeprr-design-system.html lines 2501-2508.
  */
 export function SortMenu({ value, onChange, forceClosed, onOpen }: Props): React.JSX.Element {
   const [open, setOpen] = useState(false);

@@ -1,8 +1,10 @@
+import { basename } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { getDb } from '@/server/db/client';
 import { libraryFiles, series, volumes } from '@/server/db/schema';
 import type { SeriesRow } from '@/server/db/schema';
 import { parseReleaseTitle } from '@/server/parser/release';
+import { parseFilename } from '@/server/parser/filename';
 import { titleMatches } from '@/server/matcher/titles';
 import { contentTypeSubdir } from '@/server/content-type/paths';
 import type { ContentType } from '@/server/content-type';
@@ -73,6 +75,75 @@ export async function loadExistingSeriesWithOwnedVolumes(): Promise<ExistingSeri
 // ---------------------------------------------------------------------------
 
 /**
+ * Manga and comic scan items are whole series folders (one item per folder,
+ * titled with the folder name), so the folder title carries no volume. Their
+ * ownership and target volume are decided per file instead.
+ */
+export function isPerFileVolumeItem(item: ScanItem): boolean {
+  return (
+    (item.contentType === 'manga' || item.contentType === 'comic') &&
+    item.files.length > 0 &&
+    !(item.files.length === 1 && item.files[0] === item.path)
+  );
+}
+
+/** The volume number parsed from a file's own name, or null. */
+export function fileVolume(file: string): number | null {
+  return parseFilename(basename(file)).volume ?? null;
+}
+
+/**
+ * Volume and batch flag of a scan item. A single-file item carries its volume
+ * in the file name ("Overlord v03.epub"); the item title has it stripped, so
+ * the file name wins and the title is the fallback.
+ */
+function itemVolume(
+  item: ScanItem,
+  parsed: ReturnType<typeof parseReleaseTitle>,
+): { vol: number; isBatch: boolean } {
+  if (item.files.length === 1) {
+    const file = item.files[0]!;
+    const fromFile = parseReleaseTitle(basename(file).replace(/\.[^.]+$/, ''));
+    const vol = fileVolume(file) ?? fromFile.targetLow;
+    if (vol !== null && vol !== undefined) {
+      return { vol, isBatch: parsed.isBatch || fromFile.isBatch };
+    }
+  }
+  return { vol: parsed.targetLow ?? 1, isBatch: parsed.isBatch };
+}
+
+/** Owned volumes of the library series whose title matches a folder item. */
+function ownedVolumesForFolder(
+  item: ScanItem,
+  existing: ExistingSeriesEntry[],
+): Set<number> | null {
+  const parsed = parseReleaseTitle(item.detectedTitle);
+  for (const entry of existing) {
+    if (contentTypeSubdir(entry.series.contentType) !== contentTypeSubdir(item.contentType)) {
+      continue;
+    }
+    if (titleMatches(parsed, entry.series, { requireAuthor: false })) return entry.ownedVolumes;
+  }
+  return null;
+}
+
+/**
+ * For a manga/comic folder item, drop the files whose parsed volume is already
+ * owned by the title-matching library series. Files without a parseable volume
+ * are kept (when in doubt, show). Other items are returned unchanged.
+ */
+export function withoutOwnedFiles(item: ScanItem, existing: ExistingSeriesEntry[]): ScanItem {
+  if (!isPerFileVolumeItem(item)) return item;
+  const owned = ownedVolumesForFolder(item, existing);
+  if (!owned) return item;
+  const files = item.files.filter((f) => {
+    const vol = fileVolume(f);
+    return vol === null || !owned.has(vol);
+  });
+  return files.length === item.files.length ? item : { ...item, files };
+}
+
+/**
  * Returns true if the scan item's volume is already owned by a matching
  * library series — i.e. the item should be excluded from import results.
  *
@@ -88,15 +159,14 @@ export async function loadExistingSeriesWithOwnedVolumes(): Promise<ExistingSeri
  * volume cannot be confirmed as owned. When in doubt, show the item — it is
  * always better to surface a potential duplicate than to hide a missing volume.
  */
-export function isScanItemAlreadyOwned(
-  item: ScanItem,
-  existing: ExistingSeriesEntry[],
-): boolean {
+export function isScanItemAlreadyOwned(item: ScanItem, existing: ExistingSeriesEntry[]): boolean {
+  // Folder items: hidden only when every file is a parsed, owned volume.
+  if (isPerFileVolumeItem(item)) return withoutOwnedFiles(item, existing).files.length === 0;
   const parsed = parseReleaseTitle(item.detectedTitle);
   // A batch item (e.g. "v01-v03") may include volumes we don't own — never hide it.
-  if (parsed.isBatch) return false;
-  // Treat "no parseable volume" as volume 1 (single-book / whole-series item).
-  const vol = parsed.targetLow ?? 1;
+  const { vol, isBatch } = itemVolume(item, parsed);
+  if (isBatch) return false;
+  // "No parseable volume" counts as volume 1 (single-book / whole-series item).
 
   for (const entry of existing) {
     // Match across content types that share a storage directory
@@ -111,7 +181,10 @@ export function isScanItemAlreadyOwned(
     // on title alone — requiring the author (as the release matcher does) would
     // never match a book series that has an author set, leaking owned volumes
     // back into the import grid.
-    if (titleMatches(parsed, entry.series, { requireAuthor: false }) && entry.ownedVolumes.has(vol)) {
+    if (
+      titleMatches(parsed, entry.series, { requireAuthor: false }) &&
+      entry.ownedVolumes.has(vol)
+    ) {
       return true;
     }
   }
@@ -137,16 +210,15 @@ export function matchExistingSeries(
   existing: ExistingSeriesEntry[],
 ): ExistingSeriesMatch | null {
   const parsed = parseReleaseTitle(item.detectedTitle);
-  if (parsed.isBatch) return null;
-  const vol = parsed.targetLow ?? 1;
+  const { vol, isBatch } = itemVolume(item, parsed);
+  if (isBatch) return null;
 
   for (const entry of existing) {
     if (contentTypeSubdir(entry.series.contentType) !== contentTypeSubdir(item.contentType)) {
       continue;
     }
     if (titleMatches(parsed, entry.series, { requireAuthor: false })) {
-      const title =
-        entry.series.titleEnglish ?? entry.series.titleRomaji ?? item.detectedTitle;
+      const title = entry.series.titleEnglish ?? entry.series.titleRomaji ?? item.detectedTitle;
       return {
         seriesId: entry.series.id,
         title,

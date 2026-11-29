@@ -22,10 +22,18 @@ beforeEach(() => {
 });
 
 it('OnlineOnly renders children online, fallback offline', async () => {
-  render(<OnlineOnly fallback={<Text>off</Text>}><Text>on</Text></OnlineOnly>);
+  await render(
+    <OnlineOnly fallback={<Text>off</Text>}>
+      <Text>on</Text>
+    </OnlineOnly>,
+  );
   await waitFor(() => expect(screen.getByText('on')).toBeTruthy());
   setOnline(false);
-  screen.rerender(<OnlineOnly fallback={<Text>off</Text>}><Text>on</Text></OnlineOnly>);
+  await screen.rerender(
+    <OnlineOnly fallback={<Text>off</Text>}>
+      <Text>on</Text>
+    </OnlineOnly>,
+  );
   await waitFor(() => expect(screen.getByText('off')).toBeTruthy());
 });
 
@@ -41,14 +49,14 @@ it('useOnlineGate runs the action online; offline it toasts and no-ops', async (
       </Pressable>
     );
   }
-  render(<Btn />);
+  await render(<Btn />);
   await waitFor(() => expect(screen.getByText('online')).toBeTruthy());
-  fireEvent.press(screen.getByTestId('b'));
+  await fireEvent.press(screen.getByTestId('b'));
   expect(fn).toHaveBeenCalledTimes(1);
   setOnline(false);
-  screen.rerender(<Btn />);
+  await screen.rerender(<Btn />);
   await waitFor(() => expect(screen.getByText('offline')).toBeTruthy());
-  fireEvent.press(screen.getByTestId('b'));
+  await fireEvent.press(screen.getByTestId('b'));
   expect(fn).toHaveBeenCalledTimes(1);
   expect(useToasts.getState().toasts.at(-1)?.message).toBe('Unavailable offline');
 });

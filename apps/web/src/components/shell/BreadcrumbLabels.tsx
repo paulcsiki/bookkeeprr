@@ -39,7 +39,9 @@ export function BreadcrumbLabelProvider({
   }, []);
 
   const value = useMemo(() => ({ labels, setLabel, clearLabel }), [labels, setLabel, clearLabel]);
-  return <BreadcrumbLabelContext.Provider value={value}>{children}</BreadcrumbLabelContext.Provider>;
+  return (
+    <BreadcrumbLabelContext.Provider value={value}>{children}</BreadcrumbLabelContext.Provider>
+  );
 }
 
 export function useBreadcrumbLabels(): LabelMap {

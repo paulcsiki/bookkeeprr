@@ -1,167 +1,224 @@
-import { useState } from 'react';
-import { View, Text, Pressable } from 'react-native';
+import { useRef, useState } from 'react';
+import { View } from 'react-native';
 import {
   KeyRound,
+  LockOpen,
   ShieldCheck,
-  ShieldOff,
-  UserX,
-  UserCheck,
   Trash2,
-  type LucideIcon,
+  UserCheck,
+  UserCog,
+  UserX,
 } from 'lucide-react-native';
-import { BottomSheet } from '@/components/BottomSheet';
-import { InlineAlert } from '@/components/InlineAlert';
-import { useTokens } from '@/theme/ThemeProvider';
-import { text } from '@/theme/typography';
-import { useUpdateUser, useDeleteUser } from '@/api/hooks';
+import { AdaptiveSheet, Banner, ListGroup, ListRow, useKitPlatform } from '@/components/kit';
+import { useUpdateUser, useDeleteUser, useUnlockUserSignIn } from '@/api/hooks';
 import { ApiError } from '@/api/client';
 import type { UserRow } from '@/api/schemas';
+import { ConfirmSheet } from '@/features/settings/server/ConfirmSheet';
+import { useIsOnline } from '@/features/system/online';
+import { MODAL_HANDOFF_MS } from '@/features/series/sheets';
 import { ResetPasswordSheet } from './ResetPasswordSheet';
-import { useOnlineGate } from '@/features/system/online';
 
-function ActionRow({
-  icon: Icon,
-  label,
-  onPress,
-  tone,
-  testID,
-}: {
-  icon: LucideIcon;
-  label: string;
-  onPress: () => void;
-  tone?: 'default' | 'danger';
-  testID?: string;
-}) {
-  const t = useTokens();
-  const color = tone === 'danger' ? t.errFg : t.text;
-  return (
-    <Pressable
-      testID={testID}
-      onPress={onPress}
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14 }}
-    >
-      <Icon size={20} color={color} strokeWidth={1.75} />
-      <Text style={[text.label, { color }]}>{label}</Text>
-    </Pressable>
-  );
+/** Why the server would refuse a destructive change to this user, if it would. */
+export function lockedReason(user: UserRow, selfId: number | null, activeAdmins: number) {
+  if (user.id === selfId) return "That's you";
+  if (user.role === 'admin' && !user.disabled && activeAdmins <= 1) return 'Only admin left';
+  return undefined;
 }
 
+type View_ = 'menu' | 'reset' | 'delete' | 'none';
+
 /**
- * Per-user action sheet: reset password, toggle role, enable/disable, delete.
- * Server 409s (last-admin, self-disable, self-delete) carry `{message}`, which
- * we surface inline. Delete requires a confirming second tap.
- *
- * When the sheet targets the CURRENT user (`selfId`), the destructive actions
- * (role change / disable / delete) are hidden entirely — the server rejects
- * them with 409 anyway; reset password stays available.
+ * Per-user actions (design "User actions"): reset password, unlock sign-in
+ * (password accounts), make member / admin, enable / disable, delete. Actions
+ * the server refuses (your own account, the last active admin) stay in the list
+ * with the reason instead of vanishing. Reset password and delete are sheets of
+ * their own, so a delete is a confirm and never one tap. Server 409s carry a
+ * `message`, which is shown at the top of the list.
  */
 export function UserActionsSheet({
   user,
   selfId,
+  activeAdmins,
+  open,
   onDone,
 }: {
   user: UserRow;
   selfId: number | null;
+  activeAdmins: number;
+  open: boolean;
   onDone: () => void;
 }) {
-  const t = useTokens();
   const update = useUpdateUser();
   const remove = useDeleteUser();
-  const { gate, online } = useOnlineGate();
+  const unlock = useUnlockUserSignIn();
+  const online = useIsOnline();
+  const [view, setView] = useState<View_>('menu');
+  const ios = useKitPlatform() === 'ios';
+  const handoff = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /**
+   * Swap the open sheet. iOS cannot present a modal while another is still
+   * being dismissed (the second one silently never shows), so close first and
+   * present the next one once the first has gone.
+   */
+  function switchTo(next: View_) {
+    if (!ios) {
+      setView(next);
+      return;
+    }
+    setView('none');
+    if (handoff.current) clearTimeout(handoff.current);
+    handoff.current = setTimeout(() => setView(next), MODAL_HANDOFF_MS);
+  }
   const [err, setErr] = useState<string | null>(null);
-  const [showReset, setShowReset] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const name = user.displayName?.trim() || user.username;
+  const locked = lockedReason(user, selfId, activeAdmins);
+  const offline = online ? undefined : 'Needs connection';
+  const busy = update.isPending || remove.isPending || unlock.isPending;
 
   function messageFor(e: unknown, fallback: string): string {
     return e instanceof ApiError
       ? ((e.body as { message?: string })?.message ?? fallback)
       : fallback;
   }
+  function close() {
+    if (handoff.current) clearTimeout(handoff.current);
+    setView('menu');
+    setErr(null);
+    setNotice(null);
+    onDone();
+  }
 
+  async function unlockSignIn() {
+    setErr(null);
+    setNotice(null);
+    try {
+      const r = await unlock.mutateAsync(user.id);
+      setNotice(r.wasLocked ? `${name} can sign in again.` : `${name} was not locked out.`);
+    } catch (e) {
+      setErr(messageFor(e, 'Could not unlock sign-in'));
+    }
+  }
   async function toggleRole() {
     setErr(null);
-    const nextRole = user.role === 'admin' ? 'user' : 'admin';
     try {
-      await update.mutateAsync({ id: user.id, role: nextRole });
-      onDone();
+      await update.mutateAsync({ id: user.id, role: user.role === 'admin' ? 'user' : 'admin' });
+      close();
     } catch (e) {
       setErr(messageFor(e, 'Could not change role'));
     }
   }
-
   async function toggleDisabled() {
     setErr(null);
     try {
       await update.mutateAsync({ id: user.id, disabled: !user.disabled });
-      onDone();
+      close();
     } catch (e) {
       setErr(messageFor(e, 'Could not update user'));
     }
   }
-
   async function onDelete() {
-    if (!confirmDelete) {
-      setConfirmDelete(true);
-      return;
-    }
     setErr(null);
     try {
       await remove.mutateAsync(user.id);
-      onDone();
+      close();
     } catch (e) {
-      setConfirmDelete(false);
+      switchTo('menu');
       setErr(messageFor(e, 'Could not delete user'));
     }
   }
 
-  if (showReset) {
-    return <ResetPasswordSheet user={user} onDone={onDone} />;
-  }
-
-  const busy = update.isPending || remove.isPending;
-
   return (
-    <BottomSheet testID={`user-actions-sheet-${user.id}`} onDismiss={onDone}>
-      <View style={{ gap: 2 }}>
-        <Text style={[text.displaySm, { color: t.text }]}>{user.displayName?.trim() || user.username}</Text>
-        <Text style={[text.bodySm, { color: t.textMuted, marginBottom: 8 }]}>@{user.username}</Text>
-        {err ? <InlineAlert tone="err" body={err} testID="user-actions-error" /> : null}
-        <ActionRow
-          icon={KeyRound}
-          label="Reset password"
-          testID="ua-reset"
-          onPress={() => setShowReset(true)}
-        />
-        {user.id === selfId ? null : (
-        <View style={{ opacity: online ? 1 : 0.5 }}>
-          <ActionRow
-            icon={user.role === 'admin' ? ShieldOff : ShieldCheck}
-            label={user.role === 'admin' ? 'Make standard user' : 'Make admin'}
-            testID="ua-role"
-            onPress={gate(() => {
-              if (!busy) void toggleRole();
-            })}
-          />
-          <ActionRow
-            icon={user.disabled ? UserCheck : UserX}
-            label={user.disabled ? 'Enable' : 'Disable'}
-            testID="ua-disabled"
-            onPress={gate(() => {
-              if (!busy) void toggleDisabled();
-            })}
-          />
-          <ActionRow
-            icon={Trash2}
-            label={confirmDelete ? 'Tap again to confirm delete' : 'Delete user'}
-            tone="danger"
-            testID="ua-delete"
-            onPress={gate(() => {
-              if (!busy) void onDelete();
-            })}
-          />
+    <>
+      <AdaptiveSheet
+        testID={`user-actions-sheet-${user.id}`}
+        open={open && view === 'menu'}
+        onClose={close}
+        label="User actions"
+        title={name}
+        sub={user.username}
+      >
+        <View style={{ paddingHorizontal: 20, paddingBottom: 20, gap: 12 }}>
+          {err ? (
+            <Banner tone="err" testID="user-actions-error">
+              {err}
+            </Banner>
+          ) : null}
+          {notice ? (
+            <Banner tone="info" testID="user-actions-notice">
+              {notice}
+            </Banner>
+          ) : null}
+          <ListGroup first>
+            {/* Only password accounts have a password to reset (the server
+                refuses single sign-on and reverse-proxy accounts), and only
+                they are rate limited at sign-in. */}
+            {user.source === 'local' ? (
+              <ListRow
+                testID="ua-reset"
+                icon={KeyRound}
+                label="Reset password"
+                {...(offline ? { disabledReason: offline } : {})}
+                onPress={() => switchTo('reset')}
+              />
+            ) : null}
+            {user.source === 'local' ? (
+              <ListRow
+                testID="ua-unlock"
+                icon={LockOpen}
+                label="Unlock sign-in"
+                {...(offline ? { disabledReason: offline } : {})}
+                onPress={() => {
+                  if (!busy) void unlockSignIn();
+                }}
+              />
+            ) : null}
+            <ListRow
+              testID="ua-role"
+              icon={user.role === 'admin' ? UserCog : ShieldCheck}
+              label={user.role === 'admin' ? 'Make member' : 'Make admin'}
+              {...(locked || offline ? { disabledReason: (locked ?? offline)! } : {})}
+              onPress={() => {
+                if (!busy) void toggleRole();
+              }}
+            />
+            <ListRow
+              testID="ua-disabled"
+              icon={user.disabled ? UserCheck : UserX}
+              label={user.disabled ? 'Enable' : 'Disable'}
+              {...(locked || offline ? { disabledReason: (locked ?? offline)! } : {})}
+              onPress={() => {
+                if (!busy) void toggleDisabled();
+              }}
+            />
+            <ListRow
+              testID="ua-delete"
+              icon={Trash2}
+              danger
+              label="Delete user"
+              {...(locked || offline ? { disabledReason: (locked ?? offline)! } : {})}
+              onPress={() => switchTo('delete')}
+            />
+          </ListGroup>
         </View>
-        )}
-      </View>
-    </BottomSheet>
+      </AdaptiveSheet>
+      <ResetPasswordSheet
+        user={user}
+        open={open && view === 'reset'}
+        onClose={() => switchTo('menu')}
+        onDone={close}
+      />
+      <ConfirmSheet
+        testID="ua-delete-sheet"
+        open={open && view === 'delete'}
+        title={`Delete ${name}?`}
+        sub="Their reading progress, bookmarks and goals are deleted too. This can't be undone."
+        action="Delete user"
+        busy={remove.isPending}
+        onClose={() => switchTo('menu')}
+        onConfirm={() => void onDelete()}
+      />
+    </>
   );
 }

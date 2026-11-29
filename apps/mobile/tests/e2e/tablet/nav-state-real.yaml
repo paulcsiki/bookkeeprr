@@ -1,0 +1,135 @@
+appId: com.bookkeeprr.app
+# Tablet shell state on a REAL tablet-size device (harness --tablet) against the
+# seeded real server (group 1 'Seed Group' holds series 3, shown as the book
+# series row;  series 2 is the
+# comic, series 6 the audiobook):
+#   - the Android rail's "Add series" button belongs to the Library only;
+#   - Android Back from a series opened inside a group pops the series page,
+#     not the hidden group, and a group level pops only while Library shows;
+#   - a saved expanded sidebar / rail does not come back as a scrim overlay
+#     when the device rotates to portrait.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+
+# --- the rail FAB follows the Library (Android) ---
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil:
+    visible: { id: 'screen-library-grid' }
+    timeout: 15000
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertVisible: { id: 'rail-fab' }
+      - tapOn: { id: 'tab-home' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-home' }
+          timeout: 15000
+      - assertNotVisible: { id: 'rail-fab' }
+      - tapOn: { id: 'tab-settings' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-settings' }
+          timeout: 15000
+      - assertNotVisible: { id: 'rail-fab' }
+      - tapOn: { id: 'tab-library' }
+      - extendedWaitUntil:
+          visible: { id: 'rail-fab' }
+          timeout: 10000
+      - takeScreenshot: nav-state-fab-library
+
+# --- Back: a series opened from inside a group (Android) ---
+- extendedWaitUntil:
+    visible: { id: 'group-row-1' }
+    timeout: 15000
+- tapOn: { id: 'group-row-1' }
+- extendedWaitUntil:
+    visible: { id: 'group-back-chip|group-crumbs' }
+    timeout: 10000
+# Series 3 is a member of the seeded book series, so the group view shows it
+# as book-series-row-1; its detail page is pushed over the Library.
+- extendedWaitUntil:
+    visible: { id: 'book-series-row-1' }
+    timeout: 15000
+- tapOn: { id: 'book-series-row-1' }
+- extendedWaitUntil:
+    visible: { id: 'book-series-detail-screen' }
+    timeout: 15000
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertNotVisible: { id: 'rail-fab' }
+      - pressKey: back
+      - extendedWaitUntil:
+          visible: { id: 'group-back-chip|group-crumbs' }
+          timeout: 10000
+      # Back on the Library itself still pops the group level.
+      - pressKey: back
+      - extendedWaitUntil:
+          visible: { id: 'group-row-1' }
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'tab-library' }
+      - tapOn: { id: 'group-back-chip|group-crumb-root' }
+      - extendedWaitUntil:
+          visible: { id: 'group-row-1' }
+          timeout: 10000
+
+# --- a saved expanded nav is not an overlay in portrait ---
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'sidebar-toggle' }
+      - assertVisible: { id: 'tablet-sidebar' }
+      - setOrientation: PORTRAIT
+      - waitForAnimationToEnd: { timeout: 5000 }
+      - assertNotVisible: { id: 'sidebar-scrim' }
+      - assertNotVisible: { id: 'tablet-sidebar' }
+      # A footer card navigates and closes the overlay.
+      - tapOn: { id: 'sidebar-toggle' }
+      - assertVisible: { id: 'sidebar-scrim' }
+      - tapOn: { id: 'sidebar-downloads' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-activity' }
+          timeout: 15000
+      - assertNotVisible: { id: 'sidebar-scrim' }
+      - setOrientation: LANDSCAPE_LEFT
+      - waitForAnimationToEnd: { timeout: 5000 }
+      - assertVisible: { id: 'tablet-sidebar' }
+      - tapOn: { id: 'sidebar-hide' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn: { id: 'rail-toggle' }
+      - assertVisible: { id: 'sidebar-footer' }
+      - setOrientation: PORTRAIT
+      - waitForAnimationToEnd: { timeout: 5000 }
+      - assertNotVisible: { id: 'rail-scrim' }
+      - assertNotVisible: { id: 'sidebar-footer' }
+      # A footer card navigates and closes the overlay.
+      - tapOn: { id: 'rail-toggle' }
+      - assertVisible: { id: 'rail-scrim' }
+      - tapOn: { id: 'sidebar-downloads' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-activity' }
+          timeout: 15000
+      - assertNotVisible: { id: 'rail-scrim' }
+      - setOrientation: LANDSCAPE_LEFT
+      - waitForAnimationToEnd: { timeout: 5000 }
+      - assertVisible: { id: 'sidebar-footer' }
+      - tapOn: { id: 'rail-toggle' }
+      - assertNotVisible: { id: 'sidebar-footer' }

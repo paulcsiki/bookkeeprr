@@ -44,7 +44,11 @@ async function rateLimit(): Promise<void> {
   lastFetchAt = Date.now();
 }
 
-const parser = new XMLParser({ ignoreAttributes: false, removeNSPrefix: true, parseTagValue: false });
+const parser = new XMLParser({
+  ignoreAttributes: false,
+  removeNSPrefix: true,
+  parseTagValue: false,
+});
 
 const AUTH_CODES = new Set(['100', '101', '102']);
 
@@ -58,7 +62,8 @@ async function getXml(url: string): Promise<unknown> {
   } catch (err) {
     throw new TorznabError(`fetch failed`, 'http', err);
   }
-  if (resp.status === 401 || resp.status === 403) throw new TorznabError(`auth failed (${resp.status})`, 'auth');
+  if (resp.status === 401 || resp.status === 403)
+    throw new TorznabError(`auth failed (${resp.status})`, 'auth');
   if (!resp.ok) throw new TorznabError(`HTTP ${resp.status}`, 'http');
   const text = await resp.text();
   let parsed: unknown;
@@ -113,11 +118,17 @@ function num(v: string | undefined): number {
 export type TorznabSearchInput = { url: string; apiKey: string; q: string; cat: string };
 
 export async function searchTorznab(input: TorznabSearchInput): Promise<IndexerResult[]> {
-  const params = new URLSearchParams({ t: 'search', apikey: input.apiKey, q: input.q, limit: '100' });
+  const params = new URLSearchParams({
+    t: 'search',
+    apikey: input.apiKey,
+    q: input.q,
+    limit: '100',
+  });
   if (input.cat) params.set('cat', input.cat);
   const url = buildUrl(input.url, params);
   const validated = TorznabSearchRoot.safeParse(await getXml(url));
-  if (!validated.success) throw new TorznabError(`search shape invalid: ${validated.error.message}`, 'parse');
+  if (!validated.success)
+    throw new TorznabError(`search shape invalid: ${validated.error.message}`, 'parse');
 
   const channel = validated.data.rss.channel;
   const raw = typeof channel === 'string' ? undefined : channel.item;
@@ -146,13 +157,19 @@ export async function searchTorznab(input: TorznabSearchInput): Promise<IndexerR
   });
 }
 
-export type TorznabCaps = { categories: { id: string; name: string; subcats: { id: string; name: string }[] }[] };
+export type TorznabCaps = {
+  categories: { id: string; name: string; subcats: { id: string; name: string }[] }[];
+};
 
-export async function fetchTorznabCaps(input: { url: string; apiKey: string }): Promise<TorznabCaps> {
+export async function fetchTorznabCaps(input: {
+  url: string;
+  apiKey: string;
+}): Promise<TorznabCaps> {
   const params = new URLSearchParams({ t: 'caps', apikey: input.apiKey });
   const url = buildUrl(input.url, params);
   const validated = TorznabCapsRoot.safeParse(await getXml(url));
-  if (!validated.success) throw new TorznabError(`caps shape invalid: ${validated.error.message}`, 'parse');
+  if (!validated.success)
+    throw new TorznabError(`caps shape invalid: ${validated.error.message}`, 'parse');
   const rawCats = validated.data.caps.categories?.category;
   const cats = rawCats === undefined ? [] : Array.isArray(rawCats) ? rawCats : [rawCats];
   return {

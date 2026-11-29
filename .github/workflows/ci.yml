@@ -1,21 +1,22 @@
 name: CI
 
-# No push trigger: public main only ever receives the squashed release commit,
-# and the release:published run already executes the same tests before the
-# image builds - a push trigger would just duplicate every run.
+# On demand only: run it from the Actions tab (workflow_dispatch). The
+# release:published run is also on demand, since releases are only cut by
+# scripts/release-public.sh, and it is what publishes the image to GHCR.
+# No push or pull_request triggers: public main only receives the squashed
+# release commit, and community PRs get a manual run when reviewed.
 on:
-  pull_request:
   release:
     types: [published]
   workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 env:
-  NODE_VERSION: '22'
-  PNPM_VERSION: '9.15.0'
+  NODE_VERSION: '26'
+  PNPM_VERSION: '12.18.0'
   REGISTRY: ghcr.io
 
 jobs:

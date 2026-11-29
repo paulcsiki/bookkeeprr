@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { Copy, Trash2, KeyRound } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { useCallback, useEffect, useState } from 'react';
+import { toast } from 'sonner';
+import { AlertTriangle, Copy, Key, KeyRound, Plus } from 'lucide-react';
 import { apiFetch } from '@/lib/api-fetch';
+import { RelativeTime } from '@/components/RelativeTime';
+import { Btn, DangerButton, FieldError, Modal, PageHead, inputCls } from './ui';
 
 type ApiKey = {
   id: number;
@@ -21,236 +22,302 @@ type GeneratedKey = {
   plaintext: string;
 };
 
-function formatDate(val: string | number | null | undefined): string {
-  if (val === null || val === undefined) return 'Never';
-  const d = new Date(val);
-  return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+function formatDate(val: string | number): string {
+  return new Date(val).toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
 }
 
+const GRID = 'md:grid-cols-[minmax(0,1fr)_170px_150px_100px]';
+
+/** Account > API keys: personal keys for scripts and tools. */
 export function ApiKeysSection(): React.JSX.Element {
   const [keys, setKeys] = useState<ApiKey[] | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [revoking, setRevoking] = useState<ApiKey | null>(null);
 
-  // Dialog state
-  const [showDialog, setShowDialog] = useState(false);
-  const [newKeyName, setNewKeyName] = useState('');
-  const [generating, setGenerating] = useState(false);
-  const [genError, setGenError] = useState<string | null>(null);
-  const [generated, setGenerated] = useState<GeneratedKey | null>(null);
-  const [copied, setCopied] = useState(false);
-  const nameInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    apiFetch('/api/auth/me/api-keys')
-      .then((r) => r.json() as Promise<{ keys: ApiKey[] }>)
-      .then((j) => setKeys(j.keys))
-      .catch(() => setError('Could not load API keys'))
-      .finally(() => setLoading(false));
+  const load = useCallback(async (): Promise<void> => {
+    setLoadError(false);
+    setKeys(null);
+    try {
+      const r = await apiFetch('/api/auth/me/api-keys');
+      const j = r.ok ? ((await r.json()) as { keys?: unknown }) : null;
+      if (j === null || !Array.isArray(j.keys)) throw new Error(`HTTP ${r.status}`);
+      setKeys(j.keys as ApiKey[]);
+    } catch {
+      setLoadError(true);
+    }
   }, []);
 
   useEffect(() => {
-    if (showDialog && !generated) {
-      setTimeout(() => nameInputRef.current?.focus(), 50);
-    }
-  }, [showDialog, generated]);
+    void load();
+  }, [load]);
 
-  async function handleGenerate(): Promise<void> {
-    if (!newKeyName.trim()) {
-      setGenError('Name is required');
+  async function revoke(k: ApiKey): Promise<void> {
+    const r = await apiFetch(`/api/auth/me/api-keys/${k.id}`, { method: 'DELETE' }).catch(
+      () => null,
+    );
+    if (r === null || !r.ok) {
+      toast.error(`Could not revoke ${k.name}`);
       return;
     }
-    setGenerating(true);
-    setGenError(null);
+    setKeys((prev) => prev?.filter((x) => x.id !== k.id) ?? null);
+    setRevoking(null);
+    toast.success(`Revoked ${k.name}`);
+  }
+
+  const newKeyButton = (
+    <Btn variant="primary" icon={Plus} onClick={() => setCreateOpen(true)}>
+      New key
+    </Btn>
+  );
+
+  return (
+    <>
+      <PageHead
+        title="API keys"
+        desc="Personal keys for scripts and tools that act as you. Treat them like passwords."
+        actions={newKeyButton}
+      />
+
+      {loadError ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-card px-5 py-4"
+        >
+          <AlertTriangle className="size-5 shrink-0 text-[var(--color-err)]" aria-hidden />
+          <p className="min-w-0 flex-1 text-[14px] text-foreground">Could not load API keys.</p>
+          <Btn onClick={() => void load()}>Try again</Btn>
+        </div>
+      ) : keys === null ? (
+        <p className="text-sm text-muted-foreground">Loading...</p>
+      ) : keys.length === 0 ? (
+        <div className="grid min-h-[300px] place-items-center rounded-2xl border border-dashed border-border p-8 text-center">
+          <div className="max-w-[380px]">
+            <span className="mx-auto mb-4 grid size-14 place-items-center rounded-2xl border border-border bg-[var(--color-elevated)] text-muted-foreground">
+              <KeyRound className="size-6" aria-hidden />
+            </span>
+            <div className="font-display text-[19px] font-semibold text-foreground">
+              No API keys yet
+            </div>
+            <p className="mt-1.5 text-[14px] text-muted-foreground">
+              Create one for a script or app that needs to read or change your library as you.
+            </p>
+            <div className="mt-5">{newKeyButton}</div>
+          </div>
+        </div>
+      ) : (
+        <section
+          aria-label="API keys"
+          className="overflow-hidden rounded-2xl border border-border bg-card"
+        >
+          <div
+            className={`hidden gap-4 border-b border-border bg-[var(--color-elevated)] px-5 py-2.5 md:grid ${GRID}`}
+          >
+            {['Name', 'Key', 'Last used', ''].map((h) => (
+              <span
+                key={h}
+                className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-muted-foreground"
+              >
+                {h}
+              </span>
+            ))}
+          </div>
+          {keys.map((k) => (
+            <div
+              key={k.id}
+              className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 border-t border-border px-5 py-3.5 first:border-t-0 ${GRID}`}
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-[14.5px] font-semibold text-foreground">
+                  <Key className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <span className="truncate">{k.name}</span>
+                </div>
+                <div className="font-mono text-[12px] text-muted-foreground">
+                  Created {formatDate(k.createdAt)}
+                </div>
+              </div>
+              <span className="hidden font-mono text-[12.5px] text-foreground md:block">
+                bkr_{k.keyPrefix}…
+              </span>
+              <span className="hidden font-mono text-[12.5px] text-muted-foreground md:block">
+                {k.lastUsedAt === null ? 'Never' : <RelativeTime date={k.lastUsedAt} />}
+              </span>
+              <div className="flex justify-end">
+                <Btn
+                  variant="ghost"
+                  aria-label={`Revoke key ${k.name}`}
+                  onClick={() => setRevoking(k)}
+                >
+                  Revoke
+                </Btn>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      <CreateKeyDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        onCreated={(key) =>
+          setKeys((prev) => [
+            {
+              id: key.id,
+              name: key.name,
+              keyPrefix: key.keyPrefix,
+              createdAt: Date.now(),
+              lastUsedAt: null,
+            },
+            ...(prev ?? []),
+          ])
+        }
+      />
+
+      <Modal
+        open={revoking !== null}
+        onOpenChange={(o) => {
+          if (!o) setRevoking(null);
+        }}
+        icon={AlertTriangle}
+        tone="danger"
+        title={revoking !== null ? `Revoke "${revoking.name}"?` : 'Revoke key?'}
+        sub="Anything using it stops working right away."
+        width={440}
+        footer={
+          <>
+            <Btn variant="ghost" onClick={() => setRevoking(null)}>
+              Cancel
+            </Btn>
+            <DangerButton onClick={() => revoking !== null && void revoke(revoking)}>
+              Revoke
+            </DangerButton>
+          </>
+        }
+      />
+    </>
+  );
+}
+
+function CreateKeyDialog({
+  open,
+  onOpenChange,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCreated: (key: GeneratedKey) => void;
+}): React.JSX.Element {
+  const [name, setName] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [generated, setGenerated] = useState<GeneratedKey | null>(null);
+
+  function close(): void {
+    if (pending) return;
+    setName('');
+    setError(null);
+    setGenerated(null);
+    onOpenChange(false);
+  }
+
+  async function create(): Promise<void> {
+    if (!name.trim() || pending) return;
+    setPending(true);
+    setError(null);
     try {
       const r = await apiFetch('/api/auth/me/api-keys', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: newKeyName.trim() }),
+        body: JSON.stringify({ name: name.trim() }),
       });
       if (!r.ok) {
         const body = (await r.json().catch(() => ({}))) as { message?: string };
-        setGenError(body.message ?? `Failed (${r.status})`);
+        setError(body.message ?? `Could not create the key (${r.status})`);
         return;
       }
       const key = (await r.json()) as GeneratedKey;
       setGenerated(key);
-      setKeys((prev) =>
-        prev
-          ? [
-              {
-                id: key.id,
-                name: key.name,
-                keyPrefix: key.keyPrefix,
-                createdAt: Date.now(),
-                lastUsedAt: null,
-              },
-              ...prev,
-            ]
-          : null,
-      );
+      onCreated(key);
     } catch {
-      setGenError('Generation failed. Please try again.');
+      setError('Could not create the key. Please try again.');
     } finally {
-      setGenerating(false);
+      setPending(false);
     }
-  }
-
-  async function handleRevoke(id: number): Promise<void> {
-    try {
-      const r = await apiFetch(`/api/auth/me/api-keys/${id}`, { method: 'DELETE' });
-      if (!r.ok) return;
-      setKeys((prev) => prev?.filter((k) => k.id !== id) ?? null);
-    } catch {
-      // silent
-    }
-  }
-
-  function handleCopy(text: string): void {
-    void navigator.clipboard.writeText(text).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
-  }
-
-  function handleCloseDialog(): void {
-    setShowDialog(false);
-    setNewKeyName('');
-    setGenError(null);
-    setGenerated(null);
-    setCopied(false);
   }
 
   return (
-    <>
-      <div className="mb-4 flex justify-end">
-        <Button size="sm" onClick={() => setShowDialog(true)}>
-          Generate new key
-        </Button>
-      </div>
-
-      {loading ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
-      ) : error ? (
-        <p className="text-sm text-[var(--color-err)]">{error}</p>
-      ) : !keys || keys.length === 0 ? (
-        <div className="flex flex-col items-center gap-2 py-8 text-center">
-          <KeyRound className="h-8 w-8 text-muted-foreground/40" />
-          <p className="text-sm text-muted-foreground">No API keys yet.</p>
+    <Modal
+      open={open}
+      onOpenChange={(o) => {
+        if (!o) close();
+      }}
+      icon={KeyRound}
+      title={generated !== null ? 'Copy your new key' : 'New API key'}
+      sub={
+        generated !== null
+          ? "It's shown once. After you close this, only the first few characters are kept."
+          : undefined
+      }
+      footer={
+        generated !== null ? (
+          <Btn variant="primary" onClick={close}>
+            Done
+          </Btn>
+        ) : (
+          <>
+            <Btn variant="ghost" onClick={close}>
+              Cancel
+            </Btn>
+            <Btn variant="primary" disabled={!name.trim() || pending} onClick={() => void create()}>
+              {pending ? 'Creating...' : 'Create key'}
+            </Btn>
+          </>
+        )
+      }
+    >
+      {generated !== null ? (
+        <div className="flex min-h-10 items-start gap-2 rounded-lg border border-border bg-[var(--color-sunken)] py-1 pl-3 pr-1">
+          <code
+            data-testid="api-key-plaintext"
+            className="min-w-0 flex-1 select-all break-all py-1.5 font-mono text-[12.5px] leading-relaxed text-foreground"
+          >
+            {generated.plaintext}
+          </code>
+          <button
+            type="button"
+            aria-label="Copy key"
+            onClick={() =>
+              void navigator.clipboard
+                .writeText(generated.plaintext)
+                .then(() => toast.success('API key copied'))
+            }
+            className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-[var(--color-hover)] hover:text-foreground"
+          >
+            <Copy className="size-4" aria-hidden />
+          </button>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-md border border-border">
-          <table className="w-full text-sm">
-            <thead className="border-b border-border bg-muted/40">
-              <tr>
-                <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">Name</th>
-                <th className="px-4 py-2.5 text-left font-mono font-medium text-muted-foreground">Key</th>
-                <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">Created</th>
-                <th className="px-4 py-2.5 text-left font-medium text-muted-foreground">Last used</th>
-                <th className="px-4 py-2.5" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {keys.map((k) => (
-                <tr key={k.id} className="hover:bg-muted/20">
-                  <td className="px-4 py-3 text-foreground">{k.name}</td>
-                  <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
-                    bkr_{k.keyPrefix}…
-                  </td>
-                  <td className="px-4 py-3 text-muted-foreground">{formatDate(k.createdAt)}</td>
-                  <td className="px-4 py-3 text-muted-foreground">{formatDate(k.lastUsedAt)}</td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      aria-label={`Revoke key ${k.name}`}
-                      onClick={() => void handleRevoke(k.id)}
-                      className="rounded p-1.5 text-muted-foreground hover:bg-[var(--color-err)]/10 hover:text-[var(--color-err)]"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <label htmlFor="api-key-name" className="block">
+          <span className="text-[13.5px] font-medium text-foreground">Name</span>
+          <input
+            id="api-key-name"
+            autoFocus
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void create();
+            }}
+            placeholder="e.g. Home scripts"
+            maxLength={100}
+            className={`${inputCls} mt-1.5`}
+          />
+          {error !== null && <FieldError>{error}</FieldError>}
+        </label>
       )}
-
-      {/* Generate key dialog */}
-      {showDialog && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          onClick={handleCloseDialog}
-        >
-          <div
-            className="w-full max-w-md overflow-hidden rounded-xl border border-border bg-card shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="border-b border-border p-5">
-              <h3 className="font-display text-base font-semibold text-foreground">
-                {generated ? 'Your new API key' : 'Generate API key'}
-              </h3>
-            </div>
-
-            <div className="p-5">
-              {generated ? (
-                <div className="space-y-4">
-                  <p className="text-sm text-[var(--color-warn)]">
-                    Copy this key now — it will not be shown again.
-                  </p>
-                  <div className="flex items-center gap-2 rounded-md border border-border bg-muted/30 p-3">
-                    <code className="flex-1 break-all font-mono text-xs text-foreground">
-                      {generated.plaintext}
-                    </code>
-                    <button
-                      type="button"
-                      aria-label="Copy key"
-                      onClick={() => handleCopy(generated.plaintext)}
-                      className="shrink-0 rounded p-1.5 hover:bg-muted"
-                    >
-                      <Copy className="h-4 w-4 text-muted-foreground" />
-                    </button>
-                  </div>
-                  {copied && (
-                    <p className="text-xs text-primary">Copied to clipboard!</p>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium text-foreground" htmlFor="api-key-name">
-                      Key name
-                    </label>
-                    <Input
-                      ref={nameInputRef}
-                      id="api-key-name"
-                      placeholder="e.g. Home scripts"
-                      value={newKeyName}
-                      onChange={(e) => setNewKeyName(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === 'Enter') void handleGenerate(); }}
-                      disabled={generating}
-                    />
-                  </div>
-                  {genError && (
-                    <p className="text-xs text-[var(--color-err)]">{genError}</p>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="flex justify-end gap-2 border-t border-border px-5 py-4">
-              <Button variant="outline" onClick={handleCloseDialog}>
-                {generated ? 'Done' : 'Cancel'}
-              </Button>
-              {!generated && (
-                <Button onClick={() => void handleGenerate()} disabled={generating}>
-                  {generating ? 'Generating…' : 'Generate'}
-                </Button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-    </>
+    </Modal>
   );
 }

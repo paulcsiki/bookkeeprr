@@ -21,11 +21,7 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
-import {
-  WIDGET_META,
-  DEFAULT_ORDER,
-  type WidgetId,
-} from './page-layout';
+import { WIDGET_META, DEFAULT_ORDER, type WidgetId } from './page-layout';
 
 export { WIDGET_META, DEFAULT_ORDER };
 export type { WidgetId };
@@ -94,10 +90,15 @@ export function defaultPrefs(): DashboardPrefs {
  *
  * Robust to the widget set changing in either direction.
  */
-export function mergePrefs(stored: {
-  order?: unknown;
-  enabled?: unknown;
-} | null | undefined): DashboardPrefs {
+export function mergePrefs(
+  stored:
+    | {
+        order?: unknown;
+        enabled?: unknown;
+      }
+    | null
+    | undefined,
+): DashboardPrefs {
   const base = defaultPrefs();
   if (!stored || typeof stored !== 'object') return base;
 
@@ -135,9 +136,7 @@ export function mergePrefs(stored: {
 }
 
 /** Result of validating an incoming prefs payload. */
-export type ValidateResult =
-  | { ok: true; value: DashboardPrefs }
-  | { ok: false; error: string };
+export type ValidateResult = { ok: true; value: DashboardPrefs } | { ok: false; error: string };
 
 /**
  * Validate an untrusted prefs payload (from the PUT body). The order must be a

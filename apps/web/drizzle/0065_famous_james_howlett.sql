@@ -1,0 +1,1 @@
+ALTER TABLE `mobile_tokens` ADD `successor_used_at` integer;

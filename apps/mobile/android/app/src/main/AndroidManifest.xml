@@ -2,6 +2,7 @@
   xmlns:android="http://schemas.android.com/apk/res/android"
   xmlns:tools="http://schemas.android.com/tools">
   <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.CAMERA" />
   <uses-permission
     android:name="android.permission.READ_EXTERNAL_STORAGE"
     android:maxSdkVersion="32"
@@ -27,6 +28,7 @@
     android:allowBackup="true"
     android:theme="@style/AppTheme"
     android:supportsRtl="true"
+    android:networkSecurityConfig="@xml/network_security_config"
     android:enableOnBackInvokedCallback="false">
     <meta-data
       android:name="expo.modules.updates.ENABLED"
@@ -59,5 +61,17 @@
         <data android:scheme="bookkeeprr" />
       </intent-filter>
     </activity>
+    <!-- Installs the backported Photo Picker (profile photo) on Android 11 and
+         older, where the system has none; see developer.android.com photopicker. -->
+    <service
+      android:name="com.google.android.gms.metadata.ModuleDependencies"
+      android:enabled="false"
+      android:exported="false"
+      tools:ignore="MissingClass">
+      <intent-filter>
+        <action android:name="com.google.android.gms.metadata.MODULE_DEPENDENCIES" />
+      </intent-filter>
+      <meta-data android:name="photopicker_activity:0:required" android:value="" />
+    </service>
   </application>
 </manifest>

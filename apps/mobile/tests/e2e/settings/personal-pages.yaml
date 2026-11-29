@@ -1,0 +1,74 @@
+# Settings -> You: API keys (create, copy-once sheet, revoke), AI agents,
+# Notifications and About, against the mocked server.
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- launchApp: { clearState: true }
+- runFlow: { file: ../onboarding/connected.yaml }
+- tapOn: { id: 'btn-go-library' }
+- tapOn: { id: 'tab-settings' }
+
+# ── API keys ──
+- scrollUntilVisible:
+    element: { id: 'row-my-api-keys' }
+    centerElement: true
+- tapOn: { id: 'row-my-api-keys' }
+- assertVisible: { id: 'screen-my-api-keys' }
+- extendedWaitUntil:
+    visible: { text: 'Home Assistant' }
+    timeout: 10000
+- tapOn: { id: 'btn-new-api-key' }
+- tapOn: { id: 'api-key-name' }
+- inputText: 'Cron job'
+- tapOn: { id: 'btn-create-api-key' }
+- extendedWaitUntil:
+    visible: { id: 'api-key-reveal-done' }
+    timeout: 10000
+- takeScreenshot: personal-01-api-key-reveal
+- tapOn: { id: 'api-key-reveal-done' }
+- assertVisible: { text: 'Cron job' }
+- tapOn: { id: 'btn-revoke-key-2' }
+- tapOn: { id: 'btn-revoke-key-confirm' }
+- extendedWaitUntil:
+    notVisible: { text: 'Cron job' }
+    timeout: 10000
+- tapOn: { id: 'back-button' }
+
+# ── AI agents ──
+- scrollUntilVisible:
+    element: { id: 'row-agents' }
+    centerElement: true
+- tapOn: { id: 'row-agents' }
+- assertVisible: { id: 'screen-agents' }
+- extendedWaitUntil:
+    visible: { id: 'agents-mcp-url' }
+    timeout: 10000
+- assertVisible: { text: 'Claude' }
+- takeScreenshot: personal-02-agents
+- tapOn: { id: 'back-button' }
+
+# ── Notifications ──
+- scrollUntilVisible:
+    element: { id: 'row-my-notifications' }
+    centerElement: true
+- tapOn: { id: 'row-my-notifications' }
+- assertVisible: { id: 'screen-my-notifications' }
+- extendedWaitUntil:
+    visible: { id: 'notif-toggle-eventFailure' }
+    timeout: 10000
+- tapOn: { id: 'notif-toggle-eventFailure' }
+- takeScreenshot: personal-03-notifications
+- tapOn: { id: 'back-button' }
+
+# ── About ──
+- scrollUntilVisible:
+    element: { id: 'row-version' }
+    centerElement: true
+- tapOn: { id: 'row-version' }
+- assertVisible: { id: 'screen-version-history' }
+- assertVisible: { id: 'about-app-version' }
+# Inside a Pressable: iOS merges its texts into one label, so match a part.
+- assertVisible: { text: '.*Current.*' }
+- takeScreenshot: personal-04-about

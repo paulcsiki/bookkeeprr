@@ -1,0 +1,57 @@
+appId: com.bookkeeprr.app
+# Foldable shell on a REAL foldable (harness --foldable: the Pixel Fold AVD) against
+# the seeded real server. Inner screen = tablet-style shell (collapsed rail,
+# Activity + avatar top-trailing); cover screen = phone shell (bottom tab bar).
+# Folding keeps the tab and the screen (the shell never remounts).
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../tablet/subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- assertVisible: { id: 'tablet-shell' }
+- assertVisible: { id: 'shell-activity-button' }
+- assertVisible: { id: 'shell-avatar-btn' }
+- takeScreenshot: shell-unfolded-portrait
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 15000
+
+# --- fold: the cover screen is a phone ---
+- runFlow: { file: subflows/fold.yaml }
+- assertNotVisible: { id: 'tablet-shell' }
+- assertVisible: { id: 'tab-bar' }
+- assertVisible: { id: 'screen-settings' }
+- takeScreenshot: shell-folded-settings
+
+# --- another tab while folded, then unfold: tab kept ---
+- tapOn: { id: 'tab-home' }
+- extendedWaitUntil:
+    visible: { id: 'screen-home' }
+    timeout: 15000
+- runFlow: { file: subflows/unfold.yaml }
+- assertVisible: { id: 'tablet-shell' }
+- assertVisible: { id: 'screen-home' }
+- takeScreenshot: shell-unfolded-home
+
+# --- landscape (book): wide shell ---
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- assertVisible: { id: 'tablet-shell' }
+- assertVisible: { id: 'screen-home' }
+- takeScreenshot: shell-unfolded-landscape
+- tapOn: { id: 'shell-activity-button' }
+- extendedWaitUntil:
+    visible: { id: 'screen-activity' }
+    timeout: 15000
+- runFlow: { file: subflows/fold.yaml }
+- assertVisible: { id: 'tab-bar' }
+- assertVisible: { id: 'screen-activity' }
+- runFlow: { file: subflows/unfold.yaml }
+- assertVisible: { id: 'screen-activity' }
+- assertVisible: { id: 'tablet-shell' }
+- setOrientation: PORTRAIT

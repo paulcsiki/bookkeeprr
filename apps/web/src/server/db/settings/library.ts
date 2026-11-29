@@ -11,6 +11,17 @@ import { defineSetting } from '../settings';
 /** Runtime override for the media/library root, used only when BOOKKEEPRR_MEDIA_ROOT is unset. */
 export const mediaRootSetting = defineSetting('library.mediaRoot', z.string(), '');
 
+/**
+ * Folders outside every library root that files were adopted from in place.
+ * The reader may serve files that sit under one of them (a series' own folder
+ * cannot cover them when the series also has files elsewhere).
+ */
+export const adoptedFoldersSetting = defineSetting(
+  'library.adoptedFolders',
+  z.array(z.string()),
+  [],
+);
+
 // Single-sourced in the OpenAPI schema module (also the PUT /api/settings/storage
 // body), where the shape is built from ContentTypeEnum so a new content type
 // can never drift out of sync with the settings model.

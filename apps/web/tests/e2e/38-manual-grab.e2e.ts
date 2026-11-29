@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { composeDownUp } from './fixtures/compose';
 import { createFirstAdmin, signIn } from './helpers/auth';
+import { seedForceGrab } from './helpers/acquisition-seed';
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -31,7 +32,7 @@ test.beforeAll(async ({ browser }) => {
 });
 
 test.describe('Manual torrent/magnet grab', () => {
-  test('series detail → Add manually → magnet → download appears in qBt + /activity with MANUAL label', async ({
+  test('series detail → More → Add a download manually → magnet → download appears in qBt + /activity with MANUAL label', async ({
     page,
   }) => {
     test.setTimeout(120_000);
@@ -60,9 +61,10 @@ test.describe('Manual torrent/magnet grab', () => {
     expect(seriesRes.status(), await seriesRes.text()).toBeLessThan(400);
     const series = (await seriesRes.json()) as { id: number };
 
-    // 3. Open the series detail and the Add-manually dialog.
+    // 3. Open the series detail and the Add-manually dialog (hero More menu).
     await page.goto(`/library/${series.id}`);
-    await page.getByRole('button', { name: 'Add manually' }).click();
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('menuitem', { name: 'Add a download manually' }).click();
 
     // 4. Paste the magnet; the mono info-hash preview confirms client parsing.
     const magnetInput = page.getByLabel('Magnet link');
@@ -121,5 +123,53 @@ test.describe('Manual torrent/magnet grab', () => {
     expect(res.status(), await res.text()).toBe(409);
     const body = (await res.json()) as { error: string };
     expect(body.error).toBeTruthy();
+  });
+});
+
+test.describe('Grab anyway', () => {
+  test("force grab reuses the release's own failed download; another release's download is named in the 409", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await signIn(page, ADMIN.username, ADMIN.password);
+    const putRes = await page.request.put('/api/settings/qbt', { data: QBT });
+    expect(putRes.status(), await putRes.text()).toBe(200);
+
+    const seed = seedForceGrab();
+
+    // Without force the release's own failed row blocks the grab, and the 409
+    // names that download so the UI can offer "View download".
+    const plain = await page.request.post(`/api/releases/${seed.ownReleaseId}/grab`, {
+      data: {},
+    });
+    expect(plain.status(), await plain.text()).toBe(409);
+    expect(((await plain.json()) as { downloadId?: number }).downloadId).toBe(seed.ownDownloadId);
+
+    // Force revives that very row instead of adding a second one.
+    const forced = await page.request.post(`/api/releases/${seed.ownReleaseId}/grab`, {
+      data: { force: true },
+    });
+    expect(forced.status(), await forced.text()).toBe(201);
+    expect(((await forced.json()) as { downloadId: number }).downloadId).toBe(seed.ownDownloadId);
+
+    const dl = await page.request.get('/api/downloads');
+    const rows = (
+      (await dl.json()) as {
+        downloads: Array<{ id: number; status: string; release: { title: string } | null }>;
+      }
+    ).downloads.filter((d) => d.release?.title === 'Force Own Release');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.id).toBe(seed.ownDownloadId);
+    expect(rows[0]!.status).not.toBe('failed');
+
+    // A download owned by a DIFFERENT release still refuses a forced grab and
+    // reports which download is in the way.
+    const blocked = await page.request.post(`/api/releases/${seed.blockedReleaseId}/grab`, {
+      data: { force: true },
+    });
+    expect(blocked.status(), await blocked.text()).toBe(409);
+    expect(((await blocked.json()) as { downloadId?: number }).downloadId).toBe(
+      seed.otherDownloadId,
+    );
   });
 });

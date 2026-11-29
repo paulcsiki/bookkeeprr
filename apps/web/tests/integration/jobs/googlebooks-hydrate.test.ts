@@ -9,6 +9,11 @@ import * as ol from '@/server/integrations/openlibrary';
 let h: SeedHandle;
 beforeEach(async () => {
   h = await seedDb({ skipDefaultSeries: true });
+  // No test reaches Google Books or OpenLibrary: the per-volume lookups
+  // default to "nothing found" and tests override the ones they exercise.
+  vi.spyOn(gb, 'searchVolumeEdition').mockResolvedValue([]);
+  vi.spyOn(ol, 'searchBooks').mockResolvedValue([]);
+  vi.spyOn(ol, 'coverUrlByIsbn').mockResolvedValue(null);
 });
 afterEach(() => {
   h.cleanup();
@@ -27,9 +32,39 @@ async function makeNovel(): Promise<number> {
 
 // QBAJ-suffix ids ensure hasRealCover() treats these as Google-hosted editions.
 const editions = [
-  { id: 'v1QBAJ', title: 'Solo Leveling, Vol. 1 (novel)', publisher: 'Yen Press', description: 'd1', pageCount: 300, language: 'en', coverUrl: 'https://books.google.com/c?id=v1', viewability: 'PARTIAL', isbn: null },
-  { id: 'v2QBAJ', title: 'Solo Leveling, Vol. 2 (novel)', publisher: 'Yen Press', description: 'd2', pageCount: 320, language: 'en', coverUrl: 'https://books.google.com/c?id=v2', viewability: 'PARTIAL', isbn: null },
-  { id: 'v3QBAJ', title: 'Solo Leveling, Vol. 3 (novel)', publisher: 'Yen Press', description: 'd3', pageCount: 340, language: 'en', coverUrl: 'https://books.google.com/c?id=v3', viewability: 'PARTIAL', isbn: null },
+  {
+    id: 'v1QBAJ',
+    title: 'Solo Leveling, Vol. 1 (novel)',
+    publisher: 'Yen Press',
+    description: 'd1',
+    pageCount: 300,
+    language: 'en',
+    coverUrl: 'https://books.google.com/c?id=v1',
+    viewability: 'PARTIAL',
+    isbn: null,
+  },
+  {
+    id: 'v2QBAJ',
+    title: 'Solo Leveling, Vol. 2 (novel)',
+    publisher: 'Yen Press',
+    description: 'd2',
+    pageCount: 320,
+    language: 'en',
+    coverUrl: 'https://books.google.com/c?id=v2',
+    viewability: 'PARTIAL',
+    isbn: null,
+  },
+  {
+    id: 'v3QBAJ',
+    title: 'Solo Leveling, Vol. 3 (novel)',
+    publisher: 'Yen Press',
+    description: 'd3',
+    pageCount: 340,
+    language: 'en',
+    coverUrl: 'https://books.google.com/c?id=v3',
+    viewability: 'PARTIAL',
+    isbn: null,
+  },
 ];
 
 describe('googlebooks_hydrate', () => {
@@ -97,8 +132,11 @@ describe('googlebooks_hydrate', () => {
 
   it('skips non-novel content types', async () => {
     const id = await insertSeries({
-      contentType: 'manga', rootPath: '/tmp/m', qualityProfileId: h.qpId,
-      titleEnglish: 'X', status: 'releasing',
+      contentType: 'manga',
+      rootPath: '/tmp/m',
+      qualityProfileId: h.qpId,
+      titleEnglish: 'X',
+      status: 'releasing',
     });
     const spy = vi.spyOn(gb, 'searchSeriesVolumes');
     const r = await googleBooksHydrateDescriptor.handler({ seriesId: id }, 1);
@@ -111,9 +149,39 @@ describe('googlebooks_hydrate', () => {
 
     // Mix: vol 1+2 are real GB editions (QBAJ), vol 3 is catalog-only (ACAAJ, NO_PAGES)
     const mixedEditions = [
-      { id: 'v1QBAJ', title: 'Solo Leveling, Vol. 1 (novel)', publisher: 'Yen Press', description: 'd1', pageCount: 300, language: 'en', coverUrl: 'https://books.google.com/c?id=v1', viewability: 'PARTIAL', isbn: null },
-      { id: 'v2QBAJ', title: 'Solo Leveling, Vol. 2 (novel)', publisher: 'Yen Press', description: 'd2', pageCount: 320, language: 'en', coverUrl: 'https://books.google.com/c?id=v2', viewability: 'PARTIAL', isbn: null },
-      { id: '7gMczgEACAAJ', title: 'Solo Leveling, Vol. 3 (novel)', publisher: 'Yen Press', description: 'd3', pageCount: 340, language: 'en', coverUrl: 'https://placeholder.google.com/not-available', viewability: 'NO_PAGES', isbn: null },
+      {
+        id: 'v1QBAJ',
+        title: 'Solo Leveling, Vol. 1 (novel)',
+        publisher: 'Yen Press',
+        description: 'd1',
+        pageCount: 300,
+        language: 'en',
+        coverUrl: 'https://books.google.com/c?id=v1',
+        viewability: 'PARTIAL',
+        isbn: null,
+      },
+      {
+        id: 'v2QBAJ',
+        title: 'Solo Leveling, Vol. 2 (novel)',
+        publisher: 'Yen Press',
+        description: 'd2',
+        pageCount: 320,
+        language: 'en',
+        coverUrl: 'https://books.google.com/c?id=v2',
+        viewability: 'PARTIAL',
+        isbn: null,
+      },
+      {
+        id: '7gMczgEACAAJ',
+        title: 'Solo Leveling, Vol. 3 (novel)',
+        publisher: 'Yen Press',
+        description: 'd3',
+        pageCount: 340,
+        language: 'en',
+        coverUrl: 'https://placeholder.google.com/not-available',
+        viewability: 'NO_PAGES',
+        isbn: null,
+      },
     ];
     vi.spyOn(gb, 'searchSeriesVolumes').mockResolvedValue(mixedEditions);
 
@@ -121,7 +189,12 @@ describe('googlebooks_hydrate', () => {
     vi.spyOn(ol, 'searchBooks').mockResolvedValue([]);
     vi.spyOn(ol, 'matchVolumeEdition').mockImplementation((_hits, opts) => {
       if (opts.volumeNumber === 3) {
-        return { coverUrl: 'https://covers.openlibrary.org/b/id/12345-L.jpg', year: 2023, isbn: '9780000000003', olid: 'OL123M' };
+        return {
+          coverUrl: 'https://covers.openlibrary.org/b/id/12345-L.jpg',
+          year: 2023,
+          isbn: '9780000000003',
+          olid: 'OL123M',
+        };
       }
       return null;
     });
@@ -175,15 +248,39 @@ describe('googlebooks_hydrate', () => {
     vi.spyOn(ol, 'matchVolumeEdition').mockReturnValue(null);
     await googleBooksHydrateDescriptor.handler({ seriesId: id }, 1);
     let vols = await listVolumesBySeries(id);
-    let meta1 = JSON.parse(vols.find((v) => v.number === 1)!.metadataJson) as Record<string, unknown>;
+    let meta1 = JSON.parse(vols.find((v) => v.number === 1)!.metadataJson) as Record<
+      string,
+      unknown
+    >;
     expect(meta1.coverUrl).toBe('https://books.google.com/c?id=v1');
 
     // Second run: v1 is now a catalog-only edition (NO_PAGES, ACAAJ id) → no real
     // cover; OL still finds nothing. The previously-stored placeholder must clear.
     vi.restoreAllMocks();
+    vi.spyOn(gb, 'searchVolumeEdition').mockResolvedValue([]);
     vi.spyOn(gb, 'searchSeriesVolumes').mockResolvedValue([
-      { id: 'v1ACAAJ', title: 'Solo Leveling, Vol. 1 (novel)', publisher: 'Yen Press', description: 'd1', pageCount: 300, language: 'en', coverUrl: 'https://books.google.com/c?id=v1placeholder', viewability: 'NO_PAGES', isbn: null },
-      { id: 'v2ACAAJ', title: 'Solo Leveling, Vol. 2 (novel)', publisher: 'Yen Press', description: 'd2', pageCount: 320, language: 'en', coverUrl: 'https://books.google.com/c?id=v2placeholder', viewability: 'NO_PAGES', isbn: null },
+      {
+        id: 'v1ACAAJ',
+        title: 'Solo Leveling, Vol. 1 (novel)',
+        publisher: 'Yen Press',
+        description: 'd1',
+        pageCount: 300,
+        language: 'en',
+        coverUrl: 'https://books.google.com/c?id=v1placeholder',
+        viewability: 'NO_PAGES',
+        isbn: null,
+      },
+      {
+        id: 'v2ACAAJ',
+        title: 'Solo Leveling, Vol. 2 (novel)',
+        publisher: 'Yen Press',
+        description: 'd2',
+        pageCount: 320,
+        language: 'en',
+        coverUrl: 'https://books.google.com/c?id=v2placeholder',
+        viewability: 'NO_PAGES',
+        isbn: null,
+      },
     ]);
     vi.spyOn(ol, 'searchBooks').mockResolvedValue([]);
     vi.spyOn(ol, 'matchVolumeEdition').mockReturnValue(null);
@@ -200,9 +297,39 @@ describe('googlebooks_hydrate', () => {
 
     // Vol 3: catalog-only (ACAAJ, NO_PAGES) with an ISBN but no real GB cover.
     const mixedEditions = [
-      { id: 'v1QBAJ', title: 'Solo Leveling, Vol. 1 (novel)', publisher: 'Yen Press', description: 'd1', pageCount: 300, language: 'en', coverUrl: 'https://books.google.com/c?id=v1', viewability: 'PARTIAL', isbn: null },
-      { id: 'v2QBAJ', title: 'Solo Leveling, Vol. 2 (novel)', publisher: 'Yen Press', description: 'd2', pageCount: 320, language: 'en', coverUrl: 'https://books.google.com/c?id=v2', viewability: 'PARTIAL', isbn: null },
-      { id: '7gMczgEACAAJ', title: 'Solo Leveling, Vol. 3 (novel)', publisher: 'Yen Press', description: 'd3', pageCount: 340, language: 'en', coverUrl: 'https://placeholder.google.com/not-available', viewability: 'NO_PAGES', isbn: '9781975319311' },
+      {
+        id: 'v1QBAJ',
+        title: 'Solo Leveling, Vol. 1 (novel)',
+        publisher: 'Yen Press',
+        description: 'd1',
+        pageCount: 300,
+        language: 'en',
+        coverUrl: 'https://books.google.com/c?id=v1',
+        viewability: 'PARTIAL',
+        isbn: null,
+      },
+      {
+        id: 'v2QBAJ',
+        title: 'Solo Leveling, Vol. 2 (novel)',
+        publisher: 'Yen Press',
+        description: 'd2',
+        pageCount: 320,
+        language: 'en',
+        coverUrl: 'https://books.google.com/c?id=v2',
+        viewability: 'PARTIAL',
+        isbn: null,
+      },
+      {
+        id: '7gMczgEACAAJ',
+        title: 'Solo Leveling, Vol. 3 (novel)',
+        publisher: 'Yen Press',
+        description: 'd3',
+        pageCount: 340,
+        language: 'en',
+        coverUrl: 'https://placeholder.google.com/not-available',
+        viewability: 'NO_PAGES',
+        isbn: '9781975319311',
+      },
     ];
     vi.spyOn(gb, 'searchSeriesVolumes').mockResolvedValue(mixedEditions);
 
@@ -215,7 +342,8 @@ describe('googlebooks_hydrate', () => {
 
     // OL-by-ISBN: returns a real cover for 9781975319311
     vi.spyOn(ol, 'coverUrlByIsbn').mockImplementation(async (isbn) => {
-      if (isbn === '9781975319311') return 'https://covers.openlibrary.org/b/isbn/9781975319311-L.jpg';
+      if (isbn === '9781975319311')
+        return 'https://covers.openlibrary.org/b/isbn/9781975319311-L.jpg';
       return null;
     });
 
@@ -243,38 +371,62 @@ describe('googlebooks_hydrate', () => {
     // Broad search returns only vol 1 (real) + vol 3 (catalog-only NO_PAGES).
     // Vol 2 is entirely absent from the broad search.
     const broadEditions = [
-      { id: 'v1QBAJ', title: 'Solo Leveling, Vol. 1 (novel)', publisher: 'Yen Press', description: 'd1', pageCount: 300, language: 'en', coverUrl: 'https://books.google.com/c?id=v1', viewability: 'PARTIAL', isbn: null },
-      { id: '7gMczgEACAAJ', title: 'Solo Leveling, Vol. 3 (novel)', publisher: 'Yen Press', description: 'd3', pageCount: 340, language: 'en', coverUrl: 'https://placeholder.google.com/not-available', viewability: 'NO_PAGES', isbn: null },
+      {
+        id: 'v1QBAJ',
+        title: 'Solo Leveling, Vol. 1 (novel)',
+        publisher: 'Yen Press',
+        description: 'd1',
+        pageCount: 300,
+        language: 'en',
+        coverUrl: 'https://books.google.com/c?id=v1',
+        viewability: 'PARTIAL',
+        isbn: null,
+      },
+      {
+        id: '7gMczgEACAAJ',
+        title: 'Solo Leveling, Vol. 3 (novel)',
+        publisher: 'Yen Press',
+        description: 'd3',
+        pageCount: 340,
+        language: 'en',
+        coverUrl: 'https://placeholder.google.com/not-available',
+        viewability: 'NO_PAGES',
+        isbn: null,
+      },
     ];
     vi.spyOn(gb, 'searchSeriesVolumes').mockResolvedValue(broadEditions);
 
     // searchVolumeEdition: vol 2 returns a real QBAJ edition; vol 3 also returns one.
     vi.spyOn(gb, 'searchVolumeEdition').mockImplementation((_title, volume) => {
       if (volume === 2) {
-        return Promise.resolve([{
-          id: 'v2QBAJ',
-          title: 'Solo Leveling, Vol. 2 (novel)',
-          publisher: 'Yen Press',
-          description: 'd2-targeted',
-          pageCount: 320,
-          language: 'en',
-          coverUrl: 'https://books.google.com/c?id=v2QBAJ',
-          viewability: 'PARTIAL',
-          isbn: null,
-        }]);
+        return Promise.resolve([
+          {
+            id: 'v2QBAJ',
+            title: 'Solo Leveling, Vol. 2 (novel)',
+            publisher: 'Yen Press',
+            description: 'd2-targeted',
+            pageCount: 320,
+            language: 'en',
+            coverUrl: 'https://books.google.com/c?id=v2QBAJ',
+            viewability: 'PARTIAL',
+            isbn: null,
+          },
+        ]);
       }
       if (volume === 3) {
-        return Promise.resolve([{
-          id: 'v3QBAJ',
-          title: 'Solo Leveling, Vol. 3 (novel)',
-          publisher: 'Yen Press',
-          description: 'd3-targeted',
-          pageCount: 340,
-          language: 'en',
-          coverUrl: 'https://books.google.com/c?id=v3QBAJ',
-          viewability: 'PARTIAL',
-          isbn: null,
-        }]);
+        return Promise.resolve([
+          {
+            id: 'v3QBAJ',
+            title: 'Solo Leveling, Vol. 3 (novel)',
+            publisher: 'Yen Press',
+            description: 'd3-targeted',
+            pageCount: 340,
+            language: 'en',
+            coverUrl: 'https://books.google.com/c?id=v3QBAJ',
+            viewability: 'PARTIAL',
+            isbn: null,
+          },
+        ]);
       }
       return Promise.resolve([]);
     });
@@ -283,7 +435,12 @@ describe('googlebooks_hydrate', () => {
     vi.spyOn(ol, 'searchBooks').mockResolvedValue([]);
     vi.spyOn(ol, 'matchVolumeEdition').mockImplementation((_hits, opts) => {
       if (opts.volumeNumber === 2 || opts.volumeNumber === 3) {
-        return { coverUrl: 'https://covers.openlibrary.org/b/id/ol-fallback.jpg', year: 2023, isbn: '9780000000002', olid: 'OL_FALLBACK' };
+        return {
+          coverUrl: 'https://covers.openlibrary.org/b/id/ol-fallback.jpg',
+          year: 2023,
+          isbn: '9780000000002',
+          olid: 'OL_FALLBACK',
+        };
       }
       return null;
     });

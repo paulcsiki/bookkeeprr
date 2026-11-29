@@ -1,47 +1,40 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { parseReadableKey, type ReaderManifest } from '@bookkeeprr/types';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { parseReadableKey, type ReaderBookmark, type ReaderManifest } from '@bookkeeprr/types';
+import { cn } from '@/lib/utils';
 import { ReaderRoot } from './ReaderRoot';
-import { useReaderTheme } from './ReaderContext';
-import { ReaderTopBar } from './ReaderTopBar';
+import { ReaderShell, type ChromeApi } from './ReaderShell';
 import { ProgressRail } from './ProgressRail';
-import { RestartToast } from './RestartToast';
-import {
-  SettingsSheet,
-  type ReaderChromeMode,
-  type ReaderDir,
-  type ReaderSpread,
-  type SettingsState,
-  type SettingsSetter,
-} from './SettingsSheet';
-import { useLocalStorage } from '@/components/hooks/useLocalStorage';
-import { TOCPanel } from './TOCPanel';
-import { RIcon } from './icons';
-import { inkA } from './lib/colors';
+import { ScrubBubble } from './ScrubBubble';
+import { PageGrid } from './SidePanel';
+import { DisplayPanel, type ReaderDir, type ReaderFit, type ReaderSpread } from './SettingsSheet';
 import { type ReaderThemeKey } from './lib/reader-theme';
-import { chapterAt } from './lib/format';
+import { chapterAt, chapterPositions } from './lib/format';
 import { pageToPosition, positionToPage } from './lib/position';
+import { matchesPages } from './lib/bookmarks';
 import { useProgress } from './hooks/useProgress';
 import { useReadingHeartbeat } from './hooks/useReadingHeartbeat';
 import { usePageVisible } from './hooks/usePageVisible';
-import { useFullscreen } from './hooks/useFullscreen';
-import { useReaderEscape } from './hooks/useReaderEscape';
-import { nextIndex, pagePair, prevIndex, tapAction } from './lib/comics-nav';
+import { pairIndexOf, spreadPairs, spreadSlotJustify, tapAction } from './lib/comics-nav';
 import { loadReaderSettings, saveReaderSettings } from './lib/reader-settings-storage';
 import { ZOOM_MIN, clampZoom, clampPan, toggleZoom, type Pan } from './lib/zoom';
-import { ensureReaderKeyframes } from './anim';
 
 export interface ComicsReaderProps {
   manifest: ReaderManifest;
   /** Initial reading direction; defaults to manga→rtl, comic→ltr. */
   initialDir?: ReaderDir;
-  /** Initial spread mode; defaults to single. */
+  /** Initial layout; defaults to single. */
   initialSpread?: ReaderSpread;
-  /** Compact (mobile) layout — forces single-page spread. */
+  /** Compact (narrow) layout: forces single-page. */
   compact?: boolean;
-  /** Leave the reader (wired to the top bar's back chevron). */
+  /** Leave the reader. */
   onBack?: () => void;
+  /** The reader moved past the last page. */
+  onFinished?: () => void;
+  /** Handoff card slot. */
+  handoff?: ReactNode;
 }
 
 /** Resolve the page-image URL for a given 0-based page index. */
@@ -49,25 +42,29 @@ function pageSrc(fileId: number, n: number): string {
   return `/api/reader/comics/${fileId}/page/${n}`;
 }
 
-type Overlay = 'settings' | 'toc' | null;
-
-/** Idle time before reader chrome auto-hides for immersive reading. */
-const CHROME_IDLE_MS = 2500;
+function modeLabel(dir: ReaderDir, spread: ReaderSpread): string {
+  const d = dir === 'rtl' ? 'R→L' : 'L→R';
+  const l = spread === 'double' ? 'Two pages' : spread === 'webtoon' ? 'Scroll' : 'Single';
+  return `${d} · ${l}`;
+}
 
 /**
- * One comic page image, lazy-loaded. The image sizes itself to fit the
- * available slot (definite height, flex-distributed width) while preserving its
- * own aspect ratio — so a tall page fits to height and a wide double-page spread
- * fits to width, instead of being letterboxed inside a fixed 2:3 box.
+ * One page image. In fit-height mode it fits inside its slot preserving its
+ * aspect ratio; in fit-width mode it spans the slot width and scrolls.
  */
 function ComicPage({
   fileId,
   n,
+  fit,
   flat = false,
+  onSettled,
 }: {
   fileId: number;
   n: number;
+  fit: ReaderFit;
   flat?: boolean;
+  /** Called once the image has loaded or failed (it has its real height). */
+  onSettled?: (n: number) => void;
 }) {
   return (
     // eslint-disable-next-line @next/next/no-img-element
@@ -75,99 +72,61 @@ function ComicPage({
       src={pageSrc(fileId, n)}
       alt={`Page ${n + 1}`}
       loading="lazy"
-      style={{
-        display: 'block',
-        maxWidth: '100%',
-        maxHeight: '100%',
-        width: 'auto',
-        height: 'auto',
-        objectFit: 'contain',
-        background: inkA(0.08),
-        borderRadius: flat ? 0 : 4,
-        boxShadow: flat ? 'none' : `0 14px 40px ${inkA(0.4)}`,
-      }}
+      draggable={false}
+      onLoad={onSettled ? () => onSettled(n) : undefined}
+      onError={onSettled ? () => onSettled(n) : undefined}
+      className={cn(
+        'block bg-[var(--reader-page)] object-contain',
+        !flat && 'shadow-2xl',
+        fit === 'width' ? 'h-auto w-full max-w-none' : 'h-auto max-h-full w-auto max-w-full',
+      )}
     />
   );
 }
 
-/** The inner reader, rendered inside a ReaderRoot so it can read theme context. */
 function ComicsReaderInner({
   manifest,
   initialDir,
   initialSpread = 'single',
   compact = false,
   onBack,
+  onFinished,
+  handoff,
 }: ComicsReaderProps & { initialDir: ReaderDir }) {
-  const theme = useReaderTheme();
-  const { fileId } = (() => {
+  const fileId = useMemo(() => {
     const parsed = parseReadableKey(manifest.readableKey);
-    return parsed.kind === 'page' ? { fileId: parsed.fileId } : { fileId: -1 };
-  })();
+    return parsed.kind === 'page' ? parsed.fileId : -1;
+  }, [manifest.readableKey]);
 
   const pageCount = Math.max(1, manifest.pageCount ?? 1);
-  const { position, commit, restartedFromFinish } = useProgress(manifest);
+  const { position, commit, restartedFromFinish, saveState } = useProgress(manifest);
 
   const [dir, setDir] = useState<ReaderDir>(initialDir);
   const [spread, setSpread] = useState<ReaderSpread>(compact ? 'single' : initialSpread);
-  const [overlay, setOverlay] = useState<Overlay>(null);
-  const [chromeHidden, setChromeHidden] = useState(false);
-  const [bookmarked, setBookmarked] = useState(false);
-  const [flash, setFlash] = useState(restartedFromFinish);
-  const [chromeMode, setChromeMode] = useLocalStorage<ReaderChromeMode>(
-    'bookkeeprr.reader.chrome-mode',
-    'bar',
-  );
+  const [fit, setFit] = useState<ReaderFit>('height');
+  const [coverAlone, setCoverAlone] = useState(true);
 
-  // Hydrate the persisted spread + direction once, after mount (SSR-markup
-  // safety — see ReaderRoot). Compact layouts force single-page, so they don't
-  // hydrate/overwrite the stored spread. `dir` is seeded per content type
-  // (manga→rtl, comic→ltr); an explicit stored pick (only written once the user
-  // changes it) takes precedence over that seed so the choice survives reopen.
+  // Hydrate persisted layout once, after mount (SSR markup safety, see
+  // ReaderRoot). `dir` is seeded per content type; an explicit stored pick wins.
   useEffect(() => {
     const stored = loadReaderSettings('comics');
     if (!compact && stored.spread !== undefined) setSpread(stored.spread);
     if (stored.dir !== undefined) setDir(stored.dir);
+    if (stored.fit !== undefined) setFit(stored.fit);
+    if (stored.coverAlone !== undefined) setCoverAlone(stored.coverAlone);
   }, [compact]);
-
-  // Zoom + pan on the paged surface (single / spread). `zoom` is the scale
-  // (1..3); `pan` is the centered offset in px. Both reset on a page turn.
-  const [zoom, setZoom] = useState(ZOOM_MIN);
-  const [pan, setPan] = useState<Pan>({ x: 0, y: 0 });
-  const rootRef = useRef<HTMLDivElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const zoomed = zoom > ZOOM_MIN;
-
-  const { fullscreen, toggleFullscreen } = useFullscreen(rootRef);
-
-  // Escape backs out one layer: panel → fullscreen → exit reader.
-  useReaderEscape({
-    overlayOpen: overlay !== null,
-    closeOverlay: () => setOverlay(null),
-    onExit: () => onBack?.(),
-    fullscreen,
-  });
-
-  useEffect(() => {
-    ensureReaderKeyframes();
-  }, []);
-
-  useEffect(() => {
-    if (!flash) return;
-    const t = setTimeout(() => setFlash(false), 2600);
-    return () => clearTimeout(t);
-  }, [flash]);
 
   const rtl = dir === 'rtl';
   const isDouble = spread === 'double' && !compact;
   const webtoon = spread === 'webtoon';
-  const step = isDouble ? 2 : 1;
 
   const idx = positionToPage(position, pageCount);
   const chapter = chapterAt(manifest, position);
+  const pairs = useMemo(() => spreadPairs(pageCount, coverAlone), [pageCount, coverAlone]);
+  const pairIdx = pairIndexOf(pairs, idx);
+  const shown = isDouble ? (pairs[pairIdx] ?? [idx]) : [idx];
 
-  // Reading-stats heartbeat: active while mounted + visible. Units = pages
-  // newly reached since the previous heartbeat (monotonic on furthest page).
+  // Reading-stats heartbeat: units = pages newly reached since the last beat.
   const idxRef = useRef(idx);
   idxRef.current = idx;
   const lastUnitPageRef = useRef(idx);
@@ -191,17 +150,40 @@ function ComicsReaderInner({
     [commit, pageCount],
   );
 
-  const next = useCallback(() => goIdx(nextIndex(idx, pageCount, step)), [goIdx, idx, pageCount, step]);
-  const prev = useCallback(() => goIdx(prevIndex(idx, pageCount, step)), [goIdx, idx, pageCount, step]);
+  const finish = useCallback(() => {
+    commit(1, { page: pageCount - 1 });
+    onFinished?.();
+  }, [commit, pageCount, onFinished]);
 
-  // Reset zoom/pan whenever the page (or spread/direction) changes.
+  const next = useCallback(() => {
+    if (isDouble) {
+      if (pairIdx >= pairs.length - 1) finish();
+      else goIdx(pairs[pairIdx + 1]![0]!);
+    } else if (idx >= pageCount - 1) {
+      finish();
+    } else {
+      goIdx(idx + 1);
+    }
+  }, [isDouble, pairIdx, pairs, idx, pageCount, goIdx, finish]);
+
+  const prev = useCallback(() => {
+    if (isDouble) goIdx(pairs[Math.max(0, pairIdx - 1)]![0]!);
+    else goIdx(idx - 1);
+  }, [isDouble, pairs, pairIdx, idx, goIdx]);
+
+  // --- zoom + pan on the paged surface (reset on every turn) ---
+  const [zoom, setZoom] = useState(ZOOM_MIN);
+  const [pan, setPan] = useState<Pan>({ x: 0, y: 0 });
+  const stageRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const zoomed = zoom > ZOOM_MIN;
+
   useEffect(() => {
     setZoom(ZOOM_MIN);
     setPan({ x: 0, y: 0 });
-  }, [idx, spread, dir]);
+    stageRef.current?.scrollTo?.({ top: 0 });
+  }, [idx, spread, dir, fit]);
 
-  // Clamp a pan offset against the live stage/content sizes (scaled content vs
-  // container) so the page can't be dragged past the visible edges.
   const clampToStage = useCallback((p: Pan, scale: number): Pan => {
     const stage = stageRef.current;
     const content = contentRef.current;
@@ -210,12 +192,10 @@ function ComicsReaderInner({
     return clampPan(
       p,
       { w: stage.clientWidth, h: stage.clientHeight },
-      // getBoundingClientRect already includes the CSS transform scale.
       { w: cr.width, h: cr.height === 0 ? content.clientHeight * scale : cr.height },
     );
   }, []);
 
-  // Apply a new zoom level, re-clamping the existing pan against it.
   const applyZoom = useCallback(
     (nextScale: number) => {
       const clamped = clampZoom(nextScale);
@@ -225,7 +205,6 @@ function ComicsReaderInner({
     [clampToStage],
   );
 
-  // Ctrl/Cmd + wheel zooms about the current center.
   const onWheel = useCallback(
     (e: React.WheelEvent<HTMLDivElement>) => {
       if (!e.ctrlKey && !e.metaKey) return;
@@ -235,7 +214,6 @@ function ComicsReaderInner({
     [applyZoom, zoom],
   );
 
-  // Double-click toggles 1×↔2×.
   const onDoubleClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       e.preventDefault();
@@ -244,7 +222,6 @@ function ComicsReaderInner({
     [applyZoom, zoom],
   );
 
-  // Pointer tracking for pinch (two pointers) + drag-pan (one pointer, zoomed).
   const ptrs = useRef(new Map<number, { x: number; y: number }>());
   const pinchStart = useRef<{ dist: number; zoom: number } | null>(null);
   const dragLast = useRef<{ x: number; y: number } | null>(null);
@@ -252,7 +229,7 @@ function ComicsReaderInner({
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      e.currentTarget.setPointerCapture(e.pointerId);
+      e.currentTarget.setPointerCapture?.(e.pointerId);
       if (ptrs.current.size === 2) {
         const [a, b] = [...ptrs.current.values()];
         if (a && b) pinchStart.current = { dist: Math.hypot(a.x - b.x, a.y - b.y), zoom };
@@ -272,11 +249,9 @@ function ComicsReaderInner({
       p.y = e.clientY;
       if (ptrs.current.size === 2 && pinchStart.current) {
         const [a, b] = [...ptrs.current.values()];
-        if (a && b) {
+        if (a && b && pinchStart.current.dist > 0) {
           const dist = Math.hypot(a.x - b.x, a.y - b.y);
-          if (pinchStart.current.dist > 0) {
-            applyZoom((pinchStart.current.zoom * dist) / pinchStart.current.dist);
-          }
+          applyZoom((pinchStart.current.zoom * dist) / pinchStart.current.dist);
         }
       } else if (zoomed && dragLast.current) {
         const dx = e.clientX - dragLast.current.x;
@@ -294,10 +269,11 @@ function ComicsReaderInner({
     dragLast.current = null;
   }, []);
 
-  // Keyboard: always active (one reader per page). Right/Left honor direction.
+  // Keyboard: Right/Left honour the reading direction.
   useEffect(() => {
     if (webtoon) return;
     const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement | null)?.closest?.('input, textarea, [role="slider"]')) return;
       if (e.key === 'ArrowRight') {
         e.preventDefault();
         if (rtl) prev();
@@ -312,41 +288,7 @@ function ComicsReaderInner({
     return () => window.removeEventListener('keydown', onKey);
   }, [webtoon, rtl, next, prev]);
 
-  // Immersive auto-hide: when the pointer sits idle, hide all chrome so the page
-  // fills the screen. Pointer movement reveals chrome and restarts the idle
-  // countdown; leaving fullscreen always reveals it. Keyboard navigation does
-  // NOT reveal chrome — only the pointer does — so reading by keyboard stays
-  // immersive. Paused while a panel (settings/TOC) is open.
-  useEffect(() => {
-    if (overlay !== null) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const arm = (): void => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => setChromeHidden(true), CHROME_IDLE_MS);
-    };
-    const onMove = (): void => {
-      setChromeHidden(false);
-      arm();
-    };
-    const onFsChange = (): void => {
-      if (timer) clearTimeout(timer);
-      // Entering fullscreen → go immersive immediately (no show-then-hide
-      // flicker). Leaving fullscreen → reveal chrome.
-      setChromeHidden(Boolean(document.fullscreenElement));
-    };
-    window.addEventListener('mousemove', onMove);
-    document.addEventListener('fullscreenchange', onFsChange);
-    arm(); // start the idle countdown immediately
-    return () => {
-      if (timer) clearTimeout(timer);
-      window.removeEventListener('mousemove', onMove);
-      document.removeEventListener('fullscreenchange', onFsChange);
-    };
-  }, [overlay]);
-
-  // Webtoon scroll <-> position sync. We seed the scroll offset from the
-  // current position only when switching into webtoon (tracked via a ref) so a
-  // live scroll isn't yanked back on every position tick.
+  // --- webtoon scroll <-> position ---
   const scrollRef = useRef<HTMLDivElement>(null);
   const positionRef = useRef(position);
   positionRef.current = position;
@@ -357,379 +299,288 @@ function ComicsReaderInner({
     if (max > 0) el.scrollTop = max * positionRef.current;
   }, [webtoon]);
 
+  // Webtoon end: only a real scroll to the bottom, after every page image
+  // has settled, finishes the volume. Lazy images have no height until they
+  // load, so the end of the list (or an end marker) can be in view long
+  // before the reader gets there.
+  const finishRef = useRef(finish);
+  finishRef.current = finish;
+  const settledPages = useRef<Set<number>>(new Set());
+  const endFired = useRef(false);
+  const onPageSettled = useCallback((n: number) => {
+    settledPages.current.add(n);
+  }, []);
+
   const onScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
     const max = el.scrollHeight - el.clientHeight;
-    if (max > 0) commit(el.scrollTop / max, { page: positionToPage(el.scrollTop / max, pageCount) });
+    if (max <= 0) return;
+    commit(el.scrollTop / max, { page: positionToPage(el.scrollTop / max, pageCount) });
+    const atBottom = el.scrollTop > 0 && el.scrollTop >= max - 2;
+    if (!atBottom) {
+      endFired.current = false;
+      return;
+    }
+    if (endFired.current || settledPages.current.size < pageCount) return;
+    endFired.current = true;
+    finishRef.current();
   }, [commit, pageCount]);
 
-  // Tap-zone nav on the paged surface.
-  const onTap = useCallback(
-    (e: React.MouseEvent<HTMLDivElement>) => {
-      // Tap-zone paging is disabled while zoomed — taps pan/inspect instead.
-      if (zoomed) return;
-      const r = e.currentTarget.getBoundingClientRect();
-      if (r.width <= 0) return;
-      const rel = (e.clientX - r.left) / r.width;
-      const action = tapAction(rel, rtl);
-      if (action === 'toggle') setChromeHidden((h) => !h);
-      else if (action === 'forward') next();
-      else prev();
+  const scrubTo = useCallback(
+    (p: number) => {
+      if (webtoon) {
+        const el = scrollRef.current;
+        if (el) {
+          const max = el.scrollHeight - el.clientHeight;
+          if (max > 0) el.scrollTop = max * p;
+        }
+        commit(p, { page: positionToPage(p, pageCount) });
+      } else {
+        goIdx(positionToPage(p, pageCount));
+      }
     },
-    [rtl, next, prev, zoomed],
+    [webtoon, commit, pageCount, goIdx],
   );
 
-  // Bridge the SettingsSheet's flat state to the reader-theme context + local nav.
-  const st: SettingsState = {
-    theme: theme.themeKey,
-    auto: theme.auto,
-    brightness: theme.brightness,
-    warmth: theme.warmth,
-    fontSize: 18,
-    lineH: 1.6,
-    font: 'sans',
-    pageMode: 'paged',
-    spread,
-    dir,
-    chromeMode,
-  };
-  const set: SettingsSetter = (key, value) => {
-    switch (key) {
-      case 'theme':
-        theme.setTheme(value as ReaderThemeKey);
-        break;
-      case 'auto':
-        theme.setAuto(value as boolean);
-        break;
-      case 'brightness':
-        theme.setBrightness(value as number);
-        break;
-      case 'warmth':
-        theme.setWarmth(value as number);
-        break;
-      case 'spread':
-        setSpread(value as ReaderSpread);
-        if (!compact) saveReaderSettings('comics', { spread: value as ReaderSpread });
-        break;
-      case 'dir':
-        setDir(value as ReaderDir);
-        saveReaderSettings('comics', { dir: value as ReaderDir });
-        break;
-      case 'chromeMode':
-        setChromeMode(value as ReaderChromeMode);
-        break;
-      default:
-        break;
-    }
+  const setLayout = (
+    patch: Partial<{ spread: ReaderSpread; dir: ReaderDir; fit: ReaderFit; coverAlone: boolean }>,
+  ) => {
+    if (patch.spread !== undefined) setSpread(compact ? 'single' : patch.spread);
+    if (patch.dir !== undefined) setDir(patch.dir);
+    if (patch.fit !== undefined) setFit(patch.fit);
+    if (patch.coverAlone !== undefined) setCoverAlone(patch.coverAlone);
+    const persist = { ...patch };
+    if (compact) delete persist.spread;
+    saveReaderSettings('comics', persist);
   };
 
-  const topInset = compact ? 46 : 8;
-  const botInset = compact ? 26 : 10;
+  const pct = Math.round(position * 100);
+  const pagesLeft = Math.max(0, pageCount - 1 - shown[shown.length - 1]!);
+  const pageLabel =
+    shown.length > 1 ? `Pages ${shown[0]! + 1}-${shown[1]! + 1}` : `Page ${shown[0]! + 1}`;
 
-  // Visible page pair (spread) or single page; out-of-range indices filtered.
-  const pair = isDouble ? pagePair(idx, rtl) : [idx];
-  const visible = pair.filter((p) => p >= 0 && p < pageCount);
-
-  // Prefetch neighbors (±1) off-screen so a turn lands instantly.
-  const prefetch = [idx - 1, idx + step, idx + step + 1].filter(
-    (p) => p >= 0 && p < pageCount && !visible.includes(p),
-  );
-
-  return (
-    <div
-      ref={rootRef}
-      style={{
-        position: 'absolute',
-        inset: 0,
-        overflow: 'hidden',
-        background: 'var(--reader-page)',
-        color: 'var(--reader-ink)',
-        transition: 'background .3s',
-        // Hide the cursor too while chrome is auto-hidden, for a clean immersive
-        // view; it returns the instant the pointer moves (which reveals chrome).
-        cursor: chromeHidden ? 'none' : 'auto',
+  const rail = (
+    <ProgressRail
+      position={position}
+      ticks={chapterPositions(manifest)}
+      left={`${pageLabel} of ${pageCount}`}
+      right={`${pct}% · ${pagesLeft} ${pagesLeft === 1 ? 'page' : 'pages'} left`}
+      onScrub={scrubTo}
+      bubble={(p) => {
+        const n = positionToPage(p, pageCount);
+        return (
+          <ScrubBubble
+            location={`Page ${n + 1}`}
+            context={chapterAt(manifest, p)?.title}
+            thumb={
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={pageSrc(fileId, n)} alt="" className="size-full object-cover" />
+            }
+          />
+        );
       }}
-    >
-      <ReaderTopBar
-        manifest={manifest}
-        chapter={chapter}
-        compact={compact}
-        bookmarked={bookmarked}
-        onBack={onBack}
-        onBookmark={() => setBookmarked((b) => !b)}
-        onTOC={() => setOverlay('toc')}
-        onSettings={() => setOverlay('settings')}
-        onFullscreen={toggleFullscreen}
-        fullscreen={fullscreen}
-        hidden={chromeHidden}
-        topInset={topInset}
-        floating={chromeMode === 'floating'}
-      />
+    />
+  );
 
-      {webtoon ? (
-        <div
-          ref={scrollRef}
-          onScroll={onScroll}
-          onClick={() => setChromeHidden((h) => !h)}
-          style={{
-            position: 'absolute',
-            inset: 0,
-            overflowY: 'auto',
-            cursor: 'pointer',
-            background: 'var(--reader-page)',
-          }}
-        >
-          <div
-            style={{
-              maxWidth: compact ? '100%' : 520,
-              margin: '0 auto',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 0,
-            }}
-          >
-            {Array.from({ length: pageCount }, (_, i) => (
-              <div key={i} style={{ width: '100%' }}>
-                <ComicPage fileId={fileId} n={i} flat />
-              </div>
-            ))}
-            <div
-              className="font-mono"
-              style={{
-                padding: 30,
-                textAlign: 'center',
-                fontSize: 11,
-                color: 'var(--reader-faint)',
-                letterSpacing: '0.08em',
-                textTransform: 'uppercase',
-              }}
-            >
-              End
-            </div>
+  const onGoBookmark = (b: ReaderBookmark) => {
+    const page =
+      b.locator && 'page' in b.locator ? b.locator.page : positionToPage(b.position, pageCount);
+    scrubTo(pageToPosition(Math.max(0, Math.min(pageCount - 1, page)), pageCount));
+  };
+
+  // Display order on screen: RTL puts the later page on the left.
+  const ordered = rtl ? [...shown].reverse() : shown;
+  const prefetch = [
+    shown[0]! - 1,
+    shown[shown.length - 1]! + 1,
+    shown[shown.length - 1]! + 2,
+  ].filter((p) => p >= 0 && p < pageCount);
+
+  const body = (api: ChromeApi) =>
+    webtoon ? (
+      <div
+        ref={scrollRef}
+        onScroll={onScroll}
+        onClick={api.toggleChrome}
+        data-testid="comics-webtoon"
+        className="rd-scroll h-full overflow-y-auto bg-[var(--reader-backdrop)]"
+      >
+        <div className="mx-auto flex w-full max-w-[640px] flex-col">
+          {Array.from({ length: pageCount }, (_, i) => (
+            <ComicPage key={i} fileId={fileId} n={i} fit="width" flat onSettled={onPageSettled} />
+          ))}
+          <div className="py-10 text-center font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--reader-faint)]">
+            End of volume
           </div>
         </div>
-      ) : (
+      </div>
+    ) : (
+      <div className="relative h-full select-none bg-[var(--reader-backdrop)]">
         <div
           ref={stageRef}
-          onClick={onTap}
+          data-testid="comics-stage"
+          onClick={(e) => {
+            if (zoomed) return;
+            const r = e.currentTarget.getBoundingClientRect();
+            if (r.width <= 0) return;
+            const action = tapAction((e.clientX - r.left) / r.width, rtl);
+            if (action === 'toggle') api.toggleChrome();
+            else if (action === 'forward') next();
+            else prev();
+          }}
           onDoubleClick={onDoubleClick}
           onWheel={onWheel}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
-          style={{
-            position: 'absolute',
-            inset: 0,
-            // When chrome auto-hides, drop the space reserved for the top bar /
-            // bottom rail so the page grows to fill the viewport; animate both
-            // ways. Safe-area insets are kept.
-            paddingTop: chromeHidden ? topInset : topInset + 44,
-            paddingBottom: chromeHidden ? botInset : botInset + 40,
-            transition: 'padding .3s ease',
-            // Flex (not grid) centering: a grid track defaults to its content's
-            // (auto) size, so the content row's `height: 100%` resolved against
-            // the page's intrinsic height instead of the stage — letting a tall
-            // page overflow the viewport. As a flex container the stage gives
-            // the row a definite height, so the page fits to screen height.
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            overflow: 'hidden',
-            touchAction: zoomed ? 'none' : 'pan-y',
-            cursor: zoomed ? 'grab' : 'pointer',
-          }}
+          className={cn(
+            'rd-scroll absolute inset-0 flex justify-center transition-[padding] duration-[280ms] ease-[ease] motion-reduce:transition-none',
+            fit === 'height' ? 'items-center overflow-hidden' : 'items-start overflow-y-auto',
+            api.chromeHidden ? 'p-0' : 'p-4 md:p-6',
+            zoomed ? 'cursor-grab touch-none' : 'cursor-pointer touch-pan-y',
+          )}
         >
           <div
             ref={contentRef}
+            data-testid="comics-spread"
+            className={cn(
+              'flex justify-center',
+              fit === 'height'
+                ? 'h-full w-full'
+                : ordered.length > 1
+                  ? 'w-full max-w-[1400px]'
+                  : 'w-full max-w-[860px]',
+            )}
             style={{
-              display: 'flex',
-              gap: isDouble ? 2 : 0,
-              // The flex stage gives this row a definite height to fill, so the
-              // page-slots (and the image's `max-height: 100%`) resolve against
-              // the visible area — not the page's intrinsic height. `minHeight: 0`
-              // lets it shrink to the stage rather than grow to its content.
-              height: '100%',
-              minHeight: 0,
-              // Full available width so the flex page-slots have a definite size
-              // to share; border-box keeps the side padding inside that width.
-              width: '100%',
-              boxSizing: 'border-box',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: compact ? '0 8px' : '0 20px',
-              maxWidth: '100%',
               transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
               transformOrigin: 'center center',
-              transition: dragLast.current || pinchStart.current ? 'none' : 'transform .12s ease-out',
-              willChange: 'transform',
+              transition:
+                dragLast.current || pinchStart.current ? 'none' : 'transform .12s ease-out',
             }}
           >
-            {visible.map((p) => (
+            {ordered.map((n, slot) => (
               <div
-                key={p}
-                style={{
-                  // Each page gets an equal share of the width (full in single
-                  // mode, half in a spread) and the full available height; the
-                  // image fits within it preserving its own aspect ratio.
-                  flex: '1 1 0',
-                  minWidth: 0,
-                  height: chromeHidden ? '100%' : '94%',
-                  transition: 'height .3s ease',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  animation: 'rd-page-in .26s ease both',
-                }}
+                key={n}
+                data-testid="comics-page-slot"
+                data-justify={spreadSlotJustify(slot, ordered.length)}
+                className={cn(
+                  'relative flex min-w-0 flex-1 basis-0',
+                  fit === 'height' ? 'h-full items-center' : 'items-start',
+                )}
+                style={{ justifyContent: spreadSlotJustify(slot, ordered.length) }}
               >
-                <ComicPage fileId={fileId} n={p} />
+                <div
+                  className={cn(
+                    'relative',
+                    fit === 'height' ? 'flex h-full max-w-full items-center' : 'w-full',
+                  )}
+                >
+                  <ComicPage fileId={fileId} n={n} fit={fit} />
+                  {ordered.length === 2 && (
+                    // Gutter shade where the two pages meet.
+                    <span
+                      aria-hidden
+                      className={cn(
+                        'pointer-events-none absolute inset-y-0 w-8 from-[color-mix(in_srgb,var(--reader-backdrop)_35%,transparent)] to-transparent',
+                        slot === 0 ? 'right-0 bg-gradient-to-l' : 'left-0 bg-gradient-to-r',
+                      )}
+                    />
+                  )}
+                </div>
               </div>
             ))}
           </div>
-
-          {/* tap-zone hint chevrons (hidden while zoomed — paging is disabled) */}
-          {!chromeHidden && !compact && !zoomed && (
-            <>
-              <div
-                style={{
-                  position: 'absolute',
-                  top: 0,
-                  bottom: 0,
-                  [rtl ? 'right' : 'left']: 0,
-                  width: '14%',
-                  display: 'grid',
-                  placeItems: 'center',
-                  color: 'var(--reader-faint)',
-                  pointerEvents: 'none',
-                }}
-              >
-                <RIcon name={rtl ? 'chevR' : 'chevL'} size={26} />
-              </div>
-              <div
-                style={{
-                  position: 'absolute',
-                  top: 0,
-                  bottom: 0,
-                  [rtl ? 'left' : 'right']: 0,
-                  width: '14%',
-                  display: 'grid',
-                  placeItems: 'center',
-                  color: 'var(--reader-accent)',
-                  opacity: 0.8,
-                  pointerEvents: 'none',
-                }}
-              >
-                <RIcon name={rtl ? 'chevL' : 'chevR'} size={26} />
-              </div>
-            </>
-          )}
         </div>
-      )}
-
-      {/* direction + spread badge */}
-      {!chromeHidden && (
-        <div
-          className="font-mono"
-          style={{
-            position: 'absolute',
-            top: topInset + 40,
-            [rtl ? 'left' : 'right']: compact ? 14 : 22,
-            zIndex: 28,
-            display: 'flex',
-            gap: 7,
-            alignItems: 'center',
-            // Solid surface (not translucent) so the label stays readable over
-            // any page art; matches the reader's chrome panels.
-            background: 'var(--reader-chrome)',
-            border: '1px solid var(--reader-line-2)',
-            boxShadow: `0 2px 10px ${inkA(0.35)}`,
-            borderRadius: 99,
-            padding: '6px 12px',
-            fontSize: 11,
-            fontWeight: 700,
-            letterSpacing: '0.06em',
-            color: 'var(--reader-ink)',
-            textTransform: 'uppercase',
-          }}
-        >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            {rtl ? 'Right' : 'Left'}
-            {/* crisp SVG arrow (block-level) flex-centers cleanly between the
-                words, unlike a tiny baseline-aligned text glyph */}
-            <RIcon name={rtl ? 'rtl' : 'ltr'} size={20} color="var(--reader-accent)" />
-            {rtl ? 'Left' : 'Right'}
-          </span>
-          {webtoon ? ' · Webtoon' : isDouble ? ' · Spread' : ' · Single'}
+        {!api.chromeHidden && !zoomed && (
+          <>
+            <span
+              aria-hidden
+              className={cn(
+                'pointer-events-none absolute left-4 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-[var(--reader-chrome)] shadow-xl',
+                rtl ? 'text-[var(--reader-accent)]' : 'text-[var(--reader-ink-soft)]',
+              )}
+            >
+              <ChevronLeft className="size-5" />
+            </span>
+            <span
+              aria-hidden
+              className={cn(
+                'pointer-events-none absolute right-4 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-[var(--reader-chrome)] shadow-xl',
+                rtl ? 'text-[var(--reader-ink-soft)]' : 'text-[var(--reader-accent)]',
+              )}
+            >
+              <ChevronRight className="size-5" />
+            </span>
+          </>
+        )}
+        <div aria-hidden className="absolute size-0 overflow-hidden">
+          {prefetch.map((p) => (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img key={p} src={pageSrc(fileId, p)} alt="" loading="lazy" />
+          ))}
         </div>
-      )}
-
-      <ProgressRail
-        manifest={manifest}
-        position={position}
-        compact={compact}
-        botInset={botInset}
-        hidden={chromeHidden}
-        label={{
-          left: `Page ${idx + 1} / ${pageCount}`,
-          right: `${chapter ? chapter.title : 'chapter'} · ${Math.round(position * 100)}%`,
-        }}
-        onScrub={
-          webtoon
-            ? (p) => {
-                const el = scrollRef.current;
-                if (el) {
-                  const max = el.scrollHeight - el.clientHeight;
-                  if (max > 0) el.scrollTop = max * p;
-                }
-                commit(p, { page: positionToPage(p, pageCount) });
-              }
-            : (p) => goIdx(positionToPage(p, pageCount))
-        }
-      />
-
-      {flash && <RestartToast onDismiss={() => setFlash(false)} compact={compact} />}
-
-      {/* off-screen prefetch of neighbor pages */}
-      <div aria-hidden style={{ position: 'absolute', width: 0, height: 0, overflow: 'hidden' }}>
-        {prefetch.map((p) => (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img key={p} src={pageSrc(fileId, p)} alt="" loading="lazy" />
-        ))}
       </div>
+    );
 
-      {overlay === 'settings' && (
-        <SettingsSheet
-          st={st}
-          set={set}
-          kind="comics"
-          compact={compact}
-          onClose={() => setOverlay(null)}
+  return (
+    <ReaderShell
+      manifest={manifest}
+      kind="comics"
+      onBack={onBack}
+      position={position}
+      save={saveState}
+      sub={chapter?.title ?? manifest.author ?? ''}
+      modeLabel={modeLabel(dir, isDouble ? 'double' : spread)}
+      rail={rail}
+      autoHide
+      restartedFromFinish={restartedFromFinish}
+      handoff={handoff}
+      bookmark={{
+        draft: {
+          position: pageToPosition(shown[0]!, pageCount),
+          locator: { page: shown[0]! },
+          label: `Page ${shown[0]! + 1}`,
+          excerpt: chapter?.title ?? null,
+        },
+        matches: matchesPages(shown),
+      }}
+      onGoBookmark={onGoBookmark}
+      contents={{
+        label: 'Pages',
+        count: pageCount,
+        render: (close) => (
+          <PageGrid
+            pageCount={pageCount}
+            current={shown}
+            src={(n) => pageSrc(fileId, n)}
+            onPick={(n) => {
+              scrubTo(pageToPosition(n, pageCount));
+              close();
+            }}
+          />
+        ),
+      }}
+      display={(close, chrome) => (
+        <DisplayPanel
+          comics={{ spread: isDouble ? 'double' : spread, dir, fit, coverAlone, set: setLayout }}
+          chromeMode={chrome.mode}
+          setChromeMode={chrome.setMode}
+          onClose={close}
         />
       )}
-      {overlay === 'toc' && (
-        <TOCPanel
-          manifest={manifest}
-          position={position}
-          compact={compact}
-          side={rtl ? 'right' : 'left'}
-          onJump={(p) => commit(p, { page: positionToPage(p, pageCount) })}
-          onClose={() => setOverlay(null)}
-        />
-      )}
-    </div>
+    >
+      {body}
+    </ReaderShell>
   );
 }
 
 /**
- * The comics image pager — single page / two-up spread / webtoon scroll, RTL or
- * LTR, with tap-zone nav, always-active arrow keys, the shared theme-adaptive
- * chrome, and debounced progress sync. Pages are real backend renders served at
- * `/api/reader/comics/<fileId>/page/<n>`.
- *
- * Renders its own `ReaderRoot` (seeded OLED for comics per the prototype) so the
- * component is usable standalone; the app shell can still wrap it but the inner
- * surface reads its theme from context either way.
+ * The comics image reader: single page, two-page spread or webtoon scroll,
+ * right-to-left or left-to-right, with tap zones, direction-aware arrow keys,
+ * zoom, the shared chrome and debounced progress sync. Pages are rendered by
+ * the backend at `/api/reader/comics/<fileId>/page/<n>`.
  */
 export function ComicsReader({
   manifest,
@@ -737,9 +588,10 @@ export function ComicsReader({
   initialSpread = 'single',
   compact = false,
   onBack,
+  onFinished,
+  handoff,
 }: ComicsReaderProps) {
-  const dir: ReaderDir =
-    initialDir ?? (manifest.contentType === 'manga' ? 'rtl' : 'ltr');
+  const dir: ReaderDir = initialDir ?? (manifest.contentType === 'manga' ? 'rtl' : 'ltr');
   const seedTheme: ReaderThemeKey = 'oled';
 
   return (
@@ -756,6 +608,8 @@ export function ComicsReader({
         initialSpread={initialSpread}
         compact={compact}
         onBack={onBack}
+        onFinished={onFinished}
+        handoff={handoff}
       />
     </ReaderRoot>
   );

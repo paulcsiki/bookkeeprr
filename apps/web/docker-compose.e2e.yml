@@ -27,17 +27,21 @@ services:
       - /config
       - /media
     # Shared with the qbittorrent service so the importer can read the files
-    # qBit reports at `torrent.save_path + file.name`. The grabber tells qBit to
-    # save under `/media/downloads/incomplete` (SAVE_PATH), so the shared volume
-    # MUST mount at /media/downloads in BOTH containers — otherwise qBit writes
-    # into its own container and the importer can't find the file (ENOENT).
-    # /media itself is tmpfs (library output); the volume overlays the downloads
-    # subpath. Hardlinks across the volume→tmpfs boundary fall back to copy.
+    # qBit reports at `torrent.save_path + file.name`. The qBit fixture config
+    # sets its default save path to `/media/downloads/incomplete` (bookkeeprr
+    # leaves the Download directory blank on fresh installs), so the shared
+    # volume MUST mount at /media/downloads in BOTH containers - otherwise qBit
+    # writes into its own container and the importer can't find the file
+    # (ENOENT). /media itself is tmpfs (library output); the volume overlays
+    # the downloads subpath. Hardlinks across the volume->tmpfs boundary fall
+    # back to copy.
     volumes:
       - downloads:/media/downloads
     extra_hosts:
       # Map `host.docker.internal` to the host gateway so the OIDC code-flow
-      # resolves the same issuer URL the browser sees (http://host.docker.internal:18080/bookkeeprr).
+      # resolves the same issuer URL the browser sees
+      # (http://host.docker.internal:<port>/bookkeeprr, where <port> is the
+      # mock OAuth port (default 18080)).
       - 'host.docker.internal:host-gateway'
     healthcheck:
       test: ['CMD', 'wget', '--spider', '-q', 'http://localhost:3000/api/health']
@@ -50,11 +54,15 @@ services:
   caddy:
     image: caddy:2-alpine
     ports:
-      - '18081:80'
+      - '${BOOKKEEPRR_E2E_CADDY_PORT:-18081}:80'
     volumes:
       - ./tests/e2e/fixtures/Caddyfile:/etc/caddy/Caddyfile:ro
     networks:
-      - bk-e2e
+      # Fixed address: the forward-auth e2e trusts exactly this proxy
+      # (trustedProxies 172.31.250.10/32), so a request reaching bookkeeprr
+      # any other way must not be able to sign in with identity headers.
+      bk-e2e:
+        ipv4_address: 172.31.250.10
     depends_on:
       bookkeeprr:
         condition: service_healthy
@@ -62,13 +70,15 @@ services:
   mock-oauth2:
     image: ghcr.io/navikt/mock-oauth2-server:2.1.10
     ports:
-      - '18080:8080'
+      - '${BOOKKEEPRR_E2E_OAUTH_PORT:-18080}:8080'
     environment:
-      # Bind on all interfaces so both the browser (via 127.0.0.1:18080) and
-      # the bookkeeprr container (via the host-gateway extra_hosts mapping)
-      # can reach the IdP. mock-oauth2 derives the issuer from the incoming
-      # request's Host header; if both sides hit it as
-      # `host.docker.internal:18080` the iss/aud claims line up.
+      # Host port overridable with BOOKKEEPRR_E2E_OAUTH_PORT (default 18080).
+      # Bind on all interfaces so both the browser (via 127.0.0.1 on the mock
+      # OAuth port (default 18080)) and the bookkeeprr container (via the
+      # host-gateway extra_hosts mapping) can reach the IdP. mock-oauth2
+      # derives the issuer from the incoming request's Host header; if both
+      # sides hit it as `host.docker.internal` on the mock OAuth port (default
+      # 18080) the iss/aud claims line up.
       SERVER_HOSTNAME: 0.0.0.0
       JSON_CONFIG: |
         {
@@ -124,7 +134,8 @@ services:
       - ./tests/e2e/fixtures/qbittorrent/qBittorrent.conf:/config/qBittorrent/qBittorrent.conf:ro
       # Shared with the bookkeeprr service so the importer can read the files
       # qBit writes here (sourcePath = torrent.save_path + file.name). Mounted at
-      # /media/downloads to match the grabber's SAVE_PATH (/media/downloads/incomplete).
+      # /media/downloads to match the fixture's default save path
+      # (/media/downloads/incomplete in qBittorrent.conf).
       - downloads:/media/downloads
     networks:
       - bk-e2e
@@ -136,11 +147,39 @@ services:
       timeout: 2s
       retries: 30
 
+  # rTorrent (with ruTorrent) for torrent-client e2e and manual smokes. Its
+  # XML-RPC endpoint is http://rtorrent:8000/RPC2 inside the network and
+  # http://127.0.0.1:18100/RPC2 from the host. It writes into the same
+  # `downloads` volume as qbittorrent, mounted at /downloads here, so configure
+  # bookkeeprr with download dir /downloads and a path mapping
+  # /downloads -> /media/downloads. Keep the default PUID/PGID (1000): the
+  # image's php-fpm refuses to start as root.
+  rtorrent:
+    image: crazymax/rtorrent-rutorrent:5.3.18-0.16.25
+    ports:
+      - '18100:8000'
+    environment:
+      TZ: UTC
+    volumes:
+      - downloads:/downloads
+    networks:
+      - bk-e2e
+    healthcheck:
+      test:
+        - 'CMD-SHELL'
+        - >-
+          curl -fs -H 'content-type: text/xml'
+          -d '<?xml version="1.0"?><methodCall><methodName>system.client_version</methodName><params/></methodCall>'
+          http://localhost:8000/RPC2 >/dev/null
+      interval: 3s
+      timeout: 2s
+      retries: 30
+
   # Mock Nyaa indexer for slice 2 of the acquisition-pipeline e2e. Serves a
   # one-item Nyaa-style RSS feed pointing at a real WebSeed torrent (16 KiB
   # payload) so qBit completes the download via HTTP without needing peers.
   mock-nyaa:
-    image: node:22-alpine
+    image: node:26-alpine
     working_dir: /app
     command: ['node', 'server.mjs']
     volumes:
@@ -155,9 +194,32 @@ services:
       timeout: 1s
       retries: 30
 
+  # Mock Suwayomi-Server for the Discover e2e (tests/e2e/42-discover-suwayomi.e2e.ts).
+  # Answers the GraphQL operations the app uses from the recorded fixtures in
+  # tests/fixtures/suwayomi, with one installed source and two manga.
+  mock-suwayomi:
+    image: node:26-alpine
+    working_dir: /app
+    command: ['node', 'server.mjs']
+    volumes:
+      - ./tests/e2e/fixtures/mock-suwayomi/server.mjs:/app/server.mjs:ro
+      - ./tests/fixtures/suwayomi:/app/fixtures:ro
+    networks:
+      - bk-e2e
+    healthcheck:
+      test:
+        - 'CMD-SHELL'
+        - 'wget --spider -q http://localhost:4567/healthz'
+      interval: 2s
+      timeout: 1s
+      retries: 30
+
 networks:
   bk-e2e:
     driver: bridge
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
 
 volumes:
   # Named volume shared by qbittorrent + bookkeeprr so the importer can read

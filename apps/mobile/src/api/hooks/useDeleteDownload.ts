@@ -1,39 +1,46 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/auth/AuthContext';
 import { createApiClient } from '@/api/client';
-import type { DownloadsResponse } from '@/api/schemas';
+import { patchDownloadLists, restoreDownloadLists } from './useDownloads';
+
+/** What to remove: a bare client ref (legacy callers) or a ref + whether to delete the files. */
+export type DeleteTarget = string | { ref: string; deleteFiles?: boolean | undefined };
+
+function normalize(target: DeleteTarget): { ref: string; deleteFiles: boolean } {
+  return typeof target === 'string'
+    ? { ref: target, deleteFiles: true }
+    : { ref: target.ref, deleteFiles: target.deleteFiles ?? true };
+}
+
+/** `DELETE /api/downloads/:ref`, with `?deleteFiles=false` to leave the torrent in the client. */
+export function deleteDownloadPath(target: DeleteTarget): string {
+  const { ref, deleteFiles } = normalize(target);
+  return `/api/downloads/${encodeURIComponent(ref)}${deleteFiles ? '' : '?deleteFiles=false'}`;
+}
 
 /**
- * Cancel/dismiss a download by its qBittorrent hash (`DELETE /api/downloads/:hash`).
+ * Cancel/dismiss a download by its client ref (`DELETE /api/downloads/:ref`).
  *
  * The visible row is removed optimistically so it disappears the instant the
- * user swipes — without this, the 5s `useDownloads` poll would re-add it until
- * the server confirms the delete, making the swipe feel broken. On error the
- * previous cache is restored; on settle the list is re-validated.
+ * user confirms - without this, the 5s `useDownloads` poll would re-add it until
+ * the server confirms the delete. On error the previous cache is restored; on
+ * settle the list and the Home header counts are re-validated.
  */
 export function useDeleteDownload() {
   const { state, signOut } = useAuth();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (qbtHash: string) => {
+    mutationFn: async (target: DeleteTarget) => {
       if (state.status !== 'authenticated') throw new Error('unauthenticated');
       const client = createApiClient(state.creds, { onAuthFail: () => signOut() });
-      await client.delete(`/api/downloads/${encodeURIComponent(qbtHash)}`);
+      await client.delete(deleteDownloadPath(target));
     },
-    onMutate: async (qbtHash: string) => {
-      await qc.cancelQueries({ queryKey: ['downloads'] });
-      const prev = qc.getQueryData<DownloadsResponse>(['downloads']);
-      if (prev) {
-        qc.setQueryData<DownloadsResponse>(['downloads'], {
-          ...prev,
-          downloads: prev.downloads.filter((d) => d.qbtHash !== qbtHash),
-        });
-      }
+    onMutate: async (target: DeleteTarget) => {
+      const { ref } = normalize(target);
+      const prev = await patchDownloadLists(qc, (rows) => rows.filter((d) => d.qbtHash !== ref));
       return { prev };
     },
-    onError: (_err, _hash, ctx) => {
-      if (ctx?.prev) qc.setQueryData(['downloads'], ctx.prev);
-    },
+    onError: (_err, _target, ctx) => restoreDownloadLists(qc, ctx?.prev),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['downloads'] });
     },

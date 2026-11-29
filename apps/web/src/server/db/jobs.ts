@@ -1,6 +1,6 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import { getDb } from './client';
-import { jobs, type JobRow } from './schema';
+import { downloads, jobs, releases, type JobRow } from './schema';
 import { withWriteLock } from './write-lock';
 
 export type JobKind = string;
@@ -63,7 +63,41 @@ export async function claimNextJob(kind: JobKind): Promise<JobRow | null> {
   return refreshed ?? null;
 }
 
-export async function recordJobResult<R>(id: number, result: R): Promise<void> {
+/** Claim one specific pending job of `kind` (atomic, like claimNextJob); null when not pending. */
+export async function claimJobById(kind: JobKind, id: number): Promise<JobRow | null> {
+  const db = getDb();
+  const sqlite = db.$client;
+  const nowMs = Date.now();
+  const claimed = await withWriteLock(() =>
+    sqlite
+      .transaction((): boolean => {
+        const r = sqlite
+          .prepare(
+            `UPDATE jobs SET status='running', started_at = ?, attempt = attempt + 1
+             WHERE id = ? AND kind = ? AND status = 'pending'`,
+          )
+          .run(nowMs, id, kind);
+        return r.changes > 0;
+      })
+      .immediate(),
+  );
+  if (!claimed) return null;
+  const [row] = await db.select().from(jobs).where(eq(jobs.id, id)).limit(1);
+  return row ?? null;
+}
+
+/**
+ * Record a handler's result. Only a row that is not already `completed` or
+ * `cancelled` is touched, and when `claimAttempt` is given (the attempt number
+ * the claim got; every claim increments it) only if the row has not been
+ * claimed again since: a stale claim's late result is discarded. A row handed
+ * back to `pending` or already `failed` by that same claim still takes it.
+ */
+export async function recordJobResult<R>(
+  id: number,
+  result: R,
+  claimAttempt?: number,
+): Promise<void> {
   await withWriteLock(() =>
     getDb()
       .update(jobs)
@@ -73,7 +107,13 @@ export async function recordJobResult<R>(id: number, result: R): Promise<void> {
         resultJson: JSON.stringify(result),
         error: null,
       })
-      .where(eq(jobs.id, id)),
+      .where(
+        and(
+          eq(jobs.id, id),
+          notInArray(jobs.status, ['completed', 'cancelled']),
+          claimAttempt === undefined ? undefined : eq(jobs.attempt, claimAttempt),
+        ),
+      ),
   );
 }
 
@@ -81,10 +121,14 @@ export async function recordJobError(
   id: number,
   error: string,
   opts: RecordErrorOpts,
+  claimAttempt?: number,
 ): Promise<void> {
   const db = getDb();
   const [row] = await db.select().from(jobs).where(eq(jobs.id, id)).limit(1);
   if (!row) throw new Error(`recordJobError: job ${id} not found`);
+  // Same guard as recordJobResult: never touch a finished row or one claimed again.
+  if (row.status === 'completed' || row.status === 'cancelled') return;
+  if (claimAttempt !== undefined && row.attempt !== claimAttempt) return;
   const reachedLimit = row.attempt >= opts.maxAttempts;
   if (reachedLimit) {
     await withWriteLock(() =>
@@ -109,6 +153,46 @@ export async function recordJobError(
         .where(eq(jobs.id, id)),
     );
   }
+}
+
+/**
+ * Requeue jobs left in `running` by a process that is gone (container restart,
+ * crash, OOM kill). Only rows claimed before `claimedBefore` (the worker's boot
+ * time) are touched, so a job the web process claimed after boot is left alone.
+ * A row that already used all its attempts becomes `interrupted` instead, so a
+ * job that keeps killing the process cannot loop forever.
+ */
+export async function recoverInterruptedJobs(
+  claimedBefore: Date,
+  maxAttemptsFor: (kind: JobKind) => number,
+): Promise<{ requeued: number; interrupted: number }> {
+  const db = getDb();
+  const stale = await db
+    .select({ id: jobs.id, kind: jobs.kind, attempt: jobs.attempt })
+    .from(jobs)
+    .where(and(eq(jobs.status, 'running'), sql`${jobs.startedAt} < ${claimedBefore.getTime()}`));
+  let requeued = 0;
+  let interrupted = 0;
+  for (const row of stale) {
+    if (row.attempt >= maxAttemptsFor(row.kind)) {
+      await withWriteLock(() =>
+        db
+          .update(jobs)
+          .set({ status: 'interrupted', finishedAt: new Date(), error: 'interrupted by a restart' })
+          .where(and(eq(jobs.id, row.id), eq(jobs.status, 'running'))),
+      );
+      interrupted++;
+    } else {
+      await withWriteLock(() =>
+        db
+          .update(jobs)
+          .set({ status: 'pending', startedAt: null, finishedAt: null, scheduledFor: new Date() })
+          .where(and(eq(jobs.id, row.id), eq(jobs.status, 'running'))),
+      );
+      requeued++;
+    }
+  }
+  return { requeued, interrupted };
 }
 
 export async function countJobsByStatus(kind: JobKind): Promise<{
@@ -148,11 +232,10 @@ const HYDRATE_KINDS = ['metadata_hydrate', 'comicvine_hydrate', 'novel_updates_h
  * Job kinds that do background work referencing a series by `seriesId` in their
  * payload. Drives the series-page activity indicator + empty-state copy.
  *
- * `import` is included for completeness; its payload keys on `downloadId`, not
- * `seriesId`, so it will only ever match if a future import payload carries a
- * `seriesId` — it never false-matches today.
+ * `import` payloads key on `downloadId`, not `seriesId`;
+ * {@link activeJobKindsForSeries} resolves them through the download's release.
  */
-const SERIES_ACTIVITY_KINDS = [
+export const SERIES_ACTIVITY_KINDS = [
   'metadata_hydrate',
   'comicvine_hydrate',
   'novel_updates_hydrate',
@@ -186,13 +269,28 @@ export async function activeJobKindsForSeries(seriesId: number): Promise<string[
       ),
     );
   const kinds = new Set<string>();
+  const importDownloadIds: number[] = [];
   for (const r of rows) {
     try {
-      const payload = JSON.parse(r.payloadJson) as { seriesId?: unknown };
+      const payload = JSON.parse(r.payloadJson) as { seriesId?: unknown; downloadId?: unknown };
       if (payload?.seriesId === seriesId) kinds.add(r.kind);
+      else if (r.kind === 'import' && typeof payload?.downloadId === 'number') {
+        importDownloadIds.push(payload.downloadId);
+      }
     } catch {
       // Malformed payload — can't match; skip it.
     }
+  }
+  // Import jobs key on `downloadId`: resolve them to their series through the
+  // download's release.
+  if (!kinds.has('import') && importDownloadIds.length > 0) {
+    const [hit] = await getDb()
+      .select({ id: downloads.id })
+      .from(downloads)
+      .innerJoin(releases, eq(downloads.releaseId, releases.id))
+      .where(and(inArray(downloads.id, importDownloadIds), eq(releases.seriesId, seriesId)))
+      .limit(1);
+    if (hit) kinds.add('import');
   }
   return [...kinds];
 }
@@ -206,6 +304,26 @@ export async function activeJobKindsForSeries(seriesId: number): Promise<string[
 export async function hasActiveHydrateJob(seriesId: number): Promise<boolean> {
   const kinds = await activeJobKindsForSeries(seriesId);
   return kinds.some((k) => (HYDRATE_KINDS as readonly string[]).includes(k));
+}
+
+/**
+ * True when a `kind` job whose payload's `seriesId` equals `seriesId` is still
+ * pending. Used to dedupe event-driven per-series jobs (e.g. volume_bundle).
+ */
+export async function hasPendingJobForSeries(kind: JobKind, seriesId: number): Promise<boolean> {
+  const rows = await getDb()
+    .select({ payloadJson: jobs.payloadJson })
+    .from(jobs)
+    .where(and(eq(jobs.kind, kind), eq(jobs.status, 'pending')));
+  for (const r of rows) {
+    try {
+      const payload = JSON.parse(r.payloadJson) as { seriesId?: unknown };
+      if (payload?.seriesId === seriesId) return true;
+    } catch {
+      // Malformed payload - can't match; skip it.
+    }
+  }
+  return false;
 }
 
 /**
@@ -245,5 +363,29 @@ export async function listRecentJobs(limit: number): Promise<JobRow[]> {
     .select()
     .from(jobs)
     .orderBy(sql`${jobs.scheduledFor} DESC`)
+    .limit(limit);
+}
+
+/**
+ * Scheduler housekeeping kinds that run on a timer for every install and say
+ * nothing to a person looking at "Tasks" (they would bury everything else).
+ */
+export const BACKGROUND_JOB_KINDS: readonly string[] = [
+  'qbt_watch',
+  'indexer_poll',
+  'indexer_poll_fanout',
+  'novel_updates_chapter_sync_fanout',
+  'updates_check',
+  'cloud_key_rotation',
+  'system',
+];
+
+/** The most recent user-facing jobs (background kinds excluded), newest first. */
+export async function listRecentTaskJobs(limit: number): Promise<JobRow[]> {
+  return getDb()
+    .select()
+    .from(jobs)
+    .where(notInArray(jobs.kind, [...BACKGROUND_JOB_KINDS]))
+    .orderBy(desc(jobs.id))
     .limit(limit);
 }

@@ -37,7 +37,16 @@ export const CandidateSchema = z.object({
   year: z.number().int().nullable(),
   isbn: z.string().nullable(),
   coverUrl: z.string().nullable(),
-  source: z.enum(['openlibrary', 'googlebooks', 'itunes']),
+  source: z
+    .enum(['openlibrary', 'googlebooks', 'itunes', 'anilist', 'comicvine'])
+    .describe(
+      'Books: openlibrary/googlebooks; audiobooks: itunes; manga: anilist; comics: comicvine (anilist without a ComicVine key). AniList and ComicVine ids are numeric strings.',
+    ),
+  status: z
+    .enum(['releasing', 'finished', 'hiatus', 'cancelled'])
+    .nullable()
+    .optional()
+    .describe('Publication status when the provider reports it (AniList).'),
 });
 
 /** A scan item recognised as a volume of a series already in the library. */
@@ -54,8 +63,12 @@ export const ExistingSeriesMatchSchema = z.object({
 
 /** One item from the scan with its best metadata match and alternatives. */
 export const MatchedItemSchema = ScanItemSchema.extend({
-  best: CandidateSchema.nullable().describe('Top-ranked metadata candidate, or null when no providers returned results.'),
-  alternatives: z.array(CandidateSchema).describe('Up to 4 alternative candidates ranked below best.'),
+  best: CandidateSchema.nullable().describe(
+    'Top-ranked metadata candidate, or null when no providers returned results.',
+  ),
+  alternatives: z
+    .array(CandidateSchema)
+    .describe('Up to 4 alternative candidates ranked below best.'),
   existingSeries: ExistingSeriesMatchSchema.nullable().describe(
     'Set when the item belongs to a series already in the library; the grid offers "add to that series" and no external match is run.',
   ),
@@ -85,7 +98,43 @@ export const AdoptRowSchema = z.object({
     .describe('Set to adopt the file into an existing library series at its parsed volume.'),
   monitor: z.boolean().describe('When true, monitoring is set to "all"; false → "none".'),
   qualityProfileId: z.number().int().positive(),
+  groupId: z
+    .number()
+    .int()
+    .positive()
+    .nullable()
+    .optional()
+    .describe(
+      'Library group for a series this row creates (ignored when adopting into an existing series).',
+    ),
+  structure: z
+    .enum(['flat', 'mirror'])
+    .nullable()
+    .optional()
+    .describe(
+      '`mirror` files a new series into nested groups mirroring its folders below `scanRoot` (under `groupId`), creating missing groups; `flat` (default) uses `groupId` as is.',
+    ),
+  scanRoot: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      'Folder the scan started from, for `mirror`. Defaults to the library folder of the row content type.',
+    ),
 });
+
+/** POST /api/library/import/scan body (optional). */
+export const ImportScanBody = z
+  .object({
+    path: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        'Absolute folder to scan instead of the library folders; the content type is detected per folder.',
+      ),
+  })
+  .strict();
 
 /** POST /api/library/import request body. */
 export const ImportAdoptBody = z.object({

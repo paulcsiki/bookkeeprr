@@ -71,6 +71,45 @@ describe('DiscoverDetailSchema', () => {
     });
     expect(result.success).toBe(true);
   });
+
+  it('tolerates unknown or malformed values in the optional fields', () => {
+    const result = DiscoverDetailSchema.safeParse({
+      description: 'Still parsed.',
+      totalVolumes: 3,
+      status: 'some_future_status',
+      staff: [{ name: 'A', role: 1 }],
+      narrators: 'not-an-array',
+      genres: [42],
+      totalIssues: 'many',
+    });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.description).toBe('Still parsed.');
+      expect(result.data.totalVolumes).toBe(3);
+      expect(result.data.status).toBeNull();
+      expect(result.data.staff).toBeUndefined();
+      expect(result.data.narrators).toBeUndefined();
+      expect(result.data.genres).toBeUndefined();
+      expect(result.data.totalIssues).toBeNull();
+    }
+  });
+
+  it('keeps known status and list values', () => {
+    const result = DiscoverDetailSchema.parse({
+      status: 'hiatus',
+      staff: [{ name: 'A', role: 'Story' }],
+      genres: ['Action'],
+      narrators: ['N'],
+      totalIssues: 7,
+    });
+    expect(result).toEqual({
+      status: 'hiatus',
+      staff: [{ name: 'A', role: 'Story' }],
+      genres: ['Action'],
+      narrators: ['N'],
+      totalIssues: 7,
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -106,7 +145,9 @@ describe('useDiscoverDetail URL construction', () => {
     );
 
     const result = makeResult();
-    const { result: hookResult } = await renderHook(() => useDiscoverDetail(result, true), { wrapper });
+    const { result: hookResult } = await renderHook(() => useDiscoverDetail(result, true), {
+      wrapper,
+    });
     await waitFor(() => expect(hookResult.current.isSuccess).toBe(true));
 
     expect(capturedUrl).not.toBeNull();
@@ -129,8 +170,12 @@ describe('useDiscoverDetail URL construction', () => {
     );
 
     const novelResult = makeResult({ contentType: 'novel', source: 'anilist', sourceId: '999' });
-    const { result: novelHook } = await renderHook(() => useDiscoverDetail(novelResult, true), { wrapper });
-    await waitFor(() => expect(novelHook.current.isSuccess || novelHook.current.isError).toBe(true));
+    const { result: novelHook } = await renderHook(() => useDiscoverDetail(novelResult, true), {
+      wrapper,
+    });
+    await waitFor(() =>
+      expect(novelHook.current.isSuccess || novelHook.current.isError).toBe(true),
+    );
     expect(capturedUrl!.searchParams.get('contentType')).toBe('light_novel');
   });
 
@@ -144,8 +189,12 @@ describe('useDiscoverDetail URL construction', () => {
     );
 
     const audioResult = makeResult({ contentType: 'audio', source: 'audnex', sourceId: 'ASIN123' });
-    const { result: audioHook } = await renderHook(() => useDiscoverDetail(audioResult, true), { wrapper });
-    await waitFor(() => expect(audioHook.current.isSuccess || audioHook.current.isError).toBe(true));
+    const { result: audioHook } = await renderHook(() => useDiscoverDetail(audioResult, true), {
+      wrapper,
+    });
+    await waitFor(() =>
+      expect(audioHook.current.isSuccess || audioHook.current.isError).toBe(true),
+    );
     expect(capturedUrl!.searchParams.get('contentType')).toBe('audiobook');
   });
 
@@ -159,7 +208,9 @@ describe('useDiscoverDetail URL construction', () => {
     );
 
     const result = makeResult({ sources: { mangadex: 'mdex-uuid' } });
-    const { result: hookResult } = await renderHook(() => useDiscoverDetail(result, true), { wrapper });
+    const { result: hookResult } = await renderHook(() => useDiscoverDetail(result, true), {
+      wrapper,
+    });
     await waitFor(() => expect(hookResult.current.isSuccess).toBe(true));
 
     expect(capturedUrl!.searchParams.get('mdexId')).toBe('mdex-uuid');
@@ -169,14 +220,18 @@ describe('useDiscoverDetail URL construction', () => {
 
   it('does not fetch when enabled=false', async () => {
     const result = makeResult();
-    const { result: hookResult } = await renderHook(() => useDiscoverDetail(result, false), { wrapper });
+    const { result: hookResult } = await renderHook(() => useDiscoverDetail(result, false), {
+      wrapper,
+    });
     // Query should remain in 'pending' (not triggered — isFetching false).
     expect(hookResult.current.isPending).toBe(true);
     expect(hookResult.current.isFetching).toBe(false);
   });
 
   it('does not fetch when result is null', async () => {
-    const { result: hookResult } = await renderHook(() => useDiscoverDetail(null, true), { wrapper });
+    const { result: hookResult } = await renderHook(() => useDiscoverDetail(null, true), {
+      wrapper,
+    });
     expect(hookResult.current.isPending).toBe(true);
     expect(hookResult.current.isFetching).toBe(false);
   });
@@ -189,7 +244,9 @@ describe('useDiscoverDetail URL construction', () => {
     );
 
     const result = makeResult();
-    const { result: hookResult } = await renderHook(() => useDiscoverDetail(result, true), { wrapper });
+    const { result: hookResult } = await renderHook(() => useDiscoverDetail(result, true), {
+      wrapper,
+    });
     await waitFor(() => expect(hookResult.current.isSuccess).toBe(true));
     // The hook catches errors and returns {} rather than throwing.
     expect(hookResult.current.data).toEqual({});

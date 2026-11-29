@@ -1,22 +1,40 @@
 import {
-  reduceSetIdentity, reduceSetAvatar, shouldRefreshProfile,
+  reduceSetIdentity,
+  reduceSetAvatar,
+  shouldRefreshProfile,
   PROFILE_REFRESH_MIN_INTERVAL_MS,
   type ProfileState,
 } from '@/state/profileStore';
 
 const empty: ProfileState = {
-  id: null, username: null, displayName: null, email: null,
-  avatarUrl: null, avatarLocalPath: null, fetchedAt: 0,
+  id: null,
+  username: null,
+  displayName: null,
+  email: null,
+  avatarUrl: null,
+  avatarLocalPath: null,
+  fetchedAt: 0,
 };
 
 it('reduceSetIdentity overwrites identity fields + stamps fetchedAt, pure', () => {
-  const next = reduceSetIdentity(empty, {
-    id: 7, username: 'paul', displayName: 'Alex Example',
-    email: 'paul@example.com', avatarUrl: '/api/auth/me/avatar/7',
-  }, 1000);
+  const next = reduceSetIdentity(
+    empty,
+    {
+      id: 7,
+      username: 'paul',
+      displayName: 'Alex Example',
+      email: 'paul@example.com',
+      avatarUrl: '/api/auth/me/avatar/7',
+    },
+    1000,
+  );
   expect(next).toMatchObject({
-    id: 7, username: 'paul', displayName: 'Alex Example',
-    email: 'paul@example.com', avatarUrl: '/api/auth/me/avatar/7', fetchedAt: 1000,
+    id: 7,
+    username: 'paul',
+    displayName: 'Alex Example',
+    email: 'paul@example.com',
+    avatarUrl: '/api/auth/me/avatar/7',
+    fetchedAt: 1000,
   });
   // Identity update never clobbers a previously-cached local image.
   expect(next.avatarLocalPath).toBe(empty.avatarLocalPath);
@@ -24,7 +42,11 @@ it('reduceSetIdentity overwrites identity fields + stamps fetchedAt, pure', () =
 });
 
 it('reduceSetAvatar sets only the local path (null clears)', () => {
-  const withId = reduceSetIdentity(empty, { id: 1, username: 'a', displayName: null, email: null, avatarUrl: null }, 1);
+  const withId = reduceSetIdentity(
+    empty,
+    { id: 1, username: 'a', displayName: null, email: null, avatarUrl: null },
+    1,
+  );
   const next = reduceSetAvatar(withId, '/doc/profile/avatar');
   expect(next.avatarLocalPath).toBe('/doc/profile/avatar');
   expect(next.username).toBe('a'); // identity preserved
@@ -51,9 +73,14 @@ it('shouldRefreshProfile: never-fetched refreshes; otherwise throttles to once p
 it('shouldRefreshProfile: a missing avatar always refreshes, even with a fresh identity', () => {
   // Identity fetched a moment ago but the avatar download failed (null cache) —
   // the throttle must NOT block the avatar-only retry.
-  expect(shouldRefreshProfile({ ...empty, fetchedAt: 1_000_000, avatarLocalPath: null }, 1_000_001)).toBe(true);
+  expect(
+    shouldRefreshProfile({ ...empty, fetchedAt: 1_000_000, avatarLocalPath: null }, 1_000_001),
+  ).toBe(true);
   // With the avatar cached, the normal throttle applies again.
   expect(
-    shouldRefreshProfile({ ...empty, fetchedAt: 1_000_000, avatarLocalPath: '/doc/avatar' }, 1_000_001),
+    shouldRefreshProfile(
+      { ...empty, fetchedAt: 1_000_000, avatarLocalPath: '/doc/avatar' },
+      1_000_001,
+    ),
   ).toBe(false);
 });

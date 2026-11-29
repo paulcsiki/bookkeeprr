@@ -13,10 +13,12 @@ import { GET as listGET, POST as listPOST } from '@/app/api/readarr/v1/book/rout
 import { GET as byIdGET } from '@/app/api/readarr/v1/book/[id]/route';
 import { GET as lookupGET } from '@/app/api/readarr/v1/book/lookup/route';
 import { __setFederatedDepsForTests, __resetFederatedForTests } from '@/server/search/federated';
+import { SYSTEM_HEADERS, setReadarrSystemKey } from './system-key';
 
 let h: SeedHandle;
 beforeEach(async () => {
   h = await seedDb({ skipDefaultSeries: true });
+  await setReadarrSystemKey();
 });
 afterEach(() => {
   h.cleanup();
@@ -110,7 +112,7 @@ describe('Readarr v1 book flow', () => {
     const r = await listPOST(
       new Request('http://x', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: JSON.stringify(body),
       }),
     );
@@ -124,7 +126,7 @@ describe('Readarr v1 book flow', () => {
     const r = await listPOST(
       new Request('http://x', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: JSON.stringify({
           foreignBookId: 'X',
           metadataProfileId: 99,

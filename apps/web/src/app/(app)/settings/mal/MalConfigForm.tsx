@@ -1,116 +1,57 @@
 'use client';
 
-import { useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
-import { toast } from 'sonner';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { SettingsSection, SettingRow } from '@/components/shell/SettingsSection';
-import { useUnsavedChanges } from '@/components/hooks/useUnsavedChanges';
-import { apiFetch } from '@/lib/api-fetch';
+import { TrendingUp } from 'lucide-react';
+import { KeyedSourceCard } from '../metadata/KeyedSourceCard';
+import { sendJson } from '../metadata/api';
 
-type Props = { initialClientId: string };
+/** '' keeps the stored Client ID (the API has no clear). */
+export function saveMal(clientId: string): Promise<void> {
+  return sendJson('/api/settings/mal', 'PUT', { clientId });
+}
 
-export function MalConfigForm({ initialClientId }: Props): React.JSX.Element {
-  const [clientId, setClientId] = useState('');
-  // Masked secret: a non-empty input is the only editable state. Cleared on save.
-  useUnsavedChanges(clientId.length > 0);
-  const placeholder = initialClientId
-    ? 'unchanged (leave blank to keep)'
-    : 'enter your MyAnimeList Client ID';
+/** Sends the typed Client ID so it can be tested before saving; blank tests the stored one. */
+export function testMal(clientId: string): Promise<void> {
+  return sendJson('/api/settings/mal/test', 'POST', clientId.length > 0 ? { clientId } : {});
+}
 
-  const saveMutation = useMutation({
-    mutationFn: async () => {
-      const r = await apiFetch('/api/settings/mal', {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ clientId }),
-      });
-      if (!r.ok) {
-        const b = await r.json().catch(() => ({}));
-        throw new Error((b as { error?: string }).error ?? `HTTP ${r.status}`);
-      }
-    },
-    onSuccess: () => {
-      toast.success('Saved');
-      setClientId('');
-    },
-    onError: (e: Error) => toast.error(e.message),
-  });
-
-  const testMutation = useMutation({
-    mutationFn: async () => {
-      const r = await apiFetch('/api/settings/mal/test', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        // Send the entered Client ID so the user can test before saving.
-        // If left blank, the stored Client ID is tested.
-        body: JSON.stringify(clientId.length > 0 ? { clientId } : {}),
-      });
-      const b = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error((b as { error?: string }).error ?? `HTTP ${r.status}`);
-    },
-    onSuccess: () => toast.success('MyAnimeList OK'),
-    onError: (e: Error) => toast.error(`MyAnimeList failed: ${e.message}`),
-  });
-
+export function MalCard({
+  stored,
+  value,
+  onChange,
+}: {
+  stored: boolean;
+  value: string;
+  onChange: (v: string) => void;
+}): React.JSX.Element {
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        saveMutation.mutate();
-      }}
-      className="space-y-7"
-    >
-      <SettingsSection
-        name="MyAnimeList"
-        description="Your MyAnimeList API Client ID enables manga search and metadata lookups. Leave blank to keep the stored value."
-      >
-        <div className="space-y-2 text-sm text-muted-foreground">
-          <p>
-            Create a MAL API application at{' '}
-            <a
-              href="https://myanimelist.net/apiconfig"
-              className="underline"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              myanimelist.net/apiconfig
-            </a>{' '}
-            (account settings &rarr; API). MAL&rsquo;s form requires an{' '}
-            <span className="font-mono">App Redirect URL</span> even though bookkeeprr does not use a
-            callback &mdash; enter a placeholder such as your bookkeeprr base URL or{' '}
-            <span className="font-mono">http://localhost</span>. Then copy the{' '}
-            <span className="font-mono">Client ID</span> here.
-          </p>
-        </div>
-        <SettingRow
-          label={<Label htmlFor="clientId">Client ID</Label>}
-          control={
-            <Input
-              id="clientId"
-              type="password"
-              value={clientId}
-              onChange={(e) => setClientId(e.target.value)}
-              placeholder={placeholder}
-            />
-          }
-        />
-        <div className="flex gap-2 pt-4">
-          <Button type="submit" disabled={saveMutation.isPending}>
-            {saveMutation.isPending ? 'Saving…' : 'Save'}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => testMutation.mutate()}
-            disabled={testMutation.isPending}
+    <KeyedSourceCard
+      id="mal"
+      icon={TrendingUp}
+      title="MyAnimeList"
+      desc="Manga search, metadata lookups and the popularity ranking for Discover."
+      how={
+        <>
+          Create an API application at{' '}
+          <a
+            href="https://myanimelist.net/apiconfig"
+            className="font-medium text-primary hover:underline"
+            target="_blank"
+            rel="noopener noreferrer"
           >
-            {testMutation.isPending ? 'Testing…' : 'Test'}
-          </Button>
-        </div>
-      </SettingsSection>
-    </form>
+            myanimelist.net/apiconfig
+          </a>{' '}
+          (account settings, API). Its form asks for an{' '}
+          <span className="font-mono">App Redirect URL</span>; bookkeeprr does not use a callback,
+          so any placeholder such as <span className="font-mono">http://localhost</span> works. Copy
+          the <span className="font-mono">Client ID</span> here.
+        </>
+      }
+      secretLabel="Client ID"
+      inputId="mal-client-id"
+      stored={stored}
+      value={value}
+      onChange={onChange}
+      test={testMal}
+    />
   );
 }

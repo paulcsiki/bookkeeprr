@@ -96,9 +96,7 @@ describe('GET /api/series/[id]/rename', () => {
     };
     expect(plan.seriesId).toBe(seriesId);
     expect(plan.files).toHaveLength(1);
-    expect(plan.files[0]!.proposedPath).toBe(
-      join(comicsDir(), 'My Series', 'My Series - v02.cbz'),
-    );
+    expect(plan.files[0]!.proposedPath).toBe(join(comicsDir(), 'My Series', 'My Series - v02.cbz'));
   });
 
   it('400s for a bad id', async () => {

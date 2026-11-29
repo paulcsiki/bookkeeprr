@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { UpdatesForm, formatUptime } from '@/app/(app)/settings/updates/UpdatesForm';
 
 vi.mock('@/lib/api-fetch', () => ({
@@ -18,6 +18,19 @@ vi.mock('sonner', () => ({
 vi.mock('@/components/VersionHistoryDialog', () => ({
   VersionHistoryDialog: () => null,
 }));
+
+function freq(name: string): HTMLElement {
+  return within(screen.getByRole('radiogroup', { name: 'Check frequency' })).getByRole('radio', {
+    name,
+  });
+}
+
+function behavior(name: string): HTMLElement {
+  return within(screen.getByRole('radiogroup', { name: 'When an update is ready' })).getByRole(
+    'radio',
+    { name },
+  );
+}
 
 const DEFAULT_INITIAL = {
   config: {
@@ -50,22 +63,22 @@ describe('UpdatesForm — frequency segmented control', () => {
 
   it('renders all 4 frequency buttons', () => {
     render(<UpdatesForm initial={DEFAULT_INITIAL} />);
-    expect(screen.getByTestId('freq-off')).toBeTruthy();
-    expect(screen.getByTestId('freq-hourly')).toBeTruthy();
-    expect(screen.getByTestId('freq-daily')).toBeTruthy();
-    expect(screen.getByTestId('freq-weekly')).toBeTruthy();
+    expect(freq('Off')).toBeTruthy();
+    expect(freq('Hourly')).toBeTruthy();
+    expect(freq('Daily')).toBeTruthy();
+    expect(freq('Weekly')).toBeTruthy();
   });
 
   it('marks the current frequency as active', () => {
     render(<UpdatesForm initial={DEFAULT_INITIAL} />);
-    const dailyBtn = screen.getByTestId('freq-daily');
-    expect(dailyBtn.className).toContain('bg-primary');
+    expect(freq('Daily').getAttribute('aria-checked')).toBe('true');
+    expect(freq('Weekly').getAttribute('aria-checked')).toBe('false');
   });
 
   it('calls apiFetch with the new frequency on click', async () => {
     const { apiFetch } = await import('@/lib/api-fetch');
     render(<UpdatesForm initial={DEFAULT_INITIAL} />);
-    fireEvent.click(screen.getByTestId('freq-weekly'));
+    fireEvent.click(freq('Weekly'));
     expect(apiFetch).toHaveBeenCalledWith(
       '/api/settings/updates',
       expect.objectContaining({ body: JSON.stringify({ frequency: 'weekly' }) }),
@@ -78,9 +91,9 @@ describe('UpdatesForm — behavior segmented control', () => {
 
   it('renders all 3 behavior buttons', () => {
     render(<UpdatesForm initial={DEFAULT_INITIAL} />);
-    expect(screen.getByTestId('behavior-notify')).toBeTruthy();
-    expect(screen.getByTestId('behavior-auto-download')).toBeTruthy();
-    expect(screen.getByTestId('behavior-auto-install')).toBeTruthy();
+    expect(behavior('Notify')).toBeTruthy();
+    expect(behavior('Auto-download')).toBeTruthy();
+    expect(behavior('Auto-install')).toBeTruthy();
   });
 
   it('does NOT show the fallback note when behavior=notify', () => {
@@ -91,7 +104,10 @@ describe('UpdatesForm — behavior segmented control', () => {
   it('shows the fallback note when behavior=auto-download', () => {
     render(
       <UpdatesForm
-        initial={{ ...DEFAULT_INITIAL, config: { ...DEFAULT_INITIAL.config, behavior: 'auto-download' } }}
+        initial={{
+          ...DEFAULT_INITIAL,
+          config: { ...DEFAULT_INITIAL.config, behavior: 'auto-download' },
+        }}
       />,
     );
     expect(screen.getByText(/falls back to notify/i)).toBeTruthy();
@@ -100,7 +116,7 @@ describe('UpdatesForm — behavior segmented control', () => {
   it('calls apiFetch with the new behavior on click', async () => {
     const { apiFetch } = await import('@/lib/api-fetch');
     render(<UpdatesForm initial={DEFAULT_INITIAL} />);
-    fireEvent.click(screen.getByTestId('behavior-auto-install'));
+    fireEvent.click(behavior('Auto-install'));
     expect(apiFetch).toHaveBeenCalledWith(
       '/api/settings/updates',
       expect.objectContaining({ body: JSON.stringify({ behavior: 'auto-install' }) }),
@@ -109,10 +125,63 @@ describe('UpdatesForm — behavior segmented control', () => {
 });
 
 describe('UpdatesForm — uptime row', () => {
-  it('displays the formatted uptime in the Build & runtime section', () => {
+  it('displays the formatted uptime in the build facts', () => {
     render(<UpdatesForm initial={DEFAULT_INITIAL} />);
     // 3723 seconds = 1h 2m
     expect(screen.getByText('1h 2m')).toBeTruthy();
+  });
+});
+
+describe('UpdatesForm - status hero and deployment mode', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('says it has not checked yet when there is no state', () => {
+    render(<UpdatesForm initial={DEFAULT_INITIAL} />);
+    expect(screen.getByText('Not checked yet')).toBeTruthy();
+  });
+
+  it('shows the available version with a GitHub link', () => {
+    render(
+      <UpdatesForm
+        initial={{
+          ...DEFAULT_INITIAL,
+          state: {
+            ...DEFAULT_INITIAL.state,
+            latestVersion: 'v1.1.0' as never,
+            latestReleaseUrl: 'https://example.test/releases/v1.1.0' as never,
+            fetchedAt: '2026-05-01T00:00:00.000Z' as never,
+          },
+        }}
+      />,
+    );
+    expect(screen.getByText('v1.1.0 is available')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Read on GitHub/ }).getAttribute('href')).toBe(
+      'https://example.test/releases/v1.1.0',
+    );
+  });
+
+  it('shows the fetch error', () => {
+    render(
+      <UpdatesForm
+        initial={{
+          ...DEFAULT_INITIAL,
+          state: { ...DEFAULT_INITIAL.state, fetchError: 'GitHub API 403' as never },
+        }}
+      />,
+    );
+    expect(screen.getByText("Couldn't check for updates")).toBeTruthy();
+    expect(screen.getByText('GitHub API 403')).toBeTruthy();
+  });
+
+  it('patches the deployment mode override', async () => {
+    const { apiFetch } = await import('@/lib/api-fetch');
+    render(<UpdatesForm initial={DEFAULT_INITIAL} />);
+    const group = screen.getByRole('radiogroup', { name: 'Deployment mode' });
+    fireEvent.click(within(group).getByRole('radio', { name: 'Docker' }));
+    expect(apiFetch).toHaveBeenCalledWith(
+      '/api/settings/deployment-mode',
+      expect.objectContaining({ body: JSON.stringify({ mode: 'docker' }) }),
+    );
   });
 });
 

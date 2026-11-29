@@ -1,0 +1,30 @@
+appId: com.bookkeeprr.app
+# Device check, run by hand: an app launch with a saved public-http server
+# (from an older build that allowed it; for the check, sign in with a bundle
+# whose server-url gate is patched off, then reload the real bundle). The
+# app signs out with a 10 s toast that says why, and Welcome's "Enter server
+# address" opens the address screen prefilled with that server.
+# BK_PUBLIC_URL is the saved address, e.g. http://bk-public.example.com:13131.
+---
+- stopApp
+- launchApp: { clearState: false }
+- extendedWaitUntil:
+    visible: { id: 'screen-welcome' }
+    timeout: 20000
+- extendedWaitUntil:
+    visible: '.*Use https for servers outside your home network.*'
+    timeout: 10000
+- takeScreenshot: saved-public-01-toast
+# Still showing after 8 s (a 10 s toast).
+- extendedWaitUntil:
+    visible: { id: 'never-present' }
+    timeout: 7000
+    optional: true
+- assertVisible: '.*Use https for servers outside your home network.*'
+- takeScreenshot: saved-public-02-toast-8s
+- tapOn: { id: 'btn-get-started' }
+- extendedWaitUntil:
+    visible: { id: 'screen-server-url' }
+    timeout: 10000
+- assertVisible: { id: 'input-server-url', text: '.*${BK_PUBLIC_HOST}.*' }
+- takeScreenshot: saved-public-03-prefilled

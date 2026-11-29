@@ -1,113 +1,37 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CheckCircle2, Pause, Play, Trash2, X } from 'lucide-react';
+import { CheckCircle2, Inbox, Pause, Play, RefreshCw, Trash2, X } from 'lucide-react';
 import { EmptyState } from '@bookkeeprr/ui';
-import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { useAddDialog } from '@/components/add/AddDialogProvider';
 import { apiFetch } from '@/lib/api-fetch';
-
-type ActivityRow = {
-  id: number;
-  qbtHash: string;
-  status:
-    | 'queued'
-    | 'downloading'
-    | 'completed'
-    | 'importing'
-    | 'imported'
-    | 'failed'
-    | 'superseded';
-  addedAt: string;
-  completedAt: string | null;
-  importedAt: string | null;
-  error: string | null;
-  // Live qBittorrent transfer stats (null when not active / qbt off)
-  progress?: number | null;
-  downloadSpeed?: number | null;
-  eta?: number | null;
-  seeds?: number | null;
-  sizeBytes?: number | null;
-  release: {
-    id: number;
-    title: string;
-    indexerGuid: string;
-    indexerName: string | null;
-    indexerKind: string | null;
-  } | null;
-  series: { id: number; title: string } | null;
-};
+import { errorMessage } from '@/lib/api-error';
+import { ActivityRowCard, type ActivityRow } from './ActivityRowCard';
+import { FailureBanner } from './FailureBanner';
+import { FailureGroups } from './FailureGroups';
+import { useRetry } from './useRetry';
 
 type Filter = 'all' | 'active' | 'done' | 'failed';
 
+const FILTERS: { id: Filter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'active', label: 'Active' },
+  { id: 'done', label: 'Done' },
+  { id: 'failed', label: 'Failed' },
+];
+
+const NO_HASH_YET = 'No torrent hash yet - try again in a moment';
+const TABPANEL_ID = 'activity-tabpanel';
+const tabId = (f: Filter): string => `activity-tab-${f}`;
+
 const ACTIVE: ReadonlySet<string> = new Set(['queued', 'downloading', 'importing']);
-const DONE: ReadonlySet<string> = new Set(['completed', 'superseded']);
-
-function StatusBadge({ status }: { status: ActivityRow['status'] }): React.JSX.Element {
-  // Defensive: imported rows are filtered out of the list (see `visible`), so this
-  // never renders today — kept so the badge stays correct if that ever changes.
-  if (status === 'imported') return <Badge>Imported</Badge>;
-  if (status === 'failed') return <Badge variant="destructive">Failed</Badge>;
-  if (status === 'queued') return <Badge variant="outline">Queued</Badge>;
-  if (status === 'downloading') return <Badge variant="outline">Downloading</Badge>;
-  if (status === 'completed') return <Badge variant="outline">Completed</Badge>;
-  if (status === 'superseded') {
-    // A redundant sibling cancelled after a better release imported. Neutral
-    // solid badge (not destructive — nothing went wrong), tooltip explains why.
-    return (
-      <Badge variant="secondary" title="replaced by a better release">
-        Superseded
-      </Badge>
-    );
-  }
-  return <Badge variant="outline">Importing</Badge>;
-}
-
-function fmtDate(iso: string | null): string {
-  if (!iso) return '—';
-  return new Date(iso).toLocaleString();
-}
-
-function fmtSpeed(bytesPerSec: number | null | undefined): string {
-  if (bytesPerSec == null) return '';
-  const kib = bytesPerSec / 1024;
-  if (kib < 1024) return `${Math.round(kib)} KiB/s`;
-  return `${(kib / 1024).toFixed(1)} MiB/s`;
-}
-
-function fmtEta(seconds: number | null | undefined): string {
-  if (seconds == null || seconds <= 0) return '';
-  const mins = Math.ceil(seconds / 60);
-  if (mins < 60) return `${mins} min`;
-  const hrs = Math.floor(mins / 60);
-  const rem = mins % 60;
-  return rem > 0 ? `${hrs}h ${rem}m` : `${hrs}h`;
-}
-
-function ProgressBar({ progress }: { progress: number }): React.JSX.Element {
-  const pct = Math.round(progress * 100);
-  return (
-    <div className="flex items-center gap-2 mt-1">
-      <div
-        className="relative h-1 flex-1 rounded-full overflow-hidden"
-        style={{ backgroundColor: 'var(--color-muted)' }}
-      >
-        <div
-          className="absolute inset-y-0 left-0 rounded-full"
-          style={{
-            width: `${pct}%`,
-            backgroundColor: 'var(--color-primary)',
-          }}
-        />
-      </div>
-      <span className="font-mono text-xs text-muted-foreground tabular-nums">{pct}%</span>
-    </div>
-  );
-}
+const DONE: ReadonlySet<string> = new Set(['completed', 'superseded', 'imported']);
 
 function ControlButtons({
   row,
@@ -126,13 +50,13 @@ function ControlButtons({
   isResuming: boolean;
   isCancelling: boolean;
 }): React.JSX.Element | null {
-  if (row.status !== 'downloading' && row.status !== 'queued' && row.status !== 'paused' as string) {
-    return null;
-  }
-  const isPaused = row.status === ('paused' as string);
+  if (row.status !== 'downloading' && row.status !== 'queued') return null;
+  // Paused is a live qBittorrent state on a still-`downloading` row.
+  const isPaused = row.paused === true;
+  const isSuwayomi = row.client === 'suwayomi';
   return (
     <div className="flex items-center gap-1">
-      {!isPaused ? (
+      {isSuwayomi ? null : !isPaused ? (
         <Button
           variant="ghost"
           size="icon"
@@ -140,6 +64,7 @@ function ControlButtons({
           disabled={isPausing}
           onClick={onPause}
           title="Pause"
+          aria-label="Pause"
         >
           <Pause className="h-3.5 w-3.5" />
         </Button>
@@ -151,6 +76,7 @@ function ControlButtons({
           disabled={isResuming}
           onClick={onResume}
           title="Resume"
+          aria-label="Resume"
         >
           <Play className="h-3.5 w-3.5" />
         </Button>
@@ -161,7 +87,7 @@ function ControlButtons({
         className="h-6 w-6 text-destructive hover:text-destructive"
         disabled={isCancelling}
         onClick={onCancel}
-        title="Cancel"
+        title={isSuwayomi ? "Remove from Suwayomi's queue" : 'Cancel'}
       >
         <X className="h-3.5 w-3.5" />
       </Button>
@@ -169,30 +95,57 @@ function ControlButtons({
   );
 }
 
-export function ActivityList(): React.JSX.Element {
+export function ActivityList({
+  canManage = true,
+}: {
+  /** Admins only: pause / resume / cancel / retry / clear. Members just watch. */
+  canManage?: boolean;
+} = {}): React.JSX.Element {
   const [filter, setFilter] = useState<Filter>('all');
   const queryClient = useQueryClient();
+  const searchParams = useSearchParams();
+  const seriesParam = searchParams?.get('series') || null;
+  // `?series=007` names series 7: compare rows against the canonical id.
+  const seriesKey = seriesParam !== null ? String(Number(seriesParam)) : null;
+  const addDialog = useAddDialog();
+  const { retryOne, retryAll } = useRetry();
+  const tabRefs = useRef<Partial<Record<Filter, HTMLButtonElement | null>>>({});
 
+  // Arrow keys move between tabs (and select them), Home/End jump to the ends.
+  const onTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    const i = FILTERS.findIndex((f) => f.id === filter);
+    let next: number;
+    if (e.key === 'ArrowRight') next = (i + 1) % FILTERS.length;
+    else if (e.key === 'ArrowLeft') next = (i - 1 + FILTERS.length) % FILTERS.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = FILTERS.length - 1;
+    else return;
+    e.preventDefault();
+    const id = FILTERS[next]!.id;
+    setFilter(id);
+    tabRefs.current[id]?.focus();
+  };
+
+  // A series view asks the server for that series (filtered before its row
+  // cap) under its own cache key; mutations invalidate the ['downloads'] prefix.
+  const seriesId = seriesParam !== null && /^\d+$/.test(seriesParam) ? seriesParam : null;
   const { data, isLoading, isError } = useQuery<{ downloads: ActivityRow[] }>({
-    queryKey: ['downloads'],
+    queryKey: seriesId !== null ? ['downloads', Number(seriesId)] : ['downloads'],
     queryFn: async () => {
-      const r = await apiFetch('/api/downloads');
+      const r = await apiFetch(
+        seriesId !== null ? `/api/downloads?seriesId=${seriesId}` : '/api/downloads',
+      );
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return r.json() as Promise<{ downloads: ActivityRow[] }>;
     },
     refetchInterval: 10_000,
   });
 
-  // Surface the server's error message (JSON `{message}`) when present, falling
-  // back to the HTTP status, so action failures aren't silent.
-  async function errorMessage(r: Response, fallback: string): Promise<string> {
-    const body = (await r.json().catch(() => null)) as { message?: string; error?: string } | null;
-    return body?.message ?? body?.error ?? `${fallback} (HTTP ${r.status})`;
-  }
-
   const pauseMutation = useMutation({
     mutationFn: async (hash: string) => {
-      const r = await apiFetch(`/api/downloads/${hash}/pause`, { method: 'POST' });
+      const r = await apiFetch(`/api/downloads/${encodeURIComponent(hash)}/pause`, {
+        method: 'POST',
+      });
       if (!r.ok) throw new Error(await errorMessage(r, 'Pause failed'));
     },
     onSuccess: () => {
@@ -204,7 +157,9 @@ export function ActivityList(): React.JSX.Element {
 
   const resumeMutation = useMutation({
     mutationFn: async (hash: string) => {
-      const r = await apiFetch(`/api/downloads/${hash}/resume`, { method: 'POST' });
+      const r = await apiFetch(`/api/downloads/${encodeURIComponent(hash)}/resume`, {
+        method: 'POST',
+      });
       if (!r.ok) throw new Error(await errorMessage(r, 'Resume failed'));
     },
     onSuccess: () => {
@@ -216,7 +171,7 @@ export function ActivityList(): React.JSX.Element {
 
   const cancelMutation = useMutation({
     mutationFn: async (hash: string) => {
-      const r = await apiFetch(`/api/downloads/${hash}`, { method: 'DELETE' });
+      const r = await apiFetch(`/api/downloads/${encodeURIComponent(hash)}`, { method: 'DELETE' });
       if (!r.ok) throw new Error(await errorMessage(r, 'Cancel failed'));
     },
     onSuccess: () => {
@@ -226,12 +181,12 @@ export function ActivityList(): React.JSX.Element {
     onError: (err: Error) => toast.error(err.message),
   });
 
-  // Clear a terminal (failed / completed) row from the activity feed. Same
+  // Clear a terminal (failed / superseded) row from the activity feed. Same
   // endpoint as cancel (removes the torrent + the download row), just worded as
   // a dismissal since nothing is in flight.
   const clearMutation = useMutation({
     mutationFn: async (hash: string) => {
-      const r = await apiFetch(`/api/downloads/${hash}`, { method: 'DELETE' });
+      const r = await apiFetch(`/api/downloads/${encodeURIComponent(hash)}`, { method: 'DELETE' });
       if (!r.ok) throw new Error(await errorMessage(r, 'Clear failed'));
     },
     onSuccess: () => {
@@ -246,7 +201,9 @@ export function ActivityList(): React.JSX.Element {
   const bulkClearMutation = useMutation({
     mutationFn: async (hashes: string[]) => {
       const results = await Promise.allSettled(
-        hashes.map((h) => apiFetch(`/api/downloads/${h}`, { method: 'DELETE' })),
+        hashes.map((h) =>
+          apiFetch(`/api/downloads/${encodeURIComponent(h)}`, { method: 'DELETE' }),
+        ),
       );
       const failures = results.filter(
         (res) => res.status === 'rejected' || (res.status === 'fulfilled' && !res.value.ok),
@@ -266,18 +223,42 @@ export function ActivityList(): React.JSX.Element {
   if (isLoading) return <p className="text-muted-foreground">Loading…</p>;
   if (isError || !data) return <p className="text-destructive">Failed to load downloads.</p>;
 
-  // Imported items leave the active Activity view (Radarr/Sonarr behavior). The
-  // import is finished; it belongs to the library now, not the activity feed.
-  const visible = data.downloads.filter((r) => r.status !== 'imported');
+  // Imported rows stay in the feed: they show under Done and All (never Active).
+  // `?series=<id>` narrows everything to one series.
+  const visible = data.downloads.filter(
+    (r) => seriesKey === null || (r.series != null && String(r.series.id) === seriesKey),
+  );
+  const seriesTitle = (seriesParam !== null ? visible[0]?.series?.title : null) ?? 'This series';
+
+  const seriesChip =
+    seriesParam !== null ? (
+      <div>
+        <Link
+          href="/activity"
+          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted px-3 py-1 text-sm text-foreground hover:bg-card"
+          aria-label={`${seriesTitle} - clear series filter`}
+        >
+          {seriesTitle}
+          <X className="h-3.5 w-3.5" aria-hidden />
+        </Link>
+      </div>
+    ) : null;
 
   if (visible.length === 0) {
     return (
-      <EmptyState
-        variant="ok"
-        icon={<CheckCircle2 />}
-        title="All caught up"
-        body="No pending grabs, no missing volumes, no failures. The worker last scanned a few minutes ago."
-      />
+      <div className="space-y-4">
+        {seriesChip}
+        <EmptyState
+          variant="ok"
+          icon={<CheckCircle2 />}
+          title={seriesParam !== null ? 'No downloads for this series' : 'All caught up'}
+          body={
+            seriesParam !== null
+              ? 'Nothing has been grabbed for this series yet.'
+              : 'Nothing is downloading and nothing has failed.'
+          }
+        />
+      </div>
     );
   }
 
@@ -288,31 +269,125 @@ export function ActivityList(): React.JSX.Element {
     return r.status === 'failed';
   });
 
+  const counts: Record<Filter, number> = {
+    all: visible.length,
+    active: visible.filter((r) => ACTIVE.has(r.status)).length,
+    done: visible.filter((r) => DONE.has(r.status)).length,
+    failed: visible.filter((r) => r.status === 'failed').length,
+  };
+
   // Failed rows that can be cleared in bulk (every download row carries a hash).
   const failedHashes = visible
-    .filter((r) => r.status === 'failed' && r.qbtHash)
-    .map((r) => r.qbtHash);
+    .filter((r) => r.status === 'failed' && r.clientRef)
+    .map((r) => r.clientRef);
+
+  const renderActions = (r: ActivityRow): React.JSX.Element | null =>
+    canManage ? renderAdminActions(r) : null;
+
+  const renderAdminActions = (r: ActivityRow): React.JSX.Element => (
+    <div className="flex items-center gap-1">
+      <ControlButtons
+        row={r}
+        onPause={() => (r.clientRef ? pauseMutation.mutate(r.clientRef) : toast.error(NO_HASH_YET))}
+        onResume={() =>
+          r.clientRef ? resumeMutation.mutate(r.clientRef) : toast.error(NO_HASH_YET)
+        }
+        onCancel={() =>
+          r.clientRef ? cancelMutation.mutate(r.clientRef) : toast.error(NO_HASH_YET)
+        }
+        isPausing={pauseMutation.isPending && pauseMutation.variables === r.clientRef}
+        isResuming={resumeMutation.isPending && resumeMutation.variables === r.clientRef}
+        isCancelling={cancelMutation.isPending && cancelMutation.variables === r.clientRef}
+      />
+      {r.status === 'failed' && (
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-6 w-6"
+          aria-label="Re-search"
+          disabled={retryOne.isPending && retryOne.variables?.id === r.id}
+          onClick={() => (r.clientRef ? retryOne.mutate(r) : toast.error(NO_HASH_YET))}
+          title="Retry and re-search"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+        </Button>
+      )}
+      {/* Not on `completed`: that row is still waiting for its import. */}
+      {(r.status === 'failed' || r.status === 'superseded') && (
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-6 w-6 text-muted-foreground hover:text-destructive"
+          disabled={clearMutation.isPending && clearMutation.variables === r.clientRef}
+          onClick={() =>
+            r.clientRef ? clearMutation.mutate(r.clientRef) : toast.error('Nothing to clear')
+          }
+          title={
+            r.client === 'suwayomi'
+              ? "Remove from Suwayomi's queue and clear from activity"
+              : 'Remove from the torrent client and clear from activity'
+          }
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </Button>
+      )}
+    </div>
+  );
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-2 items-center">
-        {(['all', 'active', 'done', 'failed'] as Filter[]).map((f) => (
-          <button
-            key={f}
-            onClick={() => setFilter(f)}
-            className={`px-3 py-1 text-sm rounded border ${filter === f ? 'bg-accent text-accent-foreground' : 'hover:bg-muted'}`}
-          >
-            {f === 'all' ? 'All' : f === 'active' ? 'Active' : f === 'done' ? 'Done' : 'Failed'}
-          </button>
-        ))}
-        {failedHashes.length > 0 && (
+      <FailureBanner rows={visible} />
+      {seriesChip}
+      <div className="flex items-center gap-2">
+        <div
+          role="tablist"
+          aria-label="Activity filter"
+          className="flex gap-2"
+          onKeyDown={onTabKeyDown}
+        >
+          {FILTERS.map((f) => (
+            <button
+              key={f.id}
+              ref={(el) => {
+                tabRefs.current[f.id] = el;
+              }}
+              id={tabId(f.id)}
+              role="tab"
+              aria-selected={filter === f.id}
+              aria-controls={TABPANEL_ID}
+              tabIndex={filter === f.id ? 0 : -1}
+              onClick={() => setFilter(f.id)}
+              className={`flex items-center gap-1.5 rounded border px-3 py-1 text-sm ${filter === f.id ? 'bg-accent text-accent-foreground' : 'hover:bg-muted'}`}
+            >
+              {f.label}
+              <span
+                className={`font-mono text-xs tabular-nums ${f.id === 'failed' && counts.failed > 0 ? 'text-destructive' : 'text-muted-foreground'}`}
+              >
+                {counts[f.id]}
+              </span>
+            </button>
+          ))}
+        </div>
+        {canManage && failedHashes.length > 0 && (
           <Button
             variant="outline"
             size="sm"
             className="ml-auto"
+            disabled={retryAll.isPending}
+            onClick={() => retryAll.mutate(undefined)}
+            title="Re-search every failed download"
+          >
+            <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+            Retry all failed
+          </Button>
+        )}
+        {canManage && failedHashes.length > 0 && (
+          <Button
+            variant="outline"
+            size="sm"
             disabled={bulkClearMutation.isPending}
             onClick={() => bulkClearMutation.mutate(failedHashes)}
-            title="Remove all failed items from qBittorrent and the activity feed"
+            title="Remove all failed items from their download client and the activity feed"
           >
             <Trash2 className="h-3.5 w-3.5 mr-1.5" />
             Clear failed ({failedHashes.length})
@@ -320,126 +395,43 @@ export function ActivityList(): React.JSX.Element {
         )}
       </div>
 
-      <Card className="p-4">
-        <table className="w-full text-sm">
-          <thead className="text-left text-muted-foreground">
-            <tr>
-              <th>Series</th>
-              <th>Release</th>
-              <th>Status / Progress</th>
-              <th>Added</th>
-              <th>Completed</th>
-              <th>Imported</th>
-              <th>Error</th>
-              <th className="sr-only">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filtered.map((r) => (
-              <tr key={r.id} className="border-t">
-                <td className="py-2 pr-3">
-                  {r.series ? (
-                    <Link href={`/library/${r.series.id}`} className="hover:underline">
-                      {r.series.title}
-                    </Link>
-                  ) : (
-                    <span className="text-muted-foreground">—</span>
-                  )}
-                </td>
-                <td className="max-w-md py-2 pr-3" title={r.release?.indexerGuid ?? ''}>
-                  <span className="flex min-w-0 items-center gap-2">
-                    {r.release?.indexerKind === 'manual' && (
-                      <Badge
-                        variant="secondary"
-                        className="shrink-0 font-mono text-[10px] uppercase tracking-[0.08em]"
-                        title="Added manually (not from an indexer)"
-                      >
-                        MANUAL
-                      </Badge>
-                    )}
-                    <span className="truncate">{r.release?.title ?? '—'}</span>
-                  </span>
-                </td>
-                <td className="py-2 pr-3 min-w-[160px]">
-                  <StatusBadge status={r.status} />
-                  {r.status === 'downloading' && r.progress != null && (
-                    <div className="mt-1">
-                      <ProgressBar progress={r.progress} />
-                      {(r.downloadSpeed != null || r.eta != null) && (
-                        <p className="font-mono text-xs text-muted-foreground mt-0.5 space-x-2">
-                          {r.downloadSpeed != null && (
-                            <span>{fmtSpeed(r.downloadSpeed)}</span>
-                          )}
-                          {r.eta != null && r.eta > 0 && (
-                            <span>{fmtEta(r.eta)}</span>
-                          )}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </td>
-                <td className="py-2 pr-3">{fmtDate(r.addedAt)}</td>
-                <td className="py-2 pr-3">{fmtDate(r.completedAt)}</td>
-                <td className="py-2 pr-3">{fmtDate(r.importedAt)}</td>
-                <td className="max-w-xs py-2 pr-3">
-                  {r.error ? (
-                    <details>
-                      <summary className="text-destructive cursor-pointer">
-                        {r.error.slice(0, 60)}
-                        {r.error.length > 60 ? '…' : ''}
-                      </summary>
-                      <pre className="text-xs whitespace-pre-wrap mt-1">{r.error}</pre>
-                    </details>
-                  ) : (
-                    '—'
-                  )}
-                </td>
-                <td className="py-2">
-                  <div className="flex items-center gap-1">
-                    <ControlButtons
-                      row={r}
-                      onPause={() =>
-                        r.qbtHash
-                          ? pauseMutation.mutate(r.qbtHash)
-                          : toast.error('No torrent hash yet — try again in a moment')
-                      }
-                      onResume={() =>
-                        r.qbtHash
-                          ? resumeMutation.mutate(r.qbtHash)
-                          : toast.error('No torrent hash yet — try again in a moment')
-                      }
-                      onCancel={() =>
-                        r.qbtHash
-                          ? cancelMutation.mutate(r.qbtHash)
-                          : toast.error('No torrent hash yet — try again in a moment')
-                      }
-                      isPausing={pauseMutation.isPending && pauseMutation.variables === r.qbtHash}
-                      isResuming={resumeMutation.isPending && resumeMutation.variables === r.qbtHash}
-                      isCancelling={cancelMutation.isPending && cancelMutation.variables === r.qbtHash}
-                    />
-                    {(r.status === 'failed' || r.status === 'completed' || r.status === 'superseded') && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-6 w-6 text-muted-foreground hover:text-destructive"
-                        disabled={clearMutation.isPending && clearMutation.variables === r.qbtHash}
-                        onClick={() =>
-                          r.qbtHash
-                            ? clearMutation.mutate(r.qbtHash)
-                            : toast.error('Nothing to clear')
-                        }
-                        title="Remove from qBittorrent and clear from activity"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    )}
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </Card>
+      <div role="tabpanel" id={TABPANEL_ID} aria-labelledby={tabId(filter)}>
+        {filtered.length === 0 && filter === 'active' ? (
+          <EmptyState
+            variant="muted"
+            icon={<Inbox />}
+            title="No active downloads"
+            body="Add a series or run an interactive search to queue a grab."
+            actions={
+              <div className="flex gap-2">
+                <Button size="sm" onClick={() => addDialog.open()}>
+                  Add a series
+                </Button>
+                <Button asChild size="sm" variant="outline">
+                  <Link href="/discover">Discover</Link>
+                </Button>
+              </div>
+            }
+          />
+        ) : filtered.length === 0 ? (
+          <p className="py-2 text-sm text-muted-foreground">Nothing here yet.</p>
+        ) : filter === 'failed' ? (
+          <FailureGroups
+            rows={filtered}
+            onRetryKind={canManage ? (kind) => retryAll.mutate(kind) : undefined}
+            retryPending={retryAll.isPending}
+            renderActions={renderActions}
+          />
+        ) : (
+          <Card className="px-4 py-1">
+            <ul className="divide-y divide-border">
+              {filtered.map((r) => (
+                <ActivityRowCard key={r.id} row={r} actions={renderActions(r)} />
+              ))}
+            </ul>
+          </Card>
+        )}
+      </div>
     </div>
   );
 }

@@ -1,23 +1,50 @@
-import { Users } from 'lucide-react';
-import type { ContentType } from '@bookkeeprr/types';
 import Link from 'next/link';
+import {
+  BookOpen,
+  Bot,
+  Check,
+  Download,
+  FolderInput,
+  Import,
+  Plus,
+  Users,
+  type LucideIcon,
+} from 'lucide-react';
+import type { ContentType } from '@bookkeeprr/types';
 import { Avatar, colorFromSeed } from '@bookkeeprr/ui';
-import { Card, CardHead, relativeTime } from '@/components/dashboard';
-import { Cover } from '@/components/Cover';
+import { relativeTime } from '@/components/dashboard';
 import { WidgetEmpty } from './WidgetEmpty';
+import { DashCover, SeeAll, WidgetCard, WidgetHead } from './parts';
 import type { ActivityFeedItem } from '@/server/db/activity-events';
 
 /** A resolved actor for a feed row (the user, or "system" for job events). */
 export type FeedActor = { name: string; avatarUrl: string | null } | null;
 
-const VERB: Record<string, { v: string; tone: string }> = {
-  finished: { v: 'finished', tone: '--color-ok' },
-  started: { v: 'started reading', tone: '--color-info' },
-  added: { v: 'added', tone: '--color-primary' },
-  imported: { v: 'imported', tone: '--color-primary' },
-  grabbed: { v: 'grabbed', tone: '--color-warn' },
-  moved: { v: 'moved to group', tone: '--color-primary' },
+type Verb = { v: string; bg: string; fg: string; icon: LucideIcon };
+
+const ON_TYPE = '--color-status-foreground';
+const ON_PRIMARY = '--color-primary-foreground';
+
+/** Solid verb pills: status/primary fill with a matching ink. */
+const VERB: Record<string, Verb> = {
+  finished: { v: 'Finished', bg: '--color-ok', fg: ON_TYPE, icon: Check },
+  started: { v: 'Started', bg: '--color-info', fg: ON_TYPE, icon: BookOpen },
+  added: { v: 'Added', bg: '--color-primary', fg: ON_PRIMARY, icon: Plus },
+  imported: { v: 'Imported', bg: '--color-primary', fg: ON_PRIMARY, icon: Import },
+  grabbed: { v: 'Grabbed', bg: '--color-warn', fg: '--color-warn-foreground', icon: Download },
+  moved: { v: 'Moved', bg: '--color-primary', fg: ON_PRIMARY, icon: FolderInput },
 };
+
+function verbFor(kind: string): Verb {
+  return (
+    VERB[kind] ?? {
+      v: kind.charAt(0).toUpperCase() + kind.slice(1),
+      bg: '--color-elevated-2',
+      fg: '--color-foreground',
+      icon: BookOpen,
+    }
+  );
+}
 
 type Props = {
   items: ActivityFeedItem[];
@@ -28,23 +55,18 @@ type Props = {
 };
 
 /**
- * Household activity feed: avatar + "X verb Y" + relative time + a mini cover per
- * event. Null-user (job) events render as "system" with no avatar. Empty feed
- * shows the no-activity prompt (solo servers get an "Invite members" CTA).
+ * Household activity: one row per event - cover, title, a solid verb pill,
+ * "by" + the actor's avatar (a bot tile for system/job events) and the
+ * relative time. Empty feed shows the no-activity prompt (solo servers get an
+ * "Invite members" CTA).
  */
 export function FeedWidget({ items, actorFor, multiMember }: Props): React.JSX.Element {
   return (
-    <Card fill>
-      <CardHead
+    <WidgetCard>
+      <WidgetHead
         icon={Users}
         title="Household activity"
-        action={
-          items.length > 0 ? (
-            <Link href="/activity" className="text-[12.5px] font-medium text-primary">
-              See all →
-            </Link>
-          ) : undefined
-        }
+        action={items.length > 0 ? <SeeAll href="/activity" /> : undefined}
       />
       {items.length === 0 ? (
         <WidgetEmpty
@@ -52,66 +74,92 @@ export function FeedWidget({ items, actorFor, multiMember }: Props): React.JSX.E
           title="No recent activity"
           body={
             multiMember
-              ? 'When household members read, finish, or add titles, it shows up here.'
-              : 'When you read, finish, or add titles, it shows up here.'
+              ? 'When household members read, finish or add titles, it shows up here.'
+              : 'When you read, finish or add titles, it shows up here.'
           }
           secondary={multiMember ? undefined : { label: 'Invite members', href: '/settings/users' }}
-          minHeight={184}
+          minHeight={220}
         />
       ) : (
-        <div className="flex flex-col">
+        <ul className="flex flex-col">
           {items.map((it, i) => {
             const actor = actorFor(it.userId);
-            const name = actor?.name ?? 'System';
-            const verb = VERB[it.kind] ?? { v: it.kind, tone: '--color-muted-foreground' };
+            const name = actor?.name ?? 'bookkeeprr';
+            const verb = verbFor(it.kind);
             const title = it.seriesTitle ?? 'a title';
-            return (
-              <div
-                key={it.id}
-                className={`flex items-center gap-3 py-[9px] ${i ? 'border-t border-border' : ''}`}
-              >
-                {actor ? (
-                  <a href={`/profile/${it.userId}`} className="shrink-0">
-                    <Avatar
-                      email={name}
-                      name={name}
-                      size={32}
-                      avatarUrl={actor.avatarUrl}
-                      variant={colorFromSeed(name)}
-                    />
-                  </a>
+            const body = (
+              <>
+                {it.contentType ? (
+                  <DashCover
+                    src={it.coverUrl}
+                    title={title}
+                    contentType={it.contentType as ContentType}
+                    className="aspect-[2/3] w-[40px]"
+                    rounded="rounded-md"
+                  />
                 ) : (
-                  <span className="grid size-8 shrink-0 place-items-center rounded-full border border-border bg-elevated">
-                    <Users className="size-3.5 text-muted-foreground" aria-hidden />
-                  </span>
+                  <span className="aspect-[2/3] w-[40px] rounded-md border border-border bg-elevated-2" />
                 )}
-                <div className="min-w-0 flex-1">
-                  <div className="text-[13px] leading-snug text-foreground/80">
-                    <span className="font-semibold text-foreground">{name}</span>{' '}
-                    <span style={{ color: `var(${verb.tone})` }}>{verb.v}</span>{' '}
-                    <span className="font-medium text-foreground">{title}</span>
-                  </div>
-                  <div className="mt-0.5 font-mono text-[9.5px] tracking-[0.04em] text-muted-foreground">
-                    {relativeTime(it.createdAt)}
+                <div className="min-w-0">
+                  <div className="truncate text-[14.5px] font-medium text-foreground">{title}</div>
+                  <div className="mt-1.5 flex h-5 min-w-0 items-center gap-2">
+                    <span
+                      data-testid="feed-verb"
+                      className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-1.5 text-[11.5px] font-semibold"
+                      style={{ background: `var(${verb.bg})`, color: `var(${verb.fg})` }}
+                    >
+                      <verb.icon className="size-3" strokeWidth={2.5} aria-hidden />
+                      {verb.v}
+                    </span>
+                    <span className="text-[12.5px] text-muted-foreground">by</span>
+                    {actor && it.userId != null ? (
+                      // Not a link: other members' profiles are private.
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Avatar
+                          email={name}
+                          name={name}
+                          size={18}
+                          avatarUrl={actor.avatarUrl}
+                          variant={colorFromSeed(name)}
+                        />
+                        <span className="truncate text-[13px] text-foreground/80">{name}</span>
+                      </span>
+                    ) : (
+                      <>
+                        <span className="grid size-[18px] shrink-0 place-items-center rounded-full border border-border bg-elevated-2">
+                          <Bot className="size-2.5 text-muted-foreground" aria-hidden />
+                        </span>
+                        <span className="truncate text-[13px] text-foreground/80">{name}</span>
+                      </>
+                    )}
                   </div>
                 </div>
-                {it.contentType && (
-                  <div className="aspect-[2/3] w-[30px] shrink-0 overflow-hidden rounded border border-border bg-muted">
-                    <Cover
-                      className="size-full"
-                      src={it.coverUrl}
-                      contentType={it.contentType as ContentType}
-                      title={it.seriesTitle}
-                      alt=""
-                      hideType
-                    />
-                  </div>
+                <span className="self-start pt-[18px] text-right font-mono text-[12px] whitespace-nowrap text-muted-foreground">
+                  {relativeTime(it.createdAt)}
+                </span>
+              </>
+            );
+            const cls = `-mx-2 grid min-h-[76px] grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3.5 rounded-xl px-2 py-2 transition-colors ${
+              i ? 'border-t border-border' : ''
+            }`;
+            // The series link covers the row.
+            return (
+              <li key={it.id} className="group relative">
+                <div className={`${cls} ${it.seriesId != null ? 'group-hover:bg-hover' : ''}`}>
+                  {body}
+                </div>
+                {it.seriesId != null && (
+                  <Link
+                    href={`/library/${it.seriesId}`}
+                    aria-label={title}
+                    className="absolute inset-0 -mx-2 rounded-xl"
+                  />
                 )}
-              </div>
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
-    </Card>
+    </WidgetCard>
   );
 }

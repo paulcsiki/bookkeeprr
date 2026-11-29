@@ -2,10 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
 import { expectShape } from '../../helpers/assert-spec';
 import { ErrorResponse, MessageResponse } from '@/server/openapi/schemas/common';
-import {
-  SettingsOkResponse,
-  StorageSettingsResponse,
-} from '@/server/openapi/schemas/settings';
+import { SettingsOkResponse, StorageSettingsResponse } from '@/server/openapi/schemas/settings';
 import {
   contentTypePathsSetting,
   torrentCleanupSetting,
@@ -143,6 +140,24 @@ describe('GET/PUT /api/settings/storage', () => {
         body: JSON.stringify({
           contentTypePaths: defaultPaths(),
           torrentCleanup: { mode: 'bogus', deleteFiles: false },
+        }),
+      }),
+    );
+    expect(res.status).toBe(422);
+    await expectShape(ErrorResponse, res, 'PUT /api/settings/storage (422)');
+  });
+
+  it('PUT 422 on a relative library folder', async () => {
+    const cookie = await adminCookie();
+    const paths = defaultPaths();
+    paths.audiobook = { libraryRoot: 'audiobooks', qbtCategory: '' };
+    const res = await PUT(
+      new Request('http://t', {
+        method: 'PUT',
+        headers: { cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          contentTypePaths: paths,
+          torrentCleanup: { mode: 'never', deleteFiles: false },
         }),
       }),
     );

@@ -5,19 +5,9 @@ import { ensureAccessToken } from '@/server/cloud/access-token';
 import { listPushDeviceTokensForUsers } from '@/server/db/mobile-push-devices';
 import { formatEvent } from './format';
 import type { NotifyEvent } from './events';
-import type { NotificationsConfig } from '@/server/db/settings/notifications';
 
 function configDir(): string {
   return process.env.BOOKKEEPRR_CONFIG_DIR ?? '/config';
-}
-
-function shouldPush(event: NotifyEvent, cfg: NotificationsConfig): boolean {
-  if (event.kind === 'test') return true;
-  if (event.kind === 'grab-success') return cfg.pushGrabSuccess;
-  if (event.kind === 'import-success') return cfg.pushImportSuccess;
-  if (event.kind === 'failure') return cfg.pushFailure;
-  if (event.kind === 'update-available') return cfg.pushUpdateAvailable;
-  return false;
 }
 
 function deepLinkFor(event: NotifyEvent): string {
@@ -31,8 +21,10 @@ function deepLinkFor(event: NotifyEvent): string {
  * Dispatch a push notification for the given event to the supplied users'
  * registered mobile devices via the cloud /v1/push endpoint.
  *
+ * `userIds` are the users who want this event pushed (see pushRecipients in
+ * notifications/index.ts: each user's own push toggles).
+ *
  * No-ops when:
- *  - the per-event push toggle on `cfg` is off,
  *  - cloud is disabled / not yet registered (no tenantId),
  *  - none of the supplied users have any registered devices,
  *  - the access-token exchange fails.
@@ -40,12 +32,7 @@ function deepLinkFor(event: NotifyEvent): string {
  * Errors from the cloud client are logged at warn level and swallowed:
  * push is best-effort and must not break the surrounding notify() call.
  */
-export async function sendPush(
-  event: NotifyEvent,
-  userIds: number[],
-  cfg: NotificationsConfig,
-): Promise<void> {
-  if (!shouldPush(event, cfg)) return;
+export async function sendPush(event: NotifyEvent, userIds: number[]): Promise<void> {
   const cloud = await cloudSettings.get();
   if (!cloud.enabled || !cloud.tenantId) return;
   if (userIds.length === 0) return;

@@ -1,0 +1,71 @@
+appId: com.bookkeeprr.app
+# Foldable Home, Activity, Discover and Calendar, folded and unfolded. Home keeps
+# its scroll tab; Activity keeps its section; every page lays out on both screens.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../tablet/subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- tapOn: { id: 'tab-home' }
+- extendedWaitUntil:
+    visible: { id: 'screen-home' }
+    timeout: 15000
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: dash-unfolded-home
+- runFlow: { file: subflows/fold-portrait.yaml }
+- assertVisible: { id: 'screen-home' }
+- assertVisible: { id: 'tab-bar' }
+- takeScreenshot: dash-folded-home
+- runFlow: { file: subflows/unfold-landscape.yaml }
+- assertVisible: { id: 'screen-home' }
+
+# --- Activity ---
+- tapOn: { id: 'shell-activity-button' }
+- extendedWaitUntil:
+    visible: { id: 'screen-activity' }
+    timeout: 15000
+- extendedWaitUntil:
+    visible: { id: 'activity-split' }
+    timeout: 15000
+- takeScreenshot: dash-unfolded-activity
+- runFlow: { file: subflows/fold-portrait.yaml }
+- assertVisible: { id: 'screen-activity' }
+- assertNotVisible: { id: 'activity-split' }
+- takeScreenshot: dash-folded-activity
+- runFlow: { file: subflows/unfold-landscape.yaml }
+- assertVisible: { id: 'activity-split' }
+
+# --- Discover ---
+- tapOn: { id: 'tab-discover' }
+- extendedWaitUntil:
+    visible: { id: 'screen-discover' }
+    timeout: 15000
+- takeScreenshot: dash-unfolded-discover
+- runFlow: { file: subflows/fold-portrait.yaml }
+- assertVisible: { id: 'screen-discover' }
+- takeScreenshot: dash-folded-discover
+- runFlow: { file: subflows/unfold.yaml }
+- assertVisible: { id: 'screen-discover' }
+
+# --- Calendar (from Home) ---
+- tapOn: { id: 'tab-home' }
+- tapOn: { id: 'tab-home' }
+- scrollUntilVisible:
+    element: { id: 'home-calendar' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'home-calendar' }
+- extendedWaitUntil:
+    visible: { id: 'cal-grid' }
+    timeout: 15000
+- takeScreenshot: dash-unfolded-calendar
+- runFlow: { file: subflows/fold-portrait.yaml }
+- assertVisible: { id: 'cal-grid' }
+- takeScreenshot: dash-folded-calendar
+- runFlow: { file: subflows/unfold.yaml }
+- assertVisible: { id: 'cal-grid' }

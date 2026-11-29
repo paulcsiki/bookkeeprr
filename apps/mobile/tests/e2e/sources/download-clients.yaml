@@ -1,0 +1,35 @@
+# Settings > Download clients: qBittorrent and Suwayomi on one page.
+# Runs against the in-app fetch mock: Suwayomi starts off. Admin-gated; relies
+# on the AUTOAUTH admin session from connected onboarding.
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+# connected.yaml does its own launchApp clearState - double-launching crashes
+# Android and flakes iOS (see library-list.yaml / calendar.yaml).
+- runFlow: { file: ../onboarding/connected.yaml }
+- tapOn: { id: 'btn-go-library' }
+- tapOn: { id: 'tab-settings' }
+- scrollUntilVisible:
+    element: { id: 'row-qbittorrent' }
+    centerElement: true
+- tapOn: { id: 'row-qbittorrent' }
+- assertVisible: { id: 'screen-qbittorrent' }
+- assertVisible: { id: 'qbt-host' }
+- scrollUntilVisible:
+    element: { id: 'tc-test' }
+    centerElement: true
+- assertVisible: { id: 'tc-test' }
+- scrollUntilVisible:
+    element: { id: 'suwa-enabled' }
+    centerElement: true
+- assertNotVisible: { id: 'suwa-url' }
+- tapOn: { id: 'suwa-enabled' }
+- assertVisible: { id: 'suwa-url' }
+- assertVisible: { id: 'save-bar' }
+- scrollUntilVisible:
+    element: { id: 'suwa-links' }
+    centerElement: true
+- tapOn: { id: 'save-bar-discard' }
+- assertNotVisible: { id: 'suwa-url' }

@@ -10,7 +10,7 @@ import {
   getVolumeCovers,
   __resetMdForTests,
 } from '@/server/integrations/mangadex/client';
-import type { MangaDexManga } from '@/server/integrations/mangadex/schemas';
+import { MdAttributes, type MangaDexManga } from '@/server/integrations/mangadex/schemas';
 
 const manga = (over: Partial<MangaDexManga>): MangaDexManga => ({
   mangadexId: 'x',
@@ -43,7 +43,9 @@ describe('MangaDex client', () => {
   it('mangaTitleMatches accepts a genuine title match', () => {
     expect(mangaTitleMatches(manga({ titleEnglish: 'Usagi Drop' }), 'Usagi Drop')).toBe(true);
     expect(mangaTitleMatches(manga({ titleJa: 'Usagi Drop' }), '  usagi   drop! ')).toBe(true);
-    expect(mangaTitleMatches(manga({ titleEnglish: 'Usagi Drop: Special' }), 'Usagi Drop')).toBe(true);
+    expect(mangaTitleMatches(manga({ titleEnglish: 'Usagi Drop: Special' }), 'Usagi Drop')).toBe(
+      true,
+    );
   });
 
   it('mangaTitleMatches rejects an unrelated manga (anti mis-link)', () => {
@@ -53,7 +55,9 @@ describe('MangaDex client', () => {
         'Usagi Drop',
       ),
     ).toBe(false);
-    expect(mangaTitleMatches(manga({ titleEnglish: null, titleJa: null }), 'Usagi Drop')).toBe(false);
+    expect(mangaTitleMatches(manga({ titleEnglish: null, titleJa: null }), 'Usagi Drop')).toBe(
+      false,
+    );
   });
 
   it('findMangaByTitles returns the hit whose title matches', async () => {
@@ -139,14 +143,26 @@ describe('MangaDex client', () => {
       data: Array.from({ length: count }, (_, i) => ({
         id: `${String(offset + i).padStart(8, '0')}-0000-4000-8000-000000000000`,
         type: 'chapter',
-        attributes: { chapter: String(offset + i + 1), volume: '1', publishAt: '2020-01-01T00:00:00+00:00' },
+        attributes: {
+          chapter: String(offset + i + 1),
+          volume: '1',
+          publishAt: '2020-01-01T00:00:00+00:00',
+        },
       })),
     };
   }
 
   it('getChapters paginates through the whole feed when no limit is given', async () => {
-    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => chapterPage(500, 0, 600) } as Response);
-    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => chapterPage(100, 500, 600) } as Response);
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => chapterPage(500, 0, 600),
+    } as Response);
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => chapterPage(100, 500, 600),
+    } as Response);
     const chapters = await getChapters('a96676e5-8ae2-425e-b549-7f15dd34a6d8');
     expect(chapters).toHaveLength(600);
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -155,7 +171,11 @@ describe('MangaDex client', () => {
   });
 
   it('getChapters fetches a single page when an explicit limit is given', async () => {
-    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => chapterPage(100, 0, 600) } as Response);
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => chapterPage(100, 0, 600),
+    } as Response);
     const chapters = await getChapters('a96676e5-8ae2-425e-b549-7f15dd34a6d8', { limit: 100 });
     expect(chapters).toHaveLength(100);
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -213,5 +233,14 @@ describe('MangaDex client', () => {
   it('throws on non-200', async () => {
     fetchMock.mockResolvedValueOnce({ ok: false, status: 500 } as Response);
     await expect(findMangaByTitles(['anything'])).rejects.toThrow();
+  });
+});
+
+describe('MdAttributes tolerance', () => {
+  it('parses a manga whose description and links have an unexpected shape', () => {
+    const parsed = MdAttributes.parse({ title: { en: 'X' }, description: 42, links: 'nope' });
+    expect(parsed.title).toEqual({ en: 'X' });
+    expect(parsed.description).toBeNull();
+    expect(parsed.links).toBeNull();
   });
 });

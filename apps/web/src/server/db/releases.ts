@@ -1,6 +1,6 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, notInArray, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { getDb } from './client';
-import { releases, type ReleaseRow } from './schema';
+import { downloads, releases, type ReleaseRow } from './schema';
 import { withWriteLock } from './write-lock';
 
 export type ReleaseCreate = {
@@ -69,6 +69,18 @@ export async function findReleaseByIndexerGuid(
   return rows[0] ?? null;
 }
 
+/**
+ * True (in an upsert's SET) while the existing row has a download that is not
+ * settled (failed / superseded): its series and target must not change, or
+ * the importer would file it under another series and the per-target guard
+ * would stop seeing it.
+ */
+const HAS_LIVE_DOWNLOAD = sql`EXISTS (SELECT 1 FROM ${downloads} WHERE ${downloads.releaseId} = ${releases.id} AND ${downloads.status} NOT IN ('failed', 'superseded'))`;
+
+function keepWhileLive(stored: AnyColumn, incoming: string): SQL {
+  return sql`CASE WHEN ${HAS_LIVE_DOWNLOAD} THEN ${stored} ELSE ${sql.raw(`excluded.${incoming}`)} END`;
+}
+
 export async function upsertReleaseByGuid(input: ReleaseCreate): Promise<number> {
   return withWriteLock(async () => {
     const [row] = await getDb()
@@ -97,19 +109,23 @@ export async function upsertReleaseByGuid(input: ReleaseCreate): Promise<number>
         set: {
           title: input.title,
           link: input.link,
-          seriesId: input.seriesId ?? null,
-          targetKind: input.targetKind,
-          targetLow: input.targetLow ?? null,
-          targetHigh: input.targetHigh ?? null,
+          // A release with a live download keeps its series and target.
+          seriesId: keepWhileLive(releases.seriesId, 'series_id'),
+          targetKind: keepWhileLive(releases.targetKind, 'target_kind'),
+          targetLow: keepWhileLive(releases.targetLow, 'target_low'),
+          targetHigh: keepWhileLive(releases.targetHigh, 'target_high'),
           groupName: input.groupName ?? null,
           language: input.language ?? null,
           sizeBytes: input.sizeBytes,
           seeders: input.seeders ?? 0,
           leechers: input.leechers ?? 0,
           publishedAt: input.publishedAt,
-          score: input.score ?? null,
-          trusted: input.trusted ?? null,
-          remake: input.remake ?? null,
+          // Unknown here (null/absent) keeps what is stored: a caller that
+          // does not carry these (an interactive grab's offer, an unscored
+          // re-poll) must not wipe them.
+          score: sql`coalesce(excluded.score, ${releases.score})`,
+          trusted: sql`coalesce(excluded.trusted, ${releases.trusted})`,
+          remake: sql`coalesce(excluded.remake, ${releases.remake})`,
         },
       })
       .returning({ id: releases.id });
@@ -118,13 +134,36 @@ export async function upsertReleaseByGuid(input: ReleaseCreate): Promise<number>
   });
 }
 
-export async function listReleasesBySeries(seriesId: number, limit = 200): Promise<ReleaseRow[]> {
+export async function listReleasesBySeries(
+  seriesId: number,
+  limit = 200,
+  opts: { excludeIndexerIds?: number[] } = {},
+): Promise<ReleaseRow[]> {
+  const exclude = opts.excludeIndexerIds ?? [];
   return getDb()
     .select()
     .from(releases)
-    .where(eq(releases.seriesId, seriesId))
+    .where(
+      and(
+        eq(releases.seriesId, seriesId),
+        exclude.length > 0 ? notInArray(releases.indexerId, exclude) : undefined,
+      ),
+    )
     .orderBy(sql`${releases.score} DESC NULLS LAST`, desc(releases.publishedAt))
     .limit(limit);
+}
+
+/** Every release of a series from the given indexers (uncapped). */
+export async function listReleasesBySeriesAndIndexers(
+  seriesId: number,
+  indexerIds: number[],
+): Promise<ReleaseRow[]> {
+  if (indexerIds.length === 0) return [];
+  return getDb()
+    .select()
+    .from(releases)
+    .where(and(eq(releases.seriesId, seriesId), inArray(releases.indexerId, indexerIds)))
+    .orderBy(sql`${releases.score} DESC NULLS LAST`, desc(releases.publishedAt));
 }
 
 export async function deleteRelease(id: number): Promise<void> {
@@ -179,6 +218,47 @@ export async function markReleaseRejected(id: number, reason: string): Promise<v
       .set({ rejectedAt: new Date(), rejectionReason: reason })
       .where(eq(releases.id, id)),
   );
+}
+
+/**
+ * Lift a release's permanent rejection (a deliberate "grab anyway"): clears the
+ * rejection, the stall count and any grab backoff so it is a normal release again.
+ */
+export async function clearReleaseRejection(id: number): Promise<void> {
+  await withWriteLock(() =>
+    getDb()
+      .update(releases)
+      .set({
+        rejectedAt: null,
+        rejectionReason: null,
+        stallCount: 0,
+        grabFailedAt: null,
+        grabAttempts: 0,
+      })
+      .where(eq(releases.id, id)),
+  );
+}
+
+/**
+ * Count one more stall of this release; the second stall rejects it.
+ * Returns the new count.
+ */
+export async function recordReleaseStall(id: number): Promise<number> {
+  return withWriteLock(async () => {
+    const [row] = await getDb()
+      .update(releases)
+      .set({ stallCount: sql`${releases.stallCount} + 1` })
+      .where(eq(releases.id, id))
+      .returning({ stallCount: releases.stallCount, rejectedAt: releases.rejectedAt });
+    const count = row?.stallCount ?? 0;
+    if (count >= 2 && row && row.rejectedAt === null) {
+      await getDb()
+        .update(releases)
+        .set({ rejectedAt: new Date(), rejectionReason: `stalled ${count} times` })
+        .where(eq(releases.id, id));
+    }
+    return count;
+  });
 }
 
 /** Clear grab-failure state after a successful (or already-satisfied) grab. */

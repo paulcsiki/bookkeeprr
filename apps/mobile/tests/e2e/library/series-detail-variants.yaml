@@ -1,0 +1,93 @@
+appId: com.bookkeeprr.app
+# Series detail variants on the in-app fetch mock (fixtures): manga with gaps
+# (Vinland Saga, 22 of 25), its Search releases sheet and Volumes tab,
+# chapter-based manga (One Piece is served with granularity 'chapter'),
+# an audiobook (Project Hail Mary) and a complete manga (Berserk). Takes
+# screenshots for the design check.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected.yaml }
+- tapOn: { id: 'btn-go-library' }
+
+# --- Manga with gaps ---
+# The Continue reading rail and groups push the grid below the tab bar.
+- scrollUntilVisible:
+    element: { id: 'grid-card-1' }
+    centerElement: true
+- tapOn: { id: 'grid-card-1' }
+- extendedWaitUntil:
+    visible: { id: 'btn-interactive-search' }
+    timeout: 10000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: sv-01-manga-gaps
+- tapOn: { id: 'btn-interactive-search' }
+- extendedWaitUntil:
+    visible: { id: 'release-9' }
+    timeout: 10000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: sv-02-search-releases
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'sheet-close' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- extendedWaitUntil:
+    notVisible: { id: 'release-9' }
+    timeout: 10000
+- tapOn: { id: 'btn-volumes' }
+- scrollUntilVisible:
+    element: { id: 'vol-missing-23' }
+    centerElement: true
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: sv-03-volumes-gaps
+- tapOn: { id: 'back-button' }
+
+# --- Chapter-based manga ---
+- scrollUntilVisible:
+    element: { id: 'grid-card-12' }
+    centerElement: true
+- tapOn: { id: 'grid-card-12' }
+- extendedWaitUntil:
+    visible: { id: 'btn-chapters' }
+    timeout: 10000
+- tapOn: { id: 'btn-chapters' }
+- extendedWaitUntil:
+    visible: { id: 'chapters-summary' }
+    timeout: 10000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: sv-04-chapters
+- tapOn: { id: 'back-button' }
+
+# --- Audiobook ---
+# Back from One Piece (the last card) the list is scrolled down: go up.
+- scrollUntilVisible:
+    element: { id: 'grid-card-6' }
+    direction: UP
+    centerElement: true
+- tapOn: { id: 'grid-card-6' }
+- extendedWaitUntil:
+    visible: { id: 'btn-primary-action' }
+    timeout: 10000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: sv-05-audiobook
+- tapOn: { id: 'back-button' }
+
+# --- Complete manga ---
+- scrollUntilVisible:
+    element: { id: 'grid-card-2' }
+    direction: UP
+    centerElement: true
+- tapOn: { id: 'grid-card-2' }
+- extendedWaitUntil:
+    visible: { id: 'btn-download-phone' }
+    timeout: 10000
+- assertNotVisible: { id: 'btn-interactive-search' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: sv-06-manga-complete

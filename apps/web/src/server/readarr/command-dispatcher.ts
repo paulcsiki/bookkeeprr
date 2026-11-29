@@ -1,10 +1,17 @@
-import { enqueueJob } from '@/server/db/jobs';
+import { enqueueJob, listJobsByKind } from '@/server/db/jobs';
 import { getSeries } from '@/server/db/series';
 import { getMediaRoot } from '@/server/content-type/paths';
 
 export type DispatchResult =
-  | { kind: 'enqueued'; jobId: number; jobKind: string }
-  | { kind: 'noop'; message: string };
+  { kind: 'enqueued'; jobId: number; jobKind: string } | { kind: 'noop'; message: string };
+
+function pendingSeriesId(payloadJson: string): unknown {
+  try {
+    return (JSON.parse(payloadJson) as { seriesId?: unknown })?.seriesId;
+  } catch {
+    return undefined;
+  }
+}
 
 export async function dispatchReadarrCommand(
   name: string,
@@ -28,8 +35,14 @@ export async function dispatchReadarrCommand(
     if (!hasAuthorId) return { kind: 'noop', message: 'no authorId' };
     const series = await getSeries(authorId);
     if (series === null) return { kind: 'noop', message: 'no matching series' };
-    const jobId = await enqueueJob('missing_search', { seriesId: authorId });
-    return { kind: 'enqueued', jobId, jobKind: 'missing_search' };
+    // A search for this one series, drained every minute (the global missing
+    // search runs on its own schedule). A search already pending is reused.
+    const jobKind = 'series_release_search';
+    const pending = (await listJobsByKind(jobKind)).find(
+      (j) => j.status === 'pending' && pendingSeriesId(j.payloadJson) === authorId,
+    );
+    const jobId = pending?.id ?? (await enqueueJob(jobKind, { seriesId: authorId }));
+    return { kind: 'enqueued', jobId, jobKind };
   }
 
   if (lc === 'rescanfolders') {

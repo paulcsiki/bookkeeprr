@@ -28,6 +28,26 @@ export const MalMangaNode = z.object({
   media_type: z.string().nullable().optional(),
   // 'YYYY' or 'YYYY-MM-DD' (or 'YYYY-MM').
   start_date: z.string().nullable().optional(),
+  // Detail-only (requested via `fields`).
+  genres: z
+    .array(z.object({ name: z.string().nullable().optional() }))
+    .nullable()
+    .optional(),
+  authors: z
+    .array(
+      z.object({
+        node: z
+          .object({
+            first_name: z.string().nullable().optional(),
+            last_name: z.string().nullable().optional(),
+          })
+          .nullable()
+          .optional(),
+        role: z.string().nullable().optional(),
+      }),
+    )
+    .nullable()
+    .optional(),
 });
 
 export type MalMangaNodeT = z.infer<typeof MalMangaNode>;
@@ -84,6 +104,9 @@ export type MalMangaHit = {
 
 export type MalMangaDetail = MalMangaHit & {
   synopsis: string | null;
+  genres?: string[];
+  /** Raw MAL author roles (e.g. "Story & Art", "Story", "Art"). */
+  authors?: { name: string; role: string }[];
 };
 
 // ---------------------------------------------------------------------------
@@ -165,5 +188,14 @@ export function mapMalMangaDetail(node: MalMangaNodeT): MalMangaDetail {
   return {
     ...mapMalManga(node),
     synopsis: node.synopsis ?? null,
+    genres: (node.genres ?? []).map((g) => g.name?.trim() ?? '').filter((n) => n.length > 0),
+    authors: (node.authors ?? []).flatMap((a) => {
+      const name = [a.node?.first_name, a.node?.last_name]
+        .map((p) => p?.trim())
+        .filter((p): p is string => !!p)
+        .join(' ');
+      const role = a.role?.trim();
+      return name && role ? [{ name, role }] : [];
+    }),
   };
 }

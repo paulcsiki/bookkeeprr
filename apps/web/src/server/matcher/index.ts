@@ -26,6 +26,11 @@ export type MatchInput = {
    * Used only for structured warn-logging; never affects match logic.
    */
   releaseId?: number | null;
+  /**
+   * Titles of the other books in this title's book series (see
+   * `siblingBookTitles`); a release leading with a longer one is rejected.
+   */
+  siblingTitles?: string[];
 };
 
 export type MatchOpts = {
@@ -52,6 +57,9 @@ export type MatchResult =
 // (or audio+ebook combo) rather than a text file. Generous enough for large
 // illustrated PDFs; audiobooks are typically several hundred MiB to GiB.
 const TEXT_MAX_PLAUSIBLE_BYTES = 120 * 1024 * 1024;
+// An audiobook smaller than this is almost certainly a text file (an untagged
+// ebook) unless the title carries an audio format tag.
+const AUDIO_MIN_PLAUSIBLE_BYTES = 20 * 1024 * 1024;
 
 /** Map a series contentType to a broad family used for cross-type rejection. */
 function contentTypeFamily(contentType: string): 'comic' | 'prose' | 'audio' | null {
@@ -89,7 +97,7 @@ export function matchRelease(input: MatchInput, opts: MatchOpts = {}): MatchResu
     return reject({ matches: false, reason: 'rejected' });
   }
 
-  if (!titleMatches(parsed, series)) {
+  if (!titleMatches(parsed, series, { siblingTitles: input.siblingTitles })) {
     return reject({ matches: false, reason: 'title-mismatch' });
   }
 
@@ -112,6 +120,15 @@ export function matchRelease(input: MatchInput, opts: MatchOpts = {}): MatchResu
     contentTypeFamily(series.contentType) === 'prose' &&
     parsed.contentTypeHint !== 'prose' &&
     raw.sizeBytes > TEXT_MAX_PLAUSIBLE_BYTES
+  ) {
+    return reject({ matches: false, reason: 'content-type-mismatch' });
+  }
+
+  if (
+    series.contentType === 'audiobook' &&
+    parsed.contentTypeHint !== 'audio' &&
+    raw.sizeBytes > 0 &&
+    raw.sizeBytes < AUDIO_MIN_PLAUSIBLE_BYTES
   ) {
     return reject({ matches: false, reason: 'content-type-mismatch' });
   }

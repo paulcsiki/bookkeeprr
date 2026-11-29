@@ -119,9 +119,7 @@ describe('POST /api/series with LightNovelBody.novelUpdatesSlug', () => {
   });
 
   it('NU scrape failure on create is non-fatal — series still created with typed title', async () => {
-    vi.spyOn(nu, 'getSeriesBySlug').mockRejectedValue(
-      new nu.NovelUpdatesError('blocked', '403'),
-    );
+    vi.spyOn(nu, 'getSeriesBySlug').mockRejectedValue(new nu.NovelUpdatesError('blocked', '403'));
     const res = await POST(
       req({
         contentType: 'light_novel',

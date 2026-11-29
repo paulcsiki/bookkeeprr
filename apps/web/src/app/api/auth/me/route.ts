@@ -1,10 +1,18 @@
 import { NextResponse } from 'next/server';
 import { MeDeleteBody as DeleteBody } from '@/server/openapi/schemas/auth';
 import { authenticateRequest } from '@/server/auth/session-middleware';
-import { getUser, deleteUser } from '@/server/db/users';
-import { clearSessionCookie } from '@/server/auth/session-cookie';
-import { verifyPassword } from '@/server/auth/password';
+import {
+  getUser,
+  deleteUserKeepingAnAdmin,
+  isLastEnabledAdmin,
+  LAST_ADMIN_MESSAGE,
+} from '@/server/db/users';
+import { clearSessionCookie, readSessionCookie } from '@/server/auth/session-cookie';
+import { getSessionByToken } from '@/server/db/sessions';
+import { webKnownDeviceIfMissing } from '@/server/auth/known-device';
+import { confirmCurrentPassword } from '@/server/auth/sign-in-guard';
 import type { UserRow } from '@/server/db/schema';
+import { avatarUrlFor } from '@/lib/avatar-url';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,9 +28,13 @@ async function resolveUser(req: Request): Promise<UserRow | null> {
 }
 
 export async function GET(req: Request): Promise<NextResponse> {
-  const user = await resolveUser(req);
+  const result = await authenticateRequest(req as Parameters<typeof authenticateRequest>[0]);
+  const user =
+    result.kind === 'authenticated' && result.actor !== 'system'
+      ? await getUser(result.actor.userId)
+      : null;
   if (user === null || user.disabled) return NextResponse.json({ user: null });
-  return NextResponse.json({
+  const res = NextResponse.json({
     user: {
       id: user.id,
       username: user.username,
@@ -30,11 +42,20 @@ export async function GET(req: Request): Promise<NextResponse> {
       displayName: user.displayName ?? null,
       role: user.role,
       mustChangePassword: user.mustChangePassword,
-      avatarUrl: user.avatarPath != null ? `/api/auth/me/avatar/${user.id}` : null,
+      avatarUrl: avatarUrlFor(user),
       authSource: user.authSource,
       totpEnabledAt: user.totpEnabledAt ? user.totpEnabledAt.getTime() : null,
+      soleAdmin: await isLastEnabledAdmin(user),
     },
   });
+  // A browser signed in before known devices existed (or that lost the
+  // cookie) becomes one now, so a lockout cannot keep it out later.
+  if (result.kind === 'authenticated' && result.via === 'session') {
+    const token = readSessionCookie(req);
+    const session = token === null ? null : await getSessionByToken(token);
+    if (session !== null) await webKnownDeviceIfMissing(res, req, user, session);
+  }
+  return res;
 }
 
 export async function DELETE(req: Request): Promise<NextResponse> {
@@ -62,13 +83,26 @@ export async function DELETE(req: Request): Promise<NextResponse> {
     return NextResponse.json({ message: 'currentPassword required' }, { status: 400 });
   }
 
-  const ok = await verifyPassword(parsed.data.currentPassword, user.passwordHash);
-  if (!ok) {
-    return NextResponse.json({ message: 'Current password incorrect' }, { status: 401 });
-  }
+  // Throttled on the signed-in budget (see confirmCurrentPassword).
+  const refused = await confirmCurrentPassword(
+    req,
+    { ...user, passwordHash: user.passwordHash },
+    parsed.data.currentPassword,
+    'Current password incorrect',
+  );
+  if (refused !== null) return refused;
 
-  // Delete user row — sessions + FK cascade data goes with it.
-  await deleteUser(user.id);
+  // Never delete the only enabled admin: nobody could manage the server after.
+  // Checked after the password so the answer is not an unauthenticated probe,
+  // and under the same lock as the delete so two admins deleting themselves
+  // at once cannot both pass. Sessions + FK cascade data go with the row.
+  const result = await deleteUserKeepingAnAdmin(user.id);
+  if (result === 'last-admin') {
+    return NextResponse.json(
+      { message: `You can't delete your account. ${LAST_ADMIN_MESSAGE}` },
+      { status: 409 },
+    );
+  }
 
   const res = NextResponse.json({ ok: true });
   clearSessionCookie(res);

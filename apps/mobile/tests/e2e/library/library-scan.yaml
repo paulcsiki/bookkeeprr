@@ -1,8 +1,6 @@
-# M5a Library group — Library Scan flow.
-# AUTHORED ONLY (device-run optional): no emulator is wired into this checkout,
-# so this flow is committed for the Maestro suite but not yet exercised on a
-# device. Library Scan is admin-gated, so it relies on the AUTOAUTH admin
-# session from the connected onboarding flow.
+# Library group - Import from disk flow.
+# Import from disk is admin-gated, so it relies on the AUTOAUTH admin session from the connected onboarding flow. The
+# fetch mock finds three untracked items.
 appId: com.bookkeeprr.app
 env:
   EXPO_PUBLIC_MOBILE_E2E: '1'
@@ -11,9 +9,22 @@ env:
 - launchApp: { clearState: true }
 - runFlow: { file: ../onboarding/connected.yaml }
 - tapOn: { id: 'btn-go-library' }
-- tapOn: { text: 'Settings' }
+- tapOn: { id: 'tab-settings' }
 - scrollUntilVisible:
     element: { id: 'row-library-scan' }
     centerElement: true
 - tapOn: { id: 'row-library-scan' }
 - assertVisible: { id: 'screen-library-scan' }
+- assertVisible: { id: 'import-options' }
+# The scan finds three untracked items; the one with no match blocks until a
+# match is picked, and unticking a row lowers the Import count.
+- extendedWaitUntil:
+    visible: { id: 'import-row-Chainsaw Man' }
+    timeout: 15000
+- assertVisible: { id: 'import-row-Monstress (2015)' }
+- assertVisible: { id: 'import-blocked-misc scans 2' }
+- tapOn: { id: 'import-check-misc scans 2' }
+- tapOn: { id: 'import-run' }
+- extendedWaitUntil:
+    visible: '.*Imported 1 file.*'
+    timeout: 10000

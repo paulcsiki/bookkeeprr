@@ -1,0 +1,74 @@
+appId: com.bookkeeprr.app
+# Harness-only (not in the CI FLOWS lists); run with
+# --flows sheet-rotate-letter-rail. Against the fetch mock's 12 series.
+#
+#   1. Rotating with a bottom sheet (Library filters) open: screenshots right
+#      after each turn show what the sheet does (no assertion, see below).
+#   2. iOS only: with a title sort, the A-Z rail jumps to the letter under the
+#      finger. Taps land at the centre of a letter's slot in the letters column
+#      ('#', A-Z: 27 slots), so V is at 22.5/27 and B at 2.5/27 of its height.
+#      iOS folds a card's texts into one label, hence the .* around titles.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+# A rotation outlives the flow (and its retries): always end upright.
+onFlowStart:
+  - setOrientation: PORTRAIT
+onFlowComplete:
+  - setOrientation: PORTRAIT
+---
+- runFlow: { file: ../onboarding/connected.yaml }
+- tapOn: { id: 'btn-go-library' }
+- extendedWaitUntil:
+    visible: { id: 'grid-card-1' }
+    timeout: 10000
+
+# ── 1. Rotate with the filter sheet open. ──
+- tapOn: { id: 'btn-filter' }
+- extendedWaitUntil:
+    visible: { id: 'filter-sort-title:asc' }
+    timeout: 10000
+- waitForAnimationToEnd: { timeout: 3000 }
+- setOrientation: LANDSCAPE_LEFT
+- takeScreenshot: rotate-01-landscape-immediate
+- waitForAnimationToEnd: { timeout: 3000 }
+# A phone turned to landscape is wide enough for the tablet layout, which is
+# a different screen tree, so the phone screen's sheet is gone afterwards
+# (a known gap). Record it rather than assert.
+- takeScreenshot: rotate-02-landscape-settled
+- setOrientation: PORTRAIT
+- takeScreenshot: rotate-03-portrait-immediate
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: rotate-04-portrait-settled
+- runFlow:
+    when:
+      notVisible: { id: 'filter-sort-title:asc' }
+    commands:
+      - tapOn: { id: 'btn-filter' }
+      - extendedWaitUntil:
+          visible: { id: 'filter-sort-title:asc' }
+          timeout: 10000
+- tapOn: { id: 'filter-sort-title:asc' }
+- scrollUntilVisible:
+    element: { id: 'btn-filter-apply' }
+    centerElement: true
+- tapOn: { id: 'btn-filter-apply' }
+- waitForAnimationToEnd: { timeout: 3000 }
+
+# ── 2. iOS A-Z rail. ──
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible: { id: 'library-letter-rail-letters' }
+          timeout: 10000
+      - takeScreenshot: rail-01-title-sort
+      - tapOn: { id: 'library-letter-rail-letters', point: '50%,83%' }
+      - waitForAnimationToEnd: { timeout: 3000 }
+      - assertVisible: '.*Vinland Saga.*'
+      - takeScreenshot: rail-02-after-V
+      - tapOn: { id: 'library-letter-rail-letters', point: '50%,9%' }
+      - waitForAnimationToEnd: { timeout: 3000 }
+      - assertVisible: '.*Berserk.*'
+      - takeScreenshot: rail-03-after-B

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
 import * as anilist from '@/server/integrations/anilist/client';
 import * as nu from '@/server/integrations/novelupdates';
-import { enqueueJob } from '@/server/db/jobs';
+import { enqueueJob, listJobsByKind } from '@/server/db/jobs';
 import { runOnce } from '@/server/jobs/runner';
 import { metadataHydrateDescriptor } from '@/server/jobs/kinds/metadata-hydrate';
 import { listVolumesBySeries } from '@/server/db/volumes';
@@ -107,5 +107,63 @@ describe('metadata_hydrate job', () => {
     expect(series?.status).toBe('finished');
     const vols = await listVolumesBySeries(nuSeriesId);
     expect(vols).toHaveLength(0);
+  });
+  it('chains MangaDex chapter sync + volume hydrate for a MangaDex-only manga', async () => {
+    const id = await insertSeries({
+      contentType: 'manga',
+      anilistId: null,
+      mangadexId: 'md-uuid-1',
+      status: 'releasing',
+      rootPath: '/media/comics/Md Only',
+      qualityProfileId: h.qpId,
+      titleEnglish: 'Md Only',
+      granularity: 'volume',
+    });
+    const aniSpy = vi.spyOn(anilist, 'getManga');
+    await enqueueJob('metadata_hydrate', { seriesId: id });
+    await runOnce(metadataHydrateDescriptor);
+    expect(aniSpy).not.toHaveBeenCalled();
+    const sync = (await listJobsByKind('mangadex_chapter_sync')).filter(
+      (j) => (JSON.parse(j.payloadJson) as { seriesId: number }).seriesId === id,
+    );
+    const vol = (await listJobsByKind('mangadex_volume_hydrate')).filter(
+      (j) => (JSON.parse(j.payloadJson) as { seriesId: number }).seriesId === id,
+    );
+    expect(sync).toHaveLength(1);
+    expect(vol).toHaveLength(1);
+  });
+
+  it('does not chain MangaDex jobs for an AniList light novel', async () => {
+    const id = await insertSeries({
+      contentType: 'light_novel',
+      anilistId: 424242,
+      status: 'releasing',
+      rootPath: '/media/books/Overlord',
+      qualityProfileId: h.qpId,
+      titleEnglish: 'Overlord',
+      granularity: 'volume',
+    });
+    vi.spyOn(anilist, 'getManga').mockResolvedValue({
+      anilistId: 424242,
+      titleEnglish: 'Overlord',
+      titleRomaji: 'Overlord',
+      titleNative: null,
+      coverUrl: null,
+      status: 'releasing',
+      format: 'NOVEL',
+      startYear: 2010,
+      description: null,
+      totalVolumes: 2,
+      totalChapters: null,
+    });
+    await enqueueJob('metadata_hydrate', { seriesId: id });
+    await runOnce(metadataHydrateDescriptor);
+    const mine = async (kind: string) =>
+      (await listJobsByKind(kind)).filter(
+        (j) => (JSON.parse(j.payloadJson) as { seriesId: number }).seriesId === id,
+      );
+    expect(await mine('mangadex_chapter_sync')).toHaveLength(0);
+    expect(await mine('mangadex_volume_hydrate')).toHaveLength(0);
+    expect(await listVolumesBySeries(id)).toHaveLength(2);
   });
 });

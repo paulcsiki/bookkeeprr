@@ -3,6 +3,8 @@ import { requireUserId } from '@/server/auth/require-user';
 import { getUser, listUsers } from '@/server/db/users';
 import { periodFromQuery } from '@/components/dashboard/page-layout';
 import { loadDashboardData } from '@/app/(app)/dashboard/data';
+import { publicMemberName } from '@/lib/member-name';
+import { avatarUrlFor } from '@/lib/avatar-url';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,8 +43,11 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       coverUrl: f.coverUrl,
       contentType: f.contentType,
       createdAt: f.createdAt.toISOString(),
-      actorName: actor ? (actor.displayName ?? actor.username) : null,
-      actorAvatarUrl: actor?.avatarPath != null ? `/api/auth/me/avatar/${actor.id}` : null,
+      // The acting user's id (null for system/job events) so clients can
+      // label their own events "You" without comparing names.
+      actorId: actor ? actor.id : null,
+      actorName: actor ? publicMemberName(actor) : null,
+      actorAvatarUrl: actor ? avatarUrlFor(actor) : null,
     };
   });
 

@@ -10,69 +10,101 @@ import { formatEvent } from './format';
 import { sendDiscord } from './discord';
 import { sendApprise } from './apprise';
 import { sendPush } from './push';
+import { deliverWithRetry } from './delivery';
+import { updatesConfigSetting } from '@/server/db/settings/updates';
 import type { NotifyEvent } from './events';
 import { getDownload } from '@/server/db/downloads';
 import { getRelease } from '@/server/db/releases';
 import { getSeries } from '@/server/db/series';
 import { getDb } from '@/server/db/client';
-import { users } from '@/server/db/schema';
+import { userNotificationPreferences, users } from '@/server/db/schema';
 
 export type { NotifyEvent } from './events';
 
-function shouldFireForEvent(event: NotifyEvent, cfg: NotificationsConfig): boolean {
+async function shouldFireForEvent(event: NotifyEvent, cfg: NotificationsConfig): Promise<boolean> {
   if (event.kind === 'test') return true;
   if (event.kind === 'grab-success') return cfg.eventGrabSuccess;
   if (event.kind === 'import-success') return cfg.eventImportSuccess;
   if (event.kind === 'failure') return cfg.eventFailure;
-  if (event.kind === 'update-available') return cfg.eventUpdateAvailable;
+  // Settings > Updates "Announce updates on Discord and Apprise" is the single
+  // switch for this event on the webhooks; `eventUpdateAvailable` has no
+  // control in the UI and is not consulted.
+  if (event.kind === 'update-available') {
+    return (await updatesConfigSetting.get()).notifyOnIntegrations;
+  }
   return false;
 }
 
+/** The per-user push toggle that covers an event kind (null: never pushed). */
+function pushToggle(
+  kind: NotifyEvent['kind'],
+): 'pushGrabSuccess' | 'pushImportSuccess' | 'pushFailure' | 'pushUpdateAvailable' | null {
+  if (kind === 'grab-success') return 'pushGrabSuccess';
+  if (kind === 'import-success') return 'pushImportSuccess';
+  if (kind === 'failure') return 'pushFailure';
+  if (kind === 'update-available') return 'pushUpdateAvailable';
+  return null;
+}
+
 /**
- * Resolve the set of user IDs that should receive a push for the given
- * event. The notification spec doesn't yet route per-user; for now every
- * non-disabled user is considered relevant. Mobile devices are then
- * looked up per-user inside sendPush().
+ * Users whose paired phones get a push for this event: every enabled user
+ * whose own push toggle for the event is on (Account > Notifications; on by
+ * default); update-available goes to admins only. Independent of the server's Discord / Apprise event toggles.
  */
-async function getRelevantUserIds(_event: NotifyEvent): Promise<number[]> {
-  const rows = await getDb().select({ id: users.id }).from(users).where(eq(users.disabled, false));
-  return rows.map((r) => r.id);
+async function pushRecipients(event: NotifyEvent): Promise<number[]> {
+  const toggle = pushToggle(event.kind);
+  if (toggle === null) return [];
+  const rows = await getDb()
+    .select({ id: users.id, role: users.role, pref: userNotificationPreferences[toggle] })
+    .from(users)
+    .leftJoin(userNotificationPreferences, eq(userNotificationPreferences.userId, users.id))
+    .where(eq(users.disabled, false));
+  // A server update is something only an admin can act on.
+  if (event.kind === 'update-available') {
+    return rows.filter((r) => r.role === 'admin' && r.pref !== false).map((r) => r.id);
+  }
+  return rows.filter((r) => r.pref !== false).map((r) => r.id);
 }
 
 export async function notify(event: NotifyEvent): Promise<void> {
   const cfg = await notificationsSetting.get();
-  if (!shouldFireForEvent(event, cfg)) return;
-
   const formatted = formatEvent(event);
   const log = logger().child({ component: 'notify', kind: event.kind });
 
-  if (isDiscordConfigured(cfg)) {
-    try {
-      await sendDiscord(
-        {
-          webhookUrl: cfg.discordWebhookUrl!,
-          username: cfg.discordUsername,
-          avatarUrl: cfg.discordAvatarUrl,
-        },
-        formatted,
-      );
-    } catch (err) {
-      log.warn({ err: (err as Error).message }, 'discord notification failed');
-    }
-  }
-  if (isAppriseConfigured(cfg)) {
-    try {
-      await sendApprise(cfg.appriseUrl!, formatted);
-    } catch (err) {
-      log.warn({ err: (err as Error).message }, 'apprise notification failed');
-    }
-  }
+  // Discord / Apprise follow the server's event toggles; push follows each
+  // user's own toggles, so one never switches the other off.
+  if (await shouldFireForEvent(event, cfg)) await sendWebhooks(event, cfg, formatted);
   try {
-    const userIds = await getRelevantUserIds(event);
-    await sendPush(event, userIds, cfg);
+    await sendPush(event, await pushRecipients(event));
   } catch (err) {
     log.warn({ err: (err as Error).message }, 'push notification failed');
   }
+}
+
+async function sendWebhooks(
+  event: NotifyEvent,
+  cfg: Awaited<ReturnType<typeof notificationsSetting.get>>,
+  formatted: ReturnType<typeof formatEvent>,
+): Promise<void> {
+  // Each target retries on its own (see delivery.ts) and never throws; the
+  // targets run side by side so a slow one does not delay the other.
+  await Promise.all([
+    isDiscordConfigured(cfg)
+      ? deliverWithRetry('discord', event.kind, () =>
+          sendDiscord(
+            {
+              webhookUrl: cfg.discordWebhookUrl!,
+              username: cfg.discordUsername,
+              avatarUrl: cfg.discordAvatarUrl,
+            },
+            formatted,
+          ),
+        )
+      : null,
+    isAppriseConfigured(cfg)
+      ? deliverWithRetry('apprise', event.kind, () => sendApprise(cfg.appriseUrl!, formatted))
+      : null,
+  ]);
 }
 
 /**

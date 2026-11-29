@@ -1,0 +1,61 @@
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn: { id: 'btn-update-dismiss', optional: true }
+- extendedWaitUntil: { visible: { id: 'screen-library-grid' }, timeout: 30000 }
+
+# Insets: each tab root and a pushed screen, no mini player; landscape; Reader hides the bar.
+- tapOn: { id: 'tab-home' }
+- extendedWaitUntil: { visible: { id: 'screen-home' }, timeout: 10000 }
+- scrollUntilVisible: { element: { id: 'home-calendar' }, timeout: 20000 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: in-01-home-bottom
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil: { visible: { id: 'screen-library-grid' }, timeout: 10000 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: in-02-library-bottom
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil: { visible: { id: 'screen-settings' }, timeout: 10000 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- swipe: { start: '50%,80%', end: '50%,10%', duration: 200 }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: in-03-settings-bottom
+# landscape roots
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: in-04-settings-landscape
+- tapOn: { id: 'tab-library' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: in-05-library-landscape
+- tapOn: { id: 'tab-home' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: in-06-home-landscape
+- setOrientation: PORTRAIT
+- waitForAnimationToEnd: { timeout: 5000 }
+# Reader hides the bar (and shows it again on return).
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil: { visible: { id: 'screen-library-grid' }, timeout: 10000 }
+- scrollUntilVisible: { element: { id: 'grid-card-2' }, timeout: 20000 }
+- tapOn: { id: 'grid-card-2' }
+- extendedWaitUntil: { visible: { id: 'screen-series-overview' }, timeout: 15000 }
+- takeScreenshot: in-07-series-pushed
+- tapOn: { id: 'btn-volumes' }
+- scrollUntilVisible: { element: { id: 'vol-2' }, timeout: 10000, centerElement: true }
+- tapOn: { id: 'vol-2' }
+- extendedWaitUntil: { visible: { id: 'ctx-read|volume-action-read' }, timeout: 10000 }
+- tapOn: { id: 'ctx-read|volume-action-read' }
+- extendedWaitUntil: { visible: { id: 'reader-comics' }, timeout: 20000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- assertNotVisible: { id: 'tab-home' }
+- takeScreenshot: in-08-reader-no-bar

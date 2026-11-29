@@ -113,9 +113,14 @@ describe('titleMatches', () => {
       contentType: 'ebook',
     });
     expect(
-      titleMatches(parseReleaseTitle('Atomic Habits An Easy Proven Way to Build Good Habits'), series),
+      titleMatches(
+        parseReleaseTitle('Atomic Habits An Easy Proven Way to Build Good Habits'),
+        series,
+      ),
     ).toBe(false);
-    expect(titleMatches(parseReleaseTitle('Atomic Habits by Someone Else EPUB'), series)).toBe(false);
+    expect(titleMatches(parseReleaseTitle('Atomic Habits by Someone Else EPUB'), series)).toBe(
+      false,
+    );
   });
 
   it('ebook: falls back to title containment when no author is known', () => {
@@ -130,7 +135,10 @@ describe('titleMatches', () => {
       contentType: 'audiobook',
     });
     expect(
-      titleMatches(parseReleaseTitle('Atomic Habits - James Clear (Unabridged) [Audiobook]'), series),
+      titleMatches(
+        parseReleaseTitle('Atomic Habits - James Clear (Unabridged) [Audiobook]'),
+        series,
+      ),
     ).toBe(true);
   });
 
@@ -162,9 +170,9 @@ describe('titleMatches', () => {
       contentType: 'audiobook',
     });
     // Release need not also contain "lord rings" — the parenthetical is optional.
-    expect(
-      titleMatches(parseReleaseTitle('The Fellowship of the Ring (Unabridged)'), series),
-    ).toBe(true);
+    expect(titleMatches(parseReleaseTitle('The Fellowship of the Ring (Unabridged)'), series)).toBe(
+      true,
+    );
   });
 
   it('ebook: still requires the author even when the title has a parenthetical', () => {
@@ -174,9 +182,9 @@ describe('titleMatches', () => {
       contentType: 'ebook',
     });
     // ebook keeps the author gate — a release omitting the author must not match.
-    expect(
-      titleMatches(parseReleaseTitle('The Fellowship of the Ring (Unabridged)'), series),
-    ).toBe(false);
+    expect(titleMatches(parseReleaseTitle('The Fellowship of the Ring (Unabridged)'), series)).toBe(
+      false,
+    );
   });
 
   it('manga keeps strict equality (containment does not leak to manga)', () => {
@@ -187,14 +195,42 @@ describe('titleMatches', () => {
 
 function ebookSeries(over: Partial<SeriesRow>): SeriesRow {
   return {
-    id: 1, contentType: 'ebook', titleEnglish: null, titleRomaji: null, titleNative: null,
-    anilistId: null, malId: null, comicvineId: null, openlibraryId: null, isbn: null, asin: null,
-    publisher: null, startYear: null, pageCount: null, runtimeMinutes: null, author: null,
-    narrator: null, mangadexId: null, novelUpdatesSlug: null, novelUpdatesId: null,
-    googleBooksVolumeId: null, googleBooksQuery: null, status: 'finished', coverUrl: null,
-    description: null, totalVolumes: 1, totalChapters: null, rootPath: '/x', monitoring: 'all',
-    granularity: 'volume', qualityProfileId: 1, groupId: null, extraSearchTermsJson: '[]',
-    addedAt: new Date(0), updatedAt: new Date(0), ...over,
+    id: 1,
+    contentType: 'ebook',
+    titleEnglish: null,
+    titleRomaji: null,
+    titleNative: null,
+    anilistId: null,
+    malId: null,
+    comicvineId: null,
+    openlibraryId: null,
+    isbn: null,
+    asin: null,
+    publisher: null,
+    startYear: null,
+    pageCount: null,
+    runtimeMinutes: null,
+    author: null,
+    narrator: null,
+    mangadexId: null,
+    novelUpdatesSlug: null,
+    novelUpdatesId: null,
+    googleBooksVolumeId: null,
+    googleBooksQuery: null,
+    status: 'finished',
+    coverUrl: null,
+    description: null,
+    totalVolumes: 1,
+    totalChapters: null,
+    rootPath: '/x',
+    monitoring: 'all',
+    granularity: 'volume',
+    qualityProfileId: 1,
+    groupId: null,
+    extraSearchTermsJson: '[]',
+    addedAt: new Date(0),
+    updatedAt: new Date(0),
+    ...over,
   } as SeriesRow;
 }
 const m = (release: string, s: SeriesRow) => titleMatches(parseReleaseTitle(release), s);
@@ -218,8 +254,114 @@ describe('titleMatches — book prefix anchoring', () => {
     expect(m('Atomic Habits An Easy & Proven Way by James Clear EPUB', atomic)).toBe(true);
   });
   it('matches an alias via extra search terms (containment)', () => {
-    const nl = ebookSeries({ titleEnglish: 'Northern Lights', author: 'Philip Pullman',
-      extraSearchTermsJson: JSON.stringify(['The Golden Compass']) });
+    const nl = ebookSeries({
+      titleEnglish: 'Northern Lights',
+      author: 'Philip Pullman',
+      extraSearchTermsJson: JSON.stringify(['The Golden Compass']),
+    });
     expect(m('The Golden Compass by Philip Pullman EPUB', nl)).toBe(true);
+  });
+});
+
+describe('titleMatches - spelled-out unit words', () => {
+  it.each([
+    'Berserk Vol. 3',
+    'Berserk Vol.03',
+    '[Group] Berserk Volume 03 (Digital)',
+    'Berserk Volumes 1-3',
+    'Berserk Ch. 80',
+    'Berserk Chapter 80',
+    'Berserk Chapters 10-12',
+  ])('manga series "Berserk" matches %s', (title) => {
+    const series = fakeSeries({ titleEnglish: 'Berserk' });
+    expect(titleMatches(parseReleaseTitle(title), series)).toBe(true);
+  });
+
+  it('comic series matches "Batman Vol. 3 #125" and "Saga Issue 12"', () => {
+    const batman = fakeSeries({ titleEnglish: 'Batman', contentType: 'comic' });
+    expect(titleMatches(parseReleaseTitle('Batman Vol. 3 #125'), batman)).toBe(true);
+    const saga = fakeSeries({ titleEnglish: 'Saga', contentType: 'comic' });
+    expect(titleMatches(parseReleaseTitle('Saga Issue 12'), saga)).toBe(true);
+  });
+
+  it('a unit word that is part of the title (no number after it) still counts', () => {
+    const series = fakeSeries({ titleEnglish: 'Berserk' });
+    expect(titleMatches(parseReleaseTitle('Berserk Chapter Black v01'), series)).toBe(false);
+  });
+});
+
+describe('titleMatches - light novels do not require the author', () => {
+  it('matches a light novel release that carries no author', () => {
+    const s = ebookSeries({
+      contentType: 'light_novel',
+      titleEnglish: 'Overlord',
+      author: 'Kugane Maruyama',
+    });
+    expect(m('[Group] Overlord Light Novel Vol 1-14 (Yen Press)', s)).toBe(true);
+  });
+
+  it('an ebook still requires the author when known', () => {
+    const s = ebookSeries({ titleEnglish: 'Overlord', author: 'Kugane Maruyama' });
+    expect(m('Overlord Vol 1 epub', s)).toBe(false);
+  });
+});
+
+describe('titleMatches - single-book sequels', () => {
+  const dune = ebookSeries({ titleEnglish: 'Dune', author: 'Frank Herbert' });
+
+  it('rejects a longer title that merely starts with the book title', () => {
+    expect(m('Dune Messiah - Frank Herbert epub', dune)).toBe(false);
+  });
+
+  it.each([
+    'Dune - Frank Herbert epub',
+    'Dune by Frank Herbert EPUB',
+    'Frank Herbert - Dune (Retail) epub',
+    'Dune: Deluxe Edition - Frank Herbert',
+    'Dune.Frank.Herbert.epub',
+  ])('still matches %s', (title) => {
+    expect(m(title, dune)).toBe(true);
+  });
+
+  it('rejects a release that matches a longer known member of the book series', () => {
+    expect(
+      titleMatches(parseReleaseTitle('Dune: Messiah - Frank Herbert epub'), dune, {
+        siblingTitles: ['Dune Messiah', 'Children of Dune'],
+      }),
+    ).toBe(false);
+    expect(
+      titleMatches(parseReleaseTitle('Dune - Frank Herbert epub'), dune, {
+        siblingTitles: ['Dune Messiah'],
+      }),
+    ).toBe(true);
+  });
+
+  it('a light novel with an unknown volume total keeps publisher-suffixed releases', () => {
+    const ln = ebookSeries({
+      contentType: 'light_novel',
+      titleEnglish: 'Overlord',
+      author: 'Kugane Maruyama',
+      totalVolumes: null,
+    });
+    expect(m('Overlord Vol 3 Yen Press epub', ln)).toBe(true);
+  });
+
+  it.each([
+    'Dune 1965 Retail EPUB Illustrated Edition Frank Herbert',
+    'Dune.Yen.Press.Frank.Herbert.EPUB',
+    'Dune Penguin Books Frank Herbert epub',
+  ])('an ebook with an unknown total still matches %s', (title) => {
+    const e = ebookSeries({ titleEnglish: 'Dune', author: 'Frank Herbert', totalVolumes: null });
+    expect(m(title, e)).toBe(true);
+    expect(m('Dune Messiah - Frank Herbert epub', e)).toBe(false);
+  });
+
+  it('a multi-volume light novel is not held to the single-book rule', () => {
+    const ln = ebookSeries({
+      contentType: 'light_novel',
+      titleEnglish: 'Overlord',
+      totalVolumes: 14,
+    });
+    expect(m('Overlord Light Novel Vol 1-14 (Yen Press)', ln)).toBe(true);
   });
 });

@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { getDb } from '@/server/db/client';
+import { ownedChapterNumbers } from '@/server/db/chapter-ownership';
 import {
   downloads,
   releases,
@@ -68,7 +69,7 @@ export async function replayMatcher(runId: number): Promise<void> {
 
       // Recompute new score per release using snapshot weights + current profile.
       const withNewScores = candidates.map((c) => {
-        const parsed = refineForSeries(parseReleaseTitle(c.title), { granularity: s.granularity, totalVolumes: s.totalVolumes });
+        const parsed = refineForSeries(parseReleaseTitle(c.title), s);
         const raw = releaseToIndexerResult(c);
         const newScore = scoreRelease(parsed, profile, raw, weights, adultFilter);
         return { release: c, newScore };
@@ -205,12 +206,7 @@ async function loadOwnership(s: SeriesRow): Promise<{
       .where(eq(libraryFiles.seriesId, s.id));
     rows.forEach((r) => ownedVolumes.add(r.number));
   } else {
-    const rows = await getDb()
-      .select({ numberSort: chapters.numberSort })
-      .from(libraryFiles)
-      .innerJoin(chapters, eq(libraryFiles.chapterId, chapters.id))
-      .where(eq(libraryFiles.seriesId, s.id));
-    rows.forEach((r) => ownedChapters.add(r.numberSort));
+    (await ownedChapterNumbers(s)).forEach((n) => ownedChapters.add(n));
   }
   let totalKnownChapters: number[] | undefined;
   if (s.granularity === 'chapter') {

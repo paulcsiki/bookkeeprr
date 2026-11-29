@@ -111,6 +111,6 @@ test.describe('Naming settings', () => {
     await signIn(page, 'admin', 'hunter22');
     await page.goto('/settings/naming');
     await expect(page).toHaveURL(/\/settings\/naming/);
-    await expect(page.getByRole('heading', { name: /Naming Templates/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Naming', exact: true })).toBeVisible();
   });
 });

@@ -1,15 +1,11 @@
 import { getSeries } from '@/server/db/series';
 import { getOrCreateManualIndexer } from '@/server/db/indexers';
 import { upsertReleaseByGuid } from '@/server/db/releases';
-import { getDownloadByQbtHash, deleteDownload } from '@/server/db/downloads';
+import { getDownloadByClientRef, deleteDownload } from '@/server/db/downloads';
+import { getTorrentClient } from '@/server/torrent-clients';
 import { parseMagnetInfohash, parseTorrentBytes, type ParsedTorrentInfo } from '@/lib/infohash';
 import { logger } from '@/server/logger';
-import {
-  grabRelease,
-  ACTIVE_DOWNLOAD_STATUSES,
-  type GrabError,
-  type PresetTorrent,
-} from './index';
+import { grabRelease, ACTIVE_DOWNLOAD_STATUSES, type GrabError, type PresetTorrent } from './index';
 
 /**
  * Manual grab: the user supplies their own magnet link or `.torrent` file for a
@@ -23,9 +19,7 @@ import {
  * redundancy sweep spares it (null bounds = indeterminate = never cancel). The
  * importer routes content by filename, so no target metadata is needed.
  */
-export type ManualGrabInput =
-  | { magnet: string }
-  | { torrentBytes: Uint8Array; fileName?: string };
+export type ManualGrabInput = { magnet: string } | { torrentBytes: Uint8Array; fileName?: string };
 
 export type ManualGrabError =
   | { code: 'series-not-found'; message: string }
@@ -108,11 +102,14 @@ export async function manualGrab(
     return { ok: false, error: { code: 'invalid-input', message: parsed.error } };
   }
 
-  // Idempotency: `downloads.qbt_hash` is globally unique, so an info-hash with a
+  // Idempotency: `downloads.client_ref` is unique per client, so an info-hash with a
   // live (or imported) download — from a previous manual grab, an indexer grab,
   // or qbt-adopt — is a hard duplicate. A terminal leftover (failed/superseded)
   // is cleared so the retry can insert a fresh row for the same hash.
-  const dup = await getDownloadByQbtHash(parsed.infohash);
+  const activeClient = await getTorrentClient();
+  const dup = activeClient
+    ? await getDownloadByClientRef(activeClient.kind, parsed.infohash)
+    : null;
   if (dup) {
     if (ACTIVE_DOWNLOAD_STATUSES.has(dup.status)) {
       return {

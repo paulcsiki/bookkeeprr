@@ -11,6 +11,8 @@ import {
 const BASE = 'https://api.myanimelist.net/v2';
 const FIELDS =
   'id,title,alternative_titles,main_picture,synopsis,num_volumes,num_chapters,status,media_type,start_date';
+// Detail-only extras; kept off the list/search/ranking calls to keep them light.
+const DETAIL_FIELDS = `${FIELDS},genres,authors{first_name,last_name}`;
 
 // Token bucket — MAL is sensitive to bursts, so stay polite: refill one token
 // per second, burst up to 5.
@@ -153,7 +155,7 @@ export async function getMangaRankingMal(
 
 export async function getMangaMal(malId: number): Promise<MalMangaDetail | null> {
   const clientId = await requireClientId();
-  const params = new URLSearchParams({ fields: FIELDS });
+  const params = new URLSearchParams({ fields: DETAIL_FIELDS });
   const url = `${BASE}/manga/${malId}?${params.toString()}`;
 
   const raw = await fetchJson(url, clientId);

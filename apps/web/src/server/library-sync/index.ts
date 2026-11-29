@@ -33,6 +33,26 @@ export async function triggerRefresh(contentType: ContentType): Promise<void> {
   }
 }
 
+/**
+ * Ask the media servers to rescan after files of these series were placed,
+ * moved or renamed. One refresh per distinct content type; never throws.
+ */
+export async function syncAfterLibraryChange(seriesIds: number[]): Promise<void> {
+  try {
+    const { getSeries } = await import('@/server/db/series');
+    const types = new Set<ContentType>();
+    for (const id of new Set(seriesIds)) {
+      const s = await getSeries(id);
+      if (s) types.add(s.contentType);
+    }
+    for (const t of types) await triggerRefresh(t);
+  } catch (err) {
+    logger()
+      .child({ component: 'library-sync' })
+      .warn({ err: (err as Error).message }, 'syncAfterLibraryChange failed');
+  }
+}
+
 export async function safeTriggerRefresh(downloadId: number): Promise<void> {
   try {
     const { getDownload } = await import('@/server/db/downloads');

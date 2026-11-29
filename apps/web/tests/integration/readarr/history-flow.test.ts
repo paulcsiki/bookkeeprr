@@ -44,7 +44,12 @@ describe('GET /api/readarr/v1/history', () => {
       sizeBytes: 100,
       publishedAt: new Date(),
     });
-    await insertDownload({ releaseId, qbtHash: 'h1', status: 'downloading' });
+    await insertDownload({
+      releaseId,
+      client: 'qbittorrent',
+      clientRef: 'h1',
+      status: 'downloading',
+    });
 
     const r = await historyGET(new Request('http://x/api/readarr/v1/history'));
     await expectShape(ReadarrHistoryResponse, r, 'GET /api/readarr/v1/history 200 (grabbed)');
@@ -104,7 +109,12 @@ describe('GET /api/readarr/v1/history', () => {
       publishedAt: new Date(),
     });
     // insertDownload doesn't accept error; use updateDownload after.
-    const dlId = await insertDownload({ releaseId, qbtHash: 'h3', status: 'failed' });
+    const dlId = await insertDownload({
+      releaseId,
+      client: 'qbittorrent',
+      clientRef: 'h3',
+      status: 'failed',
+    });
     await updateDownload(dlId, { error: 'qbt unreachable' });
 
     const r = await historyGET(new Request('http://x/api/readarr/v1/history'));

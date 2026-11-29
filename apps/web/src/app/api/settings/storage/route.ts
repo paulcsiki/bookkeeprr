@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import { NextResponse } from 'next/server';
 import { StoragePutBody } from '@/server/openapi/schemas/settings';
 import {
@@ -7,7 +8,7 @@ import {
 } from '@/server/db/settings/library';
 import { requireAdmin } from '@/server/auth/require-admin';
 import { recordAuditEvent } from '@/server/audit/record';
-import { extractProxyIp, extractClientIp } from '@/server/auth/forward-auth/peer';
+import { extractPeerIp, extractClientIp } from '@/server/auth/forward-auth/peer';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,6 +37,16 @@ export async function PUT(req: Request): Promise<NextResponse> {
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.message }, { status: 422 });
   }
+  // A library folder override must be an absolute path (or empty for the default).
+  const relative = Object.entries(parsed.data.contentTypePaths).find(
+    ([, v]) => v.libraryRoot.length > 0 && !isAbsolute(v.libraryRoot),
+  );
+  if (relative) {
+    return NextResponse.json(
+      { error: `libraryRoot for ${relative[0]} must be an absolute path` },
+      { status: 422 },
+    );
+  }
 
   await Promise.all([
     contentTypePathsSetting.set(parsed.data.contentTypePaths),
@@ -53,7 +64,7 @@ export async function PUT(req: Request): Promise<NextResponse> {
       ...(parsed.data.imageCache ? { imageCache: parsed.data.imageCache } : {}),
     },
     context: {
-      peerIp: extractProxyIp(req),
+      peerIp: extractPeerIp(req),
       clientIp: extractClientIp(req),
       userAgent: req.headers.get('user-agent'),
     },

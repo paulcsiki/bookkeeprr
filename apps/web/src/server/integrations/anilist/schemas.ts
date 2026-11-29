@@ -31,10 +31,26 @@ export const AniListSearchEntry = z.object({
 
 export type AniListSearchEntryT = z.infer<typeof AniListSearchEntry>;
 
+export const AniListStaffName = z.object({
+  full: z.string().nullable().optional(),
+  native: z.string().nullable().optional(),
+});
+
+export const AniListStaffEdge = z.object({
+  role: z.string().nullable().optional(),
+  node: z.object({ name: AniListStaffName }).nullable().optional(),
+});
+
+export const AniListStaffConnection = z.object({
+  edges: z.array(AniListStaffEdge).nullable().optional(),
+});
+
 export const AniListMangaDetail = AniListSearchEntry.extend({
   description: z.string().nullable().optional(),
   volumes: z.number().int().nullable().optional(),
   chapters: z.number().int().nullable().optional(),
+  genres: z.array(z.string().nullable()).nullable().optional(),
+  staff: AniListStaffConnection.nullable().optional(),
 });
 
 export type AniListMangaDetailT = z.infer<typeof AniListMangaDetail>;
@@ -51,20 +67,6 @@ export const AniListMangaResponse = z.object({
   data: z.object({
     Media: AniListMangaDetail,
   }),
-});
-
-export const AniListStaffName = z.object({
-  full: z.string().nullable().optional(),
-  native: z.string().nullable().optional(),
-});
-
-export const AniListStaffEdge = z.object({
-  role: z.string().nullable().optional(),
-  node: z.object({ name: AniListStaffName }).nullable().optional(),
-});
-
-export const AniListStaffConnection = z.object({
-  edges: z.array(AniListStaffEdge).nullable().optional(),
 });
 
 export const AniListNovelSearchEntry = AniListSearchEntry.extend({
@@ -84,9 +86,7 @@ export const AniListNovelSearchResponse = z.object({
   }),
 });
 
-export const AniListNovelDetail = AniListMangaDetail.extend({
-  staff: AniListStaffConnection.nullable().optional(),
-});
+export const AniListNovelDetail = AniListMangaDetail;
 
 export type AniListNovelDetailT = z.infer<typeof AniListNovelDetail>;
 
@@ -109,11 +109,47 @@ export type SearchHit = {
   author?: string | null;
 };
 
+export type DetailStatus = 'releasing' | 'finished' | 'hiatus' | 'cancelled' | 'not_yet_released';
+
 export type MangaDetail = SearchHit & {
   description: string | null;
   totalVolumes: number | null;
   totalChapters: number | null;
+  /** Unlike `status`, keeps NOT_YET_RELEASED distinct; null when AniList omits it. */
+  detailStatus?: DetailStatus | null;
+  genres?: string[];
+  /** Raw AniList staff roles (e.g. "Story & Art", "Illustration"); normalised by the caller. */
+  staff?: { name: string; role: string }[];
 };
+
+export function mapDetailStatus(raw: AniListSearchEntryT['status']): DetailStatus | null {
+  switch (raw) {
+    case 'RELEASING':
+      return 'releasing';
+    case 'FINISHED':
+      return 'finished';
+    case 'HIATUS':
+      return 'hiatus';
+    case 'CANCELLED':
+      return 'cancelled';
+    case 'NOT_YET_RELEASED':
+      return 'not_yet_released';
+    default:
+      return null;
+  }
+}
+
+function mapStaffEdges(
+  staff: z.infer<typeof AniListStaffConnection> | null | undefined,
+): { name: string; role: string }[] {
+  const out: { name: string; role: string }[] = [];
+  for (const edge of staff?.edges ?? []) {
+    const name = edge?.node?.name?.full ?? edge?.node?.name?.native ?? null;
+    const role = edge?.role?.trim();
+    if (name && role) out.push({ name, role });
+  }
+  return out;
+}
 
 export function mapStatus(raw: AniListSearchEntryT['status']): SearchHit['status'] {
   switch (raw) {
@@ -152,6 +188,9 @@ export function mapMangaDetail(raw: AniListMangaDetailT): MangaDetail {
     description: raw.description ?? null,
     totalVolumes: raw.volumes ?? null,
     totalChapters: raw.chapters ?? null,
+    detailStatus: mapDetailStatus(raw.status),
+    genres: (raw.genres ?? []).filter((g): g is string => !!g),
+    staff: mapStaffEdges(raw.staff),
   };
 }
 

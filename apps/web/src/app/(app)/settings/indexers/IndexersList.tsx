@@ -1,12 +1,12 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Button } from '@/components/ui/button';
-import { Switch } from '@/components/ui/switch';
-import { Badge } from '@/components/ui/badge';
-import { SettingsSection } from '@/components/shell/SettingsSection';
+import { Pencil, Search, Trash2 } from 'lucide-react';
+import { ContentTypePill } from '@bookkeeprr/ui';
+import type { ContentType } from '@bookkeeprr/types';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -18,8 +18,10 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
-import { ProwlarrCard } from './ProwlarrCard';
+import { RelativeTime } from '@/components/RelativeTime';
+import { SegEnd, StatusPill, Toggle } from '@/components/settings/ui';
 import { apiFetch } from '@/lib/api-fetch';
+import { cn } from '@/lib/utils';
 
 export type IndexerView = {
   id: number;
@@ -28,10 +30,21 @@ export type IndexerView = {
   baseUrl: string;
   enabled: boolean;
   configJson: string;
+  /** Whether the kind's secret (API key, passkey, mam_id) is stored. */
+  secretStored?: boolean;
   lastRssAt: string | null;
 };
 
-type Props = { initial: IndexerView[]; prowlarrUrl: string; prowlarrHasKey: boolean };
+type Props = { initial: IndexerView[] };
+
+type Filter = 'all' | 'on' | 'off';
+
+const KIND_LABEL: Record<string, string> = {
+  nyaa: 'Nyaa',
+  filelist: 'FileList',
+  torznab: 'Torznab',
+  mam: 'MAM',
+};
 
 function pollMinutes(configJson: string): number {
   try {
@@ -45,8 +58,30 @@ function pollMinutes(configJson: string): number {
   return 15;
 }
 
-export function IndexersList({ initial, prowlarrUrl, prowlarrHasKey }: Props): React.JSX.Element {
+function parseCfg(ix: IndexerView): {
+  kind: string;
+  queryTemplate: string;
+  contentTypes: ContentType[];
+  viaProwlarr: boolean;
+} {
+  try {
+    const obj = JSON.parse(ix.configJson) as Record<string, unknown>;
+    const kind = (obj.kind as string) ?? ix.kind;
+    return {
+      kind,
+      queryTemplate: (obj.queryTemplate as string) ?? '?',
+      contentTypes: (obj.contentTypes as ContentType[]) ?? [],
+      viaProwlarr: kind === 'torznab' && typeof obj.prowlarrIndexerId === 'number',
+    };
+  } catch {
+    return { kind: ix.kind, queryTemplate: '?', contentTypes: [], viaProwlarr: false };
+  }
+}
+
+export function IndexersList({ initial }: Props): React.JSX.Element {
   const qc = useQueryClient();
+  const [filter, setFilter] = useState<Filter>('all');
+  const [q, setQ] = useState('');
   const { data } = useQuery({
     queryKey: ['indexers'],
     queryFn: async () => {
@@ -84,114 +119,154 @@ export function IndexersList({ initial, prowlarrUrl, prowlarrHasKey }: Props): R
     });
   }
 
+  const needle = q.trim().toLowerCase();
+  const shown = data
+    .filter((r) => (filter === 'all' ? true : filter === 'on' ? r.enabled : !r.enabled))
+    .filter(
+      (r) =>
+        needle === '' ||
+        r.name.toLowerCase().includes(needle) ||
+        r.baseUrl.toLowerCase().includes(needle),
+    );
+  const onCount = data.filter((r) => r.enabled).length;
+
   return (
-    <div className="space-y-7">
-      <ProwlarrCard initialUrl={prowlarrUrl} hasKey={prowlarrHasKey} />
-
-      <SettingsSection
-        name="Indexers"
-        description="Torznab/Newznab sources bookkeeprr polls for releases. Add, enable, and configure each indexer's query template and content types."
-      >
-        <div className="space-y-4">
-          <div className="flex justify-end">
-            <Button asChild>
-              <Link href="/settings/indexers/new">Add indexer</Link>
-            </Button>
-          </div>
-
-          {data.length === 0 ? (
-            <p className="text-muted-foreground text-sm">No indexers configured.</p>
-          ) : (
-            <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
-              {data.map((ix) => {
-                const cfg = (() => {
-                  try {
-                    const obj = JSON.parse(ix.configJson) as Record<string, unknown>;
-                    return {
-                      kind: (obj.kind as string) ?? ix.kind,
-                      queryTemplate: (obj.queryTemplate as string) ?? '?',
-                      contentTypes: (obj.contentTypes as string[]) ?? [],
-                      viaProwlarr:
-                        ((obj.kind as string) ?? ix.kind) === 'torznab' &&
-                        typeof obj.prowlarrIndexerId === 'number',
-                    };
-                  } catch {
-                    return {
-                      kind: ix.kind,
-                      queryTemplate: '?',
-                      contentTypes: [],
-                      viaProwlarr: false,
-                    };
-                  }
-                })();
-                return (
-                  <div
-                    key={ix.id}
-                    className="flex items-center justify-between gap-4 px-4 py-3.5"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate font-medium">{ix.name}</span>
-                        {cfg.viaProwlarr && (
-                          <Badge variant="outline" className="text-muted-foreground">
-                            via Prowlarr
-                          </Badge>
-                        )}
-                      </div>
-                      <div className="truncate text-sm text-muted-foreground">
-                        {ix.baseUrl} · template: <code className="font-mono">{cfg.queryTemplate}</code>
-                        {cfg.contentTypes.length > 0 && (
-                          <> · types: {cfg.contentTypes.join(', ')}</>
-                        )}
-                        {' · '}Poll every {pollMinutes(ix.configJson)} min
-                      </div>
-                      <div className="text-xs text-muted-foreground">
-                        Last polled: {ix.lastRssAt ? new Date(ix.lastRssAt).toLocaleString() : '—'}
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-3">
-                      {ix.enabled ? (
-                        <Badge>Enabled</Badge>
-                      ) : (
-                        <Badge variant="outline">Disabled</Badge>
-                      )}
-                      <Switch
-                        checked={ix.enabled}
-                        onCheckedChange={(v) => toggleMutation.mutate({ id: ix.id, enabled: v })}
-                      />
-                      <Button variant="outline" asChild>
-                        <Link href={`/settings/indexers/${ix.id}`}>Edit</Link>
-                      </Button>
-                      <AlertDialog>
-                        <AlertDialogTrigger asChild>
-                          <Button variant="destructive" size="sm">
-                            Delete
-                          </Button>
-                        </AlertDialogTrigger>
-                        <AlertDialogContent>
-                          <AlertDialogHeader>
-                            <AlertDialogTitle>Delete indexer?</AlertDialogTitle>
-                            <AlertDialogDescription>
-                              Delete the &quot;{ix.name}&quot; indexer? This also removes its
-                              releases. This cannot be undone.
-                            </AlertDialogDescription>
-                          </AlertDialogHeader>
-                          <AlertDialogFooter>
-                            <AlertDialogCancel>Cancel</AlertDialogCancel>
-                            <AlertDialogAction onClick={() => handleDelete(ix.id)}>
-                              Delete
-                            </AlertDialogAction>
-                          </AlertDialogFooter>
-                        </AlertDialogContent>
-                      </AlertDialog>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+    <section className="overflow-hidden rounded-2xl border border-border bg-card">
+      <header className="flex flex-wrap items-center gap-3 border-b border-border px-5 py-3.5">
+        <h2 className="text-[15.5px] font-semibold text-foreground">
+          Indexers{' '}
+          <span className="font-mono text-[13px] font-normal text-muted-foreground">
+            {onCount} of {data.length} on
+          </span>
+        </h2>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <label className="flex h-9 w-[220px] max-w-full items-center gap-2 rounded-lg border border-input bg-sunken px-2.5 focus-within:border-primary">
+            <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Filter indexers"
+              aria-label="Filter indexers"
+              className="w-full min-w-0 bg-transparent text-[13.5px] text-foreground outline-none placeholder:text-muted-foreground/60"
+            />
+          </label>
+          <SegEnd<Filter>
+            label="Show"
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { v: 'all', l: 'All' },
+              { v: 'on', l: 'Enabled' },
+              { v: 'off', l: 'Disabled' },
+            ]}
+          />
         </div>
-      </SettingsSection>
-    </div>
+      </header>
+      <ul>
+        {data.length === 0 ? (
+          <li className="p-10 text-center text-[14px] text-muted-foreground">
+            No indexers configured. Add one, or sync them from Prowlarr.
+          </li>
+        ) : shown.length === 0 ? (
+          <li className="p-10 text-center text-[14px] text-muted-foreground">No indexers match.</li>
+        ) : null}
+        {shown.map((ix) => {
+          const cfg = parseCfg(ix);
+          return (
+            <li
+              key={ix.id}
+              className={cn(
+                'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 border-t border-border px-5 py-3.5 first:border-t-0 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1.1fr)_170px_auto]',
+                !ix.enabled && 'opacity-60',
+              )}
+            >
+              <div className="min-w-0">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span
+                    className={cn(
+                      'size-2 shrink-0 rounded-full',
+                      ix.enabled ? 'bg-ok' : 'bg-muted-foreground',
+                    )}
+                    aria-hidden
+                  />
+                  <span className="truncate text-[14.5px] font-semibold text-foreground">
+                    {ix.name}
+                  </span>
+                  {cfg.viaProwlarr ? (
+                    <StatusPill tone="muted">via Prowlarr</StatusPill>
+                  ) : (
+                    <StatusPill tone="primary">{KIND_LABEL[cfg.kind] ?? cfg.kind}</StatusPill>
+                  )}
+                </div>
+                <div className="mt-0.5 truncate pl-4 font-mono text-[12px] text-muted-foreground">
+                  {ix.baseUrl}
+                </div>
+                <div className="mt-0.5 truncate pl-4 text-[12px] text-muted-foreground">
+                  Template <code className="font-mono text-foreground">{cfg.queryTemplate}</code>
+                </div>
+              </div>
+              <div className="hidden min-w-0 lg:block">
+                {cfg.contentTypes.length > 0 ? (
+                  <span className="flex flex-wrap gap-1">
+                    {cfg.contentTypes.map((t) => (
+                      <ContentTypePill key={t} type={t} />
+                    ))}
+                  </span>
+                ) : (
+                  <span className="text-[12.5px] text-muted-foreground">No content types</span>
+                )}
+              </div>
+              <div className="hidden font-mono text-[12px] text-muted-foreground lg:block">
+                <div>
+                  Polled {ix.lastRssAt ? <RelativeTime date={ix.lastRssAt} /> : <span>never</span>}
+                </div>
+                <div>every {pollMinutes(ix.configJson)} min</div>
+              </div>
+              <div className="flex items-center gap-1">
+                <Toggle
+                  label={`Enable ${ix.name}`}
+                  on={ix.enabled}
+                  disabled={toggleMutation.isPending}
+                  onChange={(v) => toggleMutation.mutate({ id: ix.id, enabled: v })}
+                />
+                <Link
+                  href={`/settings/indexers/${ix.id}`}
+                  aria-label={`Edit ${ix.name}`}
+                  className="ml-2 grid size-9 place-items-center rounded-lg text-muted-foreground hover:bg-hover hover:text-foreground"
+                >
+                  <Pencil className="size-4" aria-hidden />
+                </Link>
+                <AlertDialog>
+                  <AlertDialogTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={`Delete ${ix.name}`}
+                      className="grid size-9 place-items-center rounded-lg text-muted-foreground hover:bg-hover hover:text-err"
+                    >
+                      <Trash2 className="size-4" aria-hidden />
+                    </button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Delete indexer?</AlertDialogTitle>
+                      <AlertDialogDescription>
+                        Delete the &quot;{ix.name}&quot; indexer? This also removes its releases.
+                        This cannot be undone.
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>Cancel</AlertDialogCancel>
+                      <AlertDialogAction onClick={() => handleDelete(ix.id)}>
+                        Delete
+                      </AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

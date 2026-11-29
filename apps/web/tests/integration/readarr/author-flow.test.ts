@@ -13,10 +13,12 @@ import { GET as listGET, POST as listPOST } from '@/app/api/readarr/v1/author/ro
 import { GET as byIdGET } from '@/app/api/readarr/v1/author/[id]/route';
 import { GET as lookupGET } from '@/app/api/readarr/v1/author/lookup/route';
 import { __setFederatedDepsForTests, __resetFederatedForTests } from '@/server/search/federated';
+import { SYSTEM_HEADERS, setReadarrSystemKey } from './system-key';
 
 let h: SeedHandle;
 beforeEach(async () => {
   h = await seedDb({ skipDefaultSeries: true });
+  await setReadarrSystemKey();
 });
 afterEach(() => {
   h.cleanup();
@@ -124,7 +126,7 @@ describe('Readarr v1 author flow', () => {
     const r = await listPOST(
       new Request('http://x', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: JSON.stringify(body),
       }),
     );
@@ -138,7 +140,7 @@ describe('Readarr v1 author flow', () => {
     const r = await listPOST(
       new Request('http://x', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: JSON.stringify({
           foreignAuthorId: 'X',
           metadataProfileId: 99,
@@ -215,7 +217,7 @@ describe('Readarr v1 author flow', () => {
     const r = await listPOST(
       new Request('http://x', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: JSON.stringify(body),
       }),
     );
@@ -236,7 +238,7 @@ describe('Readarr v1 author flow', () => {
     const r = await listPOST(
       new Request('http://x', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: JSON.stringify(body),
       }),
     );

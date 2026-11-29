@@ -12,6 +12,7 @@ import {
   type MonFacet,
   type ReadFacet,
 } from '@/components/library/LibraryFilterMenu';
+import { StatusLegend } from './StatusLegend';
 import type { ContentType } from '@bookkeeprr/types';
 
 type Props = {
@@ -105,7 +106,12 @@ export function LibraryControlBar({
               aria-pressed={view === 'grid'}
               aria-label="Grid view"
             >
-              <LayoutGrid width={13} height={13} strokeWidth={1.6} style={{ marginRight: 6, verticalAlign: -2 }} />
+              <LayoutGrid
+                width={13}
+                height={13}
+                strokeWidth={1.6}
+                style={{ marginRight: 6, verticalAlign: -2 }}
+              />
               Grid
             </button>
             <button
@@ -115,7 +121,12 @@ export function LibraryControlBar({
               aria-pressed={view === 'list'}
               aria-label="List view"
             >
-              <List width={13} height={13} strokeWidth={1.6} style={{ marginRight: 6, verticalAlign: -2 }} />
+              <List
+                width={13}
+                height={13}
+                strokeWidth={1.6}
+                style={{ marginRight: 6, verticalAlign: -2 }}
+              />
               List
             </button>
           </div>
@@ -126,12 +137,9 @@ export function LibraryControlBar({
 
       {/* Row 2 — ContentTypeFilter (left) + funnel filter & sort (right) */}
       <div className="row" style={{ marginBottom: 18, gap: 12, flexWrap: 'wrap' }}>
-        <ContentTypeFilter
-          counts={counts}
-          selected={typeFilter}
-          onSelect={onTypeFilterChange}
-        />
+        <ContentTypeFilter counts={counts} selected={typeFilter} onSelect={onTypeFilterChange} />
         <div className="lib-filters" style={{ marginLeft: 'auto' }}>
+          {view === 'grid' && <StatusLegend />}
           {newGroupSlot}
           <LibraryFilterMenu
             facets={facets}

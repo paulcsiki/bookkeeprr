@@ -1,13 +1,8 @@
 import { useState } from 'react';
-import { View, Text, ScrollView, Pressable } from 'react-native';
-import { ArrowLeft } from 'lucide-react-native';
+import { Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { ScreenContainer } from '@/components/ScreenContainer';
-import { FormField } from '@/components/FormField';
-import { Toggle } from '@/components/Toggle';
-import { Button } from '@/components/Button';
-import { InlineAlert } from '@/components/InlineAlert';
+import { Banner, Button, Card, Lead, Screen, SwitchRow } from '@/components/kit';
 import { useTokens } from '@/theme/ThemeProvider';
 import { text } from '@/theme/typography';
 import { useCloudConnect, useCloudTerms, useCloudSettings } from '@/api/hooks';
@@ -58,44 +53,32 @@ export default function CloudConnect() {
   }
 
   return (
-    <ScreenContainer testID="screen-cloud-connect">
-      <View
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          paddingTop: 16,
-          paddingBottom: 12,
-          gap: 10,
-        }}
-      >
-        <Pressable testID="btn-back-cloud-connect" onPress={() => nav.goBack()} hitSlop={8}>
-          <ArrowLeft size={22} color={t.text} strokeWidth={1.75} />
-        </Pressable>
-        <Text style={[text.displayMd, { flex: 1, color: t.text }]}>Connect to Cloud</Text>
-      </View>
-
-      <ScrollView
-        contentContainerStyle={{ paddingHorizontal: 4, paddingTop: 6, paddingBottom: 48, gap: 14 }}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Text style={[text.bodySm, { color: t.textMuted, lineHeight: 19 }]}>
-          Connecting registers this installation and provisions a tenant ID. Push notifications and
-          remote device features will be enabled.
-        </Text>
+    <Screen
+      testID="screen-cloud-connect"
+      title="Connect to cloud"
+      back={{ label: 'Cloud connection', onPress: () => nav.goBack() }}
+    >
+      <Lead>
+        Connecting registers this installation and provisions a tenant ID. Push notifications and
+        remote device features will be enabled.
+      </Lead>
+      <View style={{ marginTop: 16, gap: 16 }}>
         {cloudBaseUrl ? (
           <Text style={[text.mono, { color: t.textMuted }]}>{cloudBaseUrl}</Text>
         ) : settingsQuery.isLoading && !settingsQuery.isError ? (
           <Text style={[text.bodySm, { color: t.textMuted }]}>Loading…</Text>
         ) : null}
 
-        {err ? <InlineAlert tone="err" body={err} testID="cloud-connect-error" /> : null}
+        {err ? (
+          <Banner tone="err" testID="cloud-connect-error">
+            {err}
+          </Banner>
+        ) : null}
 
         {termsQuery.isError ? (
-          <InlineAlert
-            tone="err"
-            body="Could not fetch the current terms from cloud. Try again later."
-            testID="cloud-terms-error"
-          />
+          <Banner tone="err" testID="cloud-terms-error">
+            Could not fetch the current terms from cloud. Try again later.
+          </Banner>
         ) : null}
 
         {!terms && !termsQuery.isError ? (
@@ -105,23 +88,26 @@ export default function CloudConnect() {
         ) : null}
 
         {terms ? (
-          <>
-            <FormField
+          <Card title="Terms">
+            <SwitchRow
+              testID="cloud-accept-eula"
               label={`I accept the EULA (v${terms.eulaVersion})`}
-              trailing={<Toggle testID="cloud-accept-eula" on={eulaOk} onChange={setEulaOk} />}
+              on={eulaOk}
+              onChange={setEulaOk}
             />
-            <FormField
+            <SwitchRow
+              testID="cloud-accept-privacy"
               label={`I accept the Privacy Policy (v${terms.privacyVersion})`}
-              trailing={
-                <Toggle testID="cloud-accept-privacy" on={privacyOk} onChange={setPrivacyOk} />
-              }
+              on={privacyOk}
+              onChange={setPrivacyOk}
             />
-          </>
+          </Card>
         ) : null}
 
         <Button
           testID="cloud-connect-submit"
           label={connect.isPending ? 'Connecting…' : 'Connect'}
+          size="lg"
           onPress={gate(submit)}
           disabled={!ready || connect.isPending || disabledProps.disabled}
         />
@@ -131,7 +117,7 @@ export default function CloudConnect() {
           variant="ghost"
           onPress={() => nav.goBack()}
         />
-      </ScrollView>
-    </ScreenContainer>
+      </View>
+    </Screen>
   );
 }

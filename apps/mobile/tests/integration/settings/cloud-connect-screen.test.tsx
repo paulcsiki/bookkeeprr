@@ -128,9 +128,9 @@ beforeEach(() => {
 it('accepts both toggles, POSTs the version fields, and pops back on success', async () => {
   let connectBody: { acceptedEulaVersion: string; acceptedPrivacyVersion: string } | null = null;
   server.use(
-    adminMe(),
-    cloudTerms(),
-    cloudConfig(disconnectedConfig),
+    await adminMe(),
+    await cloudTerms(),
+    await cloudConfig(disconnectedConfig),
     http.post('https://srv/api/settings/cloud/connect', async ({ request }) => {
       connectBody = (await request.json()) as {
         acceptedEulaVersion: string;
@@ -141,7 +141,7 @@ it('accepts both toggles, POSTs the version fields, and pops back on success', a
   );
 
   await act(async () => {
-    renderTree(<CloudConnect />);
+    await renderTree(<CloudConnect />);
   });
 
   await waitFor(() => expect(screen.getByTestId('screen-cloud-connect')).toBeTruthy());
@@ -154,18 +154,18 @@ it('accepts both toggles, POSTs the version fields, and pops back on success', a
   expect(submitDisabled()).toBe(true);
 
   await act(async () => {
-    fireEvent.press(screen.getByTestId('cloud-accept-eula'));
+    await fireEvent.press(screen.getByTestId('cloud-accept-eula'));
   });
   // Still gated with only one toggle.
   expect(submitDisabled()).toBe(true);
 
   await act(async () => {
-    fireEvent.press(screen.getByTestId('cloud-accept-privacy'));
+    await fireEvent.press(screen.getByTestId('cloud-accept-privacy'));
   });
   expect(submitDisabled()).toBe(false);
 
   await act(async () => {
-    fireEvent.press(screen.getByTestId('cloud-connect-submit'));
+    await fireEvent.press(screen.getByTestId('cloud-connect-submit'));
   });
 
   await waitFor(() => expect(connectBody).not.toBeNull());
@@ -176,9 +176,9 @@ it('accepts both toggles, POSTs the version fields, and pops back on success', a
 it('does not POST while either toggle is unticked (submit disabled)', async () => {
   let posted = false;
   server.use(
-    adminMe(),
-    cloudTerms(),
-    cloudConfig(disconnectedConfig),
+    await adminMe(),
+    await cloudTerms(),
+    await cloudConfig(disconnectedConfig),
     http.post('https://srv/api/settings/cloud/connect', () => {
       posted = true;
       return HttpResponse.json({ config: connectedConfig });
@@ -186,20 +186,20 @@ it('does not POST while either toggle is unticked (submit disabled)', async () =
   );
 
   await act(async () => {
-    renderTree(<CloudConnect />);
+    await renderTree(<CloudConnect />);
   });
 
   await waitFor(() => expect(screen.getByTestId('cloud-accept-eula')).toBeTruthy());
 
   // Accept only one of the two toggles.
   await act(async () => {
-    fireEvent.press(screen.getByTestId('cloud-accept-eula'));
+    await fireEvent.press(screen.getByTestId('cloud-accept-eula'));
   });
 
   // Submit is still disabled and a press is a no-op.
   expect(submitDisabled()).toBe(true);
   await act(async () => {
-    fireEvent.press(screen.getByTestId('cloud-connect-submit'));
+    await fireEvent.press(screen.getByTestId('cloud-connect-submit'));
   });
 
   expect(posted).toBe(false);
@@ -208,27 +208,27 @@ it('does not POST while either toggle is unticked (submit disabled)', async () =
 
 it('surfaces a server connect error inline and does not pop back', async () => {
   server.use(
-    adminMe(),
-    cloudTerms(),
-    cloudConfig(disconnectedConfig),
+    await adminMe(),
+    await cloudTerms(),
+    await cloudConfig(disconnectedConfig),
     http.post('https://srv/api/settings/cloud/connect', () =>
       HttpResponse.json({ message: 'Cloud registration failed: boom' }, { status: 502 }),
     ),
   );
 
   await act(async () => {
-    renderTree(<CloudConnect />);
+    await renderTree(<CloudConnect />);
   });
 
   await waitFor(() => expect(screen.getByTestId('cloud-accept-eula')).toBeTruthy());
   await act(async () => {
-    fireEvent.press(screen.getByTestId('cloud-accept-eula'));
+    await fireEvent.press(screen.getByTestId('cloud-accept-eula'));
   });
   await act(async () => {
-    fireEvent.press(screen.getByTestId('cloud-accept-privacy'));
+    await fireEvent.press(screen.getByTestId('cloud-accept-privacy'));
   });
   await act(async () => {
-    fireEvent.press(screen.getByTestId('cloud-connect-submit'));
+    await fireEvent.press(screen.getByTestId('cloud-connect-submit'));
   });
 
   await waitFor(() => expect(screen.getByTestId('cloud-connect-error')).toBeTruthy());
@@ -238,15 +238,15 @@ it('surfaces a server connect error inline and does not pop back', async () => {
 
 it('shows a terms-fetch error inline when the terms endpoint fails', async () => {
   server.use(
-    adminMe(),
-    cloudConfig(disconnectedConfig),
+    await adminMe(),
+    await cloudConfig(disconnectedConfig),
     http.get('https://srv/api/settings/cloud/terms', () =>
       HttpResponse.json({ message: 'down' }, { status: 503 }),
     ),
   );
 
   await act(async () => {
-    renderTree(<CloudConnect />);
+    await renderTree(<CloudConnect />);
   });
 
   await waitFor(() => expect(screen.getByTestId('cloud-terms-error')).toBeTruthy());
@@ -258,9 +258,9 @@ it('shows a terms-fetch error inline when the terms endpoint fails', async () =>
 it('Cancel pops back without connecting', async () => {
   let posted = false;
   server.use(
-    adminMe(),
-    cloudTerms(),
-    cloudConfig(disconnectedConfig),
+    await adminMe(),
+    await cloudTerms(),
+    await cloudConfig(disconnectedConfig),
     http.post('https://srv/api/settings/cloud/connect', () => {
       posted = true;
       return HttpResponse.json({ config: connectedConfig });
@@ -268,12 +268,12 @@ it('Cancel pops back without connecting', async () => {
   );
 
   await act(async () => {
-    renderTree(<CloudConnect />);
+    await renderTree(<CloudConnect />);
   });
 
   await waitFor(() => expect(screen.getByTestId('cloud-connect-cancel')).toBeTruthy());
   await act(async () => {
-    fireEvent.press(screen.getByTestId('cloud-connect-cancel'));
+    await fireEvent.press(screen.getByTestId('cloud-connect-cancel'));
   });
 
   expect(mockGoBack).toHaveBeenCalled();
@@ -284,12 +284,12 @@ it('the Connect button on the disconnected Cloud screen navigates to CloudConnec
   server.use(adminMe(), cloudConfig(disconnectedConfig));
 
   await act(async () => {
-    renderTree(<Cloud />);
+    await renderTree(<Cloud />);
   });
 
   await waitFor(() => expect(screen.getByTestId('cloud-connect')).toBeTruthy());
   await act(async () => {
-    fireEvent.press(screen.getByTestId('cloud-connect'));
+    await fireEvent.press(screen.getByTestId('cloud-connect'));
   });
 
   expect(mockNavigate).toHaveBeenCalledWith('CloudConnect');

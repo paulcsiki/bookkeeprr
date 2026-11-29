@@ -21,7 +21,12 @@ export function ViewToggle({ value, onChange }: Props): React.JSX.Element {
         aria-pressed={value === 'grid'}
         aria-label="Grid view"
       >
-        <LayoutGrid width={13} height={13} strokeWidth={1.6} style={{ marginRight: 6, verticalAlign: -2 }} />
+        <LayoutGrid
+          width={13}
+          height={13}
+          strokeWidth={1.6}
+          style={{ marginRight: 6, verticalAlign: -2 }}
+        />
         Grid
       </button>
       <button
@@ -31,7 +36,12 @@ export function ViewToggle({ value, onChange }: Props): React.JSX.Element {
         aria-pressed={value === 'list'}
         aria-label="List view"
       >
-        <List width={13} height={13} strokeWidth={1.6} style={{ marginRight: 6, verticalAlign: -2 }} />
+        <List
+          width={13}
+          height={13}
+          strokeWidth={1.6}
+          style={{ marginRight: 6, verticalAlign: -2 }}
+        />
         List
       </button>
     </div>

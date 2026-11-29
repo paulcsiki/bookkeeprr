@@ -2,13 +2,15 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Card } from '@/components/ui/card';
+import { Repeat2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { VirtualList } from '@/components/ui/virtual-list';
+import { CardBody, Row as SettingRow, SettingsCard, StatusPill } from '@/components/settings/ui';
 import { apiFetch } from '@/lib/api-fetch';
 import { toast } from 'sonner';
+import { replayStatusTone } from '../status';
 
 function formatJson(raw: string): string {
   try {
@@ -62,20 +64,26 @@ export function ReplayDetail({
   const [rows, setRows] = useState<Row[]>([]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [adopting, setAdopting] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   async function load(kind: 'flipped' | 'rescored'): Promise<void> {
     setRows([]);
     setSelected(new Set());
-    const r = await apiFetch(
-      `/api/settings/matcher/replays/${runId}?kind=${kind}&page=0&pageSize=200`,
-    );
-    if (!r.ok) {
-      toast.error(`Load failed: ${r.status}`);
-      return;
+    setLoading(true);
+    try {
+      const r = await apiFetch(
+        `/api/settings/matcher/replays/${runId}?kind=${kind}&page=0&pageSize=200`,
+      );
+      if (!r.ok) {
+        toast.error(`Load failed: ${r.status}`);
+        return;
+      }
+      const body = (await r.json()) as { rows: Row[] };
+      setRows(body.rows);
+      setSelected(new Set());
+    } finally {
+      setLoading(false);
     }
-    const body = (await r.json()) as { rows: Row[] };
-    setRows(body.rows);
-    setSelected(new Set());
   }
 
   useEffect(() => {
@@ -117,53 +125,69 @@ export function ReplayDetail({
   }
 
   return (
-    <div className="space-y-4">
-      <Card className="p-4 space-y-1">
-        <div className="text-sm">
-          <span className="font-mono">{initialRun.status}</span> —{' '}
-          {initialRun.windowDays === null ? 'all retained' : `last ${initialRun.windowDays}d`} —{' '}
-          {initialRun.releasesTotal} evaluated
-        </div>
-        <div className="text-xs text-muted-foreground">
-          Triggered {new Date(initialRun.triggeredAt).toLocaleString()}
-          {initialRun.completedAt
-            ? `, completed ${new Date(initialRun.completedAt).toLocaleString()}`
-            : ''}
-        </div>
-        {initialRun.seriesId !== null ? (
-          <div className="text-xs text-muted-foreground">
-            Scope:{' '}
-            <Link
-              href={`/library/${initialRun.seriesId}`}
-              className="underline hover:text-foreground"
-            >
-              {initialRun.seriesTitle ?? `Series #${initialRun.seriesId}`}
-            </Link>
+    <div className="flex flex-col gap-5">
+      <SettingsCard
+        title="Run summary"
+        icon={Repeat2}
+        right={
+          <StatusPill tone={replayStatusTone(initialRun.status)}>{initialRun.status}</StatusPill>
+        }
+      >
+        <SettingRow label="Window">
+          <div className="text-[13.5px] md:text-right">
+            {initialRun.windowDays === null ? 'All retained' : `Last ${initialRun.windowDays} days`}{' '}
+            · <span className="font-mono">{initialRun.releasesTotal}</span> evaluated
           </div>
+        </SettingRow>
+        <SettingRow label="Triggered">
+          <div className="font-mono text-[13px] md:text-right">
+            {new Date(initialRun.triggeredAt).toLocaleString()}
+          </div>
+        </SettingRow>
+        {initialRun.completedAt ? (
+          <SettingRow label="Completed">
+            <div className="font-mono text-[13px] md:text-right">
+              {new Date(initialRun.completedAt).toLocaleString()}
+            </div>
+          </SettingRow>
+        ) : null}
+        {initialRun.seriesId !== null ? (
+          <SettingRow label="Scope">
+            <div className="text-[13.5px] md:text-right">
+              <Link
+                href={`/library/${initialRun.seriesId}`}
+                className="underline underline-offset-2 hover:text-foreground"
+              >
+                {initialRun.seriesTitle ?? `Series #${initialRun.seriesId}`}
+              </Link>
+            </div>
+          </SettingRow>
         ) : null}
         {initialRun.errorMessage ? (
-          <div className="text-xs text-destructive">Error: {initialRun.errorMessage}</div>
+          <CardBody className="text-[13px] text-err">Error: {initialRun.errorMessage}</CardBody>
         ) : null}
-        <details className="text-xs text-muted-foreground">
-          <summary className="cursor-pointer hover:text-foreground">
-            Snapshot weights & filter
-          </summary>
-          <div className="mt-2 space-y-2">
-            <div>
-              <div className="text-muted-foreground">Weights</div>
-              <pre className="font-mono text-xs whitespace-pre-wrap break-all rounded border border-border bg-muted/30 p-2">
-                {formatJson(initialRun.weightsSnapshotJson)}
-              </pre>
+        <CardBody>
+          <details className="text-[13px] text-muted-foreground">
+            <summary className="cursor-pointer hover:text-foreground">
+              Snapshot weights and filter
+            </summary>
+            <div className="mt-3 grid gap-3 md:grid-cols-2">
+              <div>
+                <div className="mb-1 text-[12px]">Weights</div>
+                <pre className="whitespace-pre-wrap break-all rounded-lg border border-border bg-sunken p-3 font-mono text-[12px] text-foreground">
+                  {formatJson(initialRun.weightsSnapshotJson)}
+                </pre>
+              </div>
+              <div>
+                <div className="mb-1 text-[12px]">Adult filter</div>
+                <pre className="whitespace-pre-wrap break-all rounded-lg border border-border bg-sunken p-3 font-mono text-[12px] text-foreground">
+                  {formatJson(initialRun.adultFilterSnapshotJson)}
+                </pre>
+              </div>
             </div>
-            <div>
-              <div className="text-muted-foreground">Adult filter</div>
-              <pre className="font-mono text-xs whitespace-pre-wrap break-all rounded border border-border bg-muted/30 p-2">
-                {formatJson(initialRun.adultFilterSnapshotJson)}
-              </pre>
-            </div>
-          </div>
-        </details>
-      </Card>
+          </details>
+        </CardBody>
+      </SettingsCard>
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as 'flipped' | 'rescored')}>
         <TabsList>
@@ -172,37 +196,48 @@ export function ReplayDetail({
         </TabsList>
 
         <TabsContent value="flipped" className="space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="text-sm text-muted-foreground">
-              {selected.size} selected of {rows.length}
+          <div className="flex items-center justify-between gap-3">
+            <div className="text-[13px] text-muted-foreground">
+              <span className="font-mono">{selected.size}</span> selected of{' '}
+              <span className="font-mono">{rows.length}</span>
             </div>
-            <Button onClick={adopt} disabled={selected.size === 0 || adopting}>
+            <Button size="sm" onClick={adopt} disabled={selected.size === 0 || adopting}>
               Grab {selected.size > 0 ? selected.size : ''} selected
             </Button>
           </div>
-          <Card className="p-0 overflow-hidden">
+          <div className="overflow-hidden rounded-2xl border border-border bg-card">
             <VirtualList
               items={rows}
-              estimateSize={() => 52}
+              estimateSize={() => 56}
               keyExtractor={(r) => r.id}
               className="max-h-[60vh]"
               renderItem={(r) => (
                 <RowItem row={r} selected={selected.has(r.id)} onToggle={() => toggle(r.id)} />
               )}
             />
-          </Card>
+            {!loading && rows.length === 0 && (
+              <CardBody className="text-[13px] text-muted-foreground">
+                No flipped decisions.
+              </CardBody>
+            )}
+          </div>
         </TabsContent>
 
         <TabsContent value="rescored">
-          <Card className="p-0 overflow-hidden">
+          <div className="overflow-hidden rounded-2xl border border-border bg-card">
             <VirtualList
               items={rows}
-              estimateSize={() => 52}
+              estimateSize={() => 56}
               keyExtractor={(r) => r.id}
               className="max-h-[60vh]"
               renderItem={(r) => <RowItem row={r} selected={false} onToggle={null} />}
             />
-          </Card>
+            {!loading && rows.length === 0 && (
+              <CardBody className="text-[13px] text-muted-foreground">
+                No rescored decisions.
+              </CardBody>
+            )}
+          </div>
         </TabsContent>
       </Tabs>
     </div>
@@ -221,34 +256,38 @@ function RowItem({
   const adoptable =
     row.changedKind === 'flipped' && row.newWouldGrab && !row.oldWouldGrab && !row.adoptedAt;
   return (
-    <div className="grid grid-cols-[auto_1fr_auto_auto] gap-3 items-center px-3 py-2 border-b border-border last:border-0">
+    <div className="grid grid-cols-[auto_1fr_auto_auto] items-center gap-3 border-b border-border px-5 py-2.5 last:border-0">
       <div>
         {onToggle && adoptable ? (
-          <Checkbox checked={selected} onCheckedChange={onToggle} />
+          <Checkbox
+            checked={selected}
+            onCheckedChange={onToggle}
+            aria-label={`Select ${row.release?.title ?? `release #${row.releaseId}`}`}
+          />
         ) : (
           <div className="w-4" />
         )}
       </div>
       <div className="min-w-0">
-        <div className="truncate font-mono text-xs">
+        <div className="truncate font-mono text-[12.5px] text-foreground">
           {row.release?.title ?? `release #${row.releaseId}`}
         </div>
-        <div className="truncate text-xs text-muted-foreground">
-          {row.release?.seriesTitle ?? '—'}
+        <div className="truncate text-[12px] text-muted-foreground">
+          {row.release?.seriesTitle ?? '-'}
         </div>
       </div>
-      <div className="text-xs font-mono text-muted-foreground">
-        {row.oldScore ?? '—'} → {row.newScore ?? '—'}
+      <div className="font-mono text-[12px] text-muted-foreground">
+        {row.oldScore ?? '-'} → {row.newScore ?? '-'}
       </div>
-      <div className="text-xs">
+      <div>
         {row.adoptedAt ? (
-          <span className="text-[var(--color-ok)]">adopted</span>
+          <StatusPill tone="ok">adopted</StatusPill>
         ) : row.changedKind === 'flipped' ? (
-          <span className={row.newWouldGrab ? 'text-primary' : 'text-muted-foreground'}>
+          <StatusPill tone={row.newWouldGrab ? 'primary' : 'muted'}>
             {row.newWouldGrab ? 'now grabs' : 'no longer grabs'}
-          </span>
+          </StatusPill>
         ) : (
-          <span className="text-muted-foreground">rescored</span>
+          <span className="text-[12px] text-muted-foreground">rescored</span>
         )}
       </div>
     </div>

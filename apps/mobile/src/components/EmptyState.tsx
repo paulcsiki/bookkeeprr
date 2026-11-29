@@ -2,70 +2,84 @@ import type { ComponentType } from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { useTokens } from '@/theme/ThemeProvider';
 import { fonts, text as textStyles } from '@/theme/typography';
-import { withAlpha } from '@/theme/color';
 
 export type EmptyStateVariant = 'primary' | 'muted' | 'ok' | 'err';
 
 type Props = {
-  variant?: EmptyStateVariant;
+  variant?: EmptyStateVariant | undefined;
   icon: ComponentType<{ size?: number; color?: string; strokeWidth?: number }>;
   title: string;
-  body?: string;
-  actionLabel?: string;
-  onAction?: () => void;
-  hint?: string;
+  body?: string | undefined;
+  actionLabel?: string | undefined;
+  onAction?: (() => void) | undefined;
+  actionTestID?: string | undefined;
+  hint?: string | undefined;
+  /**
+   * `inline` (default): the mock's in-card empty block - dashed border, 44px
+   * icon tile. `screen`: a frameless full-screen state (no results, error,
+   * offline) - 56px tile, larger title.
+   */
+  layout?: 'inline' | 'screen' | undefined;
+  testID?: string | undefined;
 };
 
-function tintFor(variant: EmptyStateVariant, t: ReturnType<typeof useTokens>): { bg: string; fg: string; line: string } {
-  switch (variant) {
-    case 'ok':
-      return { bg: withAlpha(t.ok, 0.14), fg: t.ok, line: withAlpha(t.ok, 0.35) };
-    case 'err':
-      return { bg: withAlpha(t.err, 0.12), fg: t.err, line: withAlpha(t.err, 0.35) };
-    case 'muted':
-      return { bg: t.surfaceMuted, fg: t.textMuted, line: t.border };
-    case 'primary':
-    default:
-      return { bg: withAlpha(t.primary, 0.16), fg: t.primary, line: withAlpha(t.primary, 0.35) };
-  }
-}
-
-export function EmptyState({ variant = 'primary', icon: Icon, title, body, actionLabel, onAction, hint }: Props) {
+// Empty / error / offline state (mock home `Empty`, search "Not in your
+// library"). The icon sits in a solid `elevated` tile; `variant` only colours
+// the glyph (primary / muted / ok / err).
+export function EmptyState({
+  variant = 'muted',
+  icon: Icon,
+  title,
+  body,
+  actionLabel,
+  onAction,
+  actionTestID,
+  hint,
+  layout = 'inline',
+  testID,
+}: Props) {
   const t = useTokens();
-  const tint = tintFor(variant, t);
+  const glyph = { primary: t.primary, muted: t.textMuted, ok: t.ok, err: t.err }[variant];
+  const screen = layout === 'screen';
+  const tile = screen ? 56 : 44;
 
   return (
     <View
+      testID={testID}
+      accessibilityRole={variant === 'err' ? 'alert' : undefined}
       style={{
-        padding: 32,
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: t.border,
-        backgroundColor: t.surface,
         alignItems: 'center',
-        gap: 6,
+        paddingHorizontal: screen ? 24 : 20,
+        paddingVertical: screen ? 32 : 24,
+        ...(screen
+          ? null
+          : {
+              borderRadius: 16,
+              borderWidth: 1,
+              borderStyle: 'dashed' as const,
+              borderColor: t.border,
+            }),
       }}
     >
       <View
         style={{
-          width: 60,
-          height: 60,
-          borderRadius: 12,
-          marginBottom: 14,
+          width: tile,
+          height: tile,
+          borderRadius: screen ? 16 : 12,
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: tint.bg,
+          backgroundColor: t.elevated,
           borderWidth: 1,
-          borderColor: tint.line,
+          borderColor: t.border,
         }}
       >
-        <Icon size={26} color={tint.fg} strokeWidth={1.6} />
+        <Icon size={screen ? 24 : 20} color={glyph} strokeWidth={1.8} />
       </View>
       <Text
         style={{
-          fontFamily: fonts.display.semibold,
-          fontSize: 19,
-          letterSpacing: -0.38,
+          marginTop: screen ? 16 : 12,
+          fontFamily: fonts.sans.semibold,
+          fontSize: screen ? 16 : 15,
           color: t.text,
           textAlign: 'center',
         }}
@@ -73,22 +87,38 @@ export function EmptyState({ variant = 'primary', icon: Icon, title, body, actio
         {title}
       </Text>
       {body ? (
-        <Text style={[textStyles.bodySm, { color: t.textMuted, textAlign: 'center', maxWidth: 320, lineHeight: 20 }]}>
+        <Text
+          style={[
+            textStyles.bodySm,
+            {
+              marginTop: 4,
+              color: t.textMuted,
+              textAlign: 'center',
+              maxWidth: 280,
+              fontSize: 13.5,
+              lineHeight: 19,
+            },
+          ]}
+        >
           {body}
         </Text>
       ) : null}
       {actionLabel ? (
         <Pressable
+          testID={actionTestID}
+          accessibilityRole="button"
           onPress={onAction}
-          style={{
-            marginTop: 18,
+          style={({ pressed }) => ({
+            marginTop: screen ? 20 : 16,
+            height: screen ? 44 : 40,
             paddingHorizontal: 16,
-            paddingVertical: 10,
-            borderRadius: 8,
+            borderRadius: 12,
+            justifyContent: 'center',
             backgroundColor: t.primary,
-          }}
+            opacity: pressed ? 0.85 : 1,
+          })}
         >
-          <Text style={{ color: t.primaryFg, fontFamily: fonts.sans.medium, fontSize: 13 }}>
+          <Text style={{ color: t.primaryFg, fontFamily: fonts.sans.semibold, fontSize: 14 }}>
             {actionLabel}
           </Text>
         </Pressable>

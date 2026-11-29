@@ -26,7 +26,10 @@ export async function PUT(req: NextRequest): Promise<NextResponse> {
 
   const validation = validatePrefs(body);
   if (!validation.ok) {
-    return NextResponse.json({ error: 'invalid payload', detail: validation.error }, { status: 400 });
+    return NextResponse.json(
+      { error: 'invalid payload', detail: validation.error },
+      { status: 400 },
+    );
   }
 
   const prefs = await setDashboardPrefs(userId, validation.value);

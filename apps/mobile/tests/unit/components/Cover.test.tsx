@@ -3,7 +3,9 @@
 import { render, waitFor } from '@testing-library/react-native';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 import { AuthProvider } from '@/auth/AuthContext';
+import { Text } from 'react-native';
 import { Cover } from '@/components/Cover';
+import { useCoverSource } from '@/features/reader/BlurredCover';
 
 // Wire up a token-store mock so AuthProvider resolves to authenticated with a
 // known serverUrl + token — the same pattern used throughout the unit test suite.
@@ -31,9 +33,7 @@ function wrap(ui: React.ReactElement) {
 
 describe('Cover — Authorization header', () => {
   it('sends Authorization header for a same-origin /api/img URI', async () => {
-    const { toJSON } = await wrap(
-      <Cover uri="https://srv/api/img?u=abc123" />,
-    );
+    const { toJSON } = await wrap(<Cover uri="https://srv/api/img?u=abc123" />);
     await waitFor(() => {
       const tree = JSON.stringify(toJSON());
       expect(tree).toContain('"Authorization":"Bearer t"');
@@ -41,9 +41,7 @@ describe('Cover — Authorization header', () => {
   });
 
   it('does NOT send Authorization header for an external URI', async () => {
-    const { toJSON } = await wrap(
-      <Cover uri="https://cdn.example.com/x.jpg" />,
-    );
+    const { toJSON } = await wrap(<Cover uri="https://cdn.example.com/x.jpg" />);
     await waitFor(() => {
       const tree = JSON.stringify(toJSON());
       // Assert the header KEY is absent (token-value-independent), not just the
@@ -60,5 +58,28 @@ describe('Cover — Authorization header', () => {
       const tree = JSON.stringify(toJSON());
       expect(tree).not.toContain('"uri"');
     });
+  });
+});
+
+// ML3-1: a URL that merely starts with the server URL is another host.
+describe('Cover and BlurredCover: look-alike hosts never get the bearer', () => {
+  it.each(['https://srv.evil.net/x.jpg', 'https://srvx/x.jpg', 'https://srv@evil.net/x.jpg'])(
+    'Cover: %s gets no Authorization header',
+    async (uri) => {
+      const { toJSON } = await wrap(<Cover uri={uri} />);
+      await waitFor(() => expect(JSON.stringify(toJSON())).toContain(uri));
+      expect(JSON.stringify(toJSON())).not.toContain('Authorization');
+    },
+  );
+
+  it('useCoverSource sends the bearer only to the server origin', async () => {
+    function Probe({ url }: { url: string }) {
+      return <Text testID="src">{JSON.stringify(useCoverSource(url))}</Text>;
+    }
+    const lookAlike = await wrap(<Probe url="https://srv.evil.net/x.jpg" />);
+    await waitFor(() => expect(JSON.stringify(lookAlike.toJSON())).toContain('srv.evil.net'));
+    expect(JSON.stringify(lookAlike.toJSON())).not.toContain('Authorization');
+    const own = await wrap(<Probe url="/api/img?u=1" />);
+    await waitFor(() => expect(JSON.stringify(own.toJSON())).toContain('Bearer t'));
   });
 });

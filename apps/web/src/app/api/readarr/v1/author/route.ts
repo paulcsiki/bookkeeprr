@@ -7,6 +7,7 @@ import { metadataProfileToContentType, READARR_CONTENT_TYPES } from '@/server/re
 import { readarrError } from '@/server/readarr/auth';
 import { recordAuditEvent } from '@/server/audit/record';
 import { auditActor, auditContext } from '@/server/audit/request';
+import { requireReadarrCaller } from '@/server/readarr/require-writer';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,6 +28,9 @@ export async function GET(_req: Request): Promise<NextResponse> {
 }
 
 export async function POST(req: Request): Promise<Response> {
+  // Adding is open to every signed-in user, like native POST /api/series.
+  const denied = await requireReadarrCaller(req);
+  if (denied) return denied;
   let raw: unknown;
   try {
     raw = await req.json();

@@ -84,7 +84,11 @@ async function fetchJson(url: string): Promise<unknown> {
  * cover). Returns [] on 404 or a missing `books` array.
  */
 export async function getRecentAudiobooks(limit = 18, offset = 0): Promise<LibriVoxHit[]> {
-  const params = new URLSearchParams({ format: 'json', limit: String(limit), offset: String(offset) });
+  const params = new URLSearchParams({
+    format: 'json',
+    limit: String(limit),
+    offset: String(offset),
+  });
   const url = `${BASE}/?${params.toString()}`;
   const raw = await fetchJson(url);
   if (raw === null) return [];

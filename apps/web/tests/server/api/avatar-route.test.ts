@@ -46,7 +46,7 @@ function withCookiesShim(req: Request, cookie: string | null): Request {
     }
   }
   Object.defineProperty(req, 'cookies', {
-    value: { get: (name: string) => cookieMap[name] ? { value: cookieMap[name] } : undefined },
+    value: { get: (name: string) => (cookieMap[name] ? { value: cookieMap[name] } : undefined) },
     configurable: true,
   });
   return req;
@@ -55,7 +55,7 @@ function withCookiesShim(req: Request, cookie: string | null): Request {
 // Minimal valid PNG (1x1 transparent)
 const PNG_1X1 = Buffer.from(
   '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489' +
-  '0000000a49444154789c6260000000020001e221bc330000000049454e44ae426082',
+    '0000000a49444154789c6260000000020001e221bc330000000049454e44ae426082',
   'hex',
 );
 
@@ -82,7 +82,9 @@ function buildMultipartReq(
 ): Request {
   const boundary = 'test-boundary-12345';
   const body = Buffer.concat([
-    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="avatar"; filename="${filename}"\r\nContent-Type: application/octet-stream\r\n\r\n`),
+    Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="avatar"; filename="${filename}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+    ),
     file,
     Buffer.from(`\r\n--${boundary}--\r\n`),
   ]);
@@ -127,7 +129,19 @@ describe('POST /api/auth/me/avatar', () => {
     const res = await POST(req);
     expect(res.status).toBe(200);
     const body = (await res.json()) as { avatarUrl: string };
-    expect(body.avatarUrl).toBe(`/api/auth/me/avatar/${userId}`);
+    expect(body.avatarUrl).toMatch(new RegExp(`^/api/auth/me/avatar/${userId}\\?v=\\d+$`));
+  });
+
+  it('the avatar url version changes when the avatar is replaced', async () => {
+    const { cookie } = await makeUserWithSession();
+    const first = (await (await POST(buildMultipartReq(cookie, PNG_1X1))).json()) as {
+      avatarUrl: string;
+    };
+    await new Promise((r) => setTimeout(r, 5));
+    const second = (await (await POST(buildMultipartReq(cookie, PNG_1X1))).json()) as {
+      avatarUrl: string;
+    };
+    expect(second.avatarUrl).not.toBe(first.avatarUrl);
   });
 
   it('accepts a JPEG by magic bytes', async () => {
@@ -158,7 +172,9 @@ describe('POST /api/auth/me/avatar', () => {
   it('returns 400 when no file is provided', async () => {
     const { cookie } = await makeUserWithSession();
     const boundary = 'no-file-boundary';
-    const body = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="note"\r\n\r\nhello\r\n--${boundary}--\r\n`);
+    const body = Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="note"\r\n\r\nhello\r\n--${boundary}--\r\n`,
+    );
     const headers: Record<string, string> = {
       'content-type': `multipart/form-data; boundary=${boundary}`,
       cookie,
@@ -192,29 +208,24 @@ describe('DELETE /api/auth/me/avatar', () => {
     expect(body.ok).toBe(true);
 
     // Avatar should be gone
-    const getRes = await GET(
-      getAvatarReq(userId, cookie),
-      { params: Promise.resolve({ userId: String(userId) }) },
-    );
+    const getRes = await GET(getAvatarReq(userId, cookie), {
+      params: Promise.resolve({ userId: String(userId) }),
+    });
     expect(getRes.status).toBe(404);
   });
 });
 
 describe('GET /api/auth/me/avatar/[userId]', () => {
   it('returns 401 when unauthenticated', async () => {
-    const res = await GET(
-      getAvatarReq(1, null),
-      { params: Promise.resolve({ userId: '1' }) },
-    );
+    const res = await GET(getAvatarReq(1, null), { params: Promise.resolve({ userId: '1' }) });
     expect(res.status).toBe(401);
   });
 
   it('returns 404 when no avatar is set', async () => {
     const { userId, cookie } = await makeUserWithSession();
-    const res = await GET(
-      getAvatarReq(userId, cookie),
-      { params: Promise.resolve({ userId: String(userId) }) },
-    );
+    const res = await GET(getAvatarReq(userId, cookie), {
+      params: Promise.resolve({ userId: String(userId) }),
+    });
     expect(res.status).toBe(404);
   });
 
@@ -225,10 +236,9 @@ describe('GET /api/auth/me/avatar/[userId]', () => {
     await POST(buildMultipartReq(cookie, PNG_1X1));
 
     // Serve
-    const res = await GET(
-      getAvatarReq(userId, cookie),
-      { params: Promise.resolve({ userId: String(userId) }) },
-    );
+    const res = await GET(getAvatarReq(userId, cookie), {
+      params: Promise.resolve({ userId: String(userId) }),
+    });
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('image/');
   });

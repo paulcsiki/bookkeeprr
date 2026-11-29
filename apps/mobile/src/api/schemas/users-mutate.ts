@@ -5,6 +5,8 @@ export const CreateUserBody = z.object({
   password: z.string().min(8),
   role: z.enum(['admin', 'user']),
   mustChangePassword: z.boolean(),
+  /** Optional; shown instead of the email. */
+  displayName: z.string().max(80).optional(),
 });
 export type CreateUserBody = z.infer<typeof CreateUserBody>;
 

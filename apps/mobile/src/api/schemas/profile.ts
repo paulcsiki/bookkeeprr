@@ -71,6 +71,8 @@ export const UserProfileResponse = z.object({
     avatarUrl: z.string().nullable(),
     /** Seed for the Gravatar lookup + initials fallback. */
     avatarSeed: z.string(),
+    /** Your own sign-in email (own profile only; null or absent otherwise). */
+    email: z.string().nullable().optional(),
     /** Pre-formatted join date, e.g. "Jun 2026". */
     joinedLabel: z.string(),
     /** Dominant content type over all time (the "loves" line), or null. */
@@ -93,6 +95,8 @@ export const UserProfileResponse = z.object({
   }),
   /** Minutes per week, oldest → newest (12 weeks). */
   trend: z.array(z.number()),
+  /** Minutes per UTC day over the last ~year (days with no reading may be absent). */
+  heatmap: z.array(z.object({ date: z.string(), value: z.number() })).default([]),
   /** Distinct active days over the last year. */
   activeDays: z.number(),
   finished: z.array(ProfileFinishedItem),

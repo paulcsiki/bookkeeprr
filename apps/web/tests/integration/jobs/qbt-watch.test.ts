@@ -88,7 +88,8 @@ describe('qbt_watch job', () => {
     });
     const downloadId = await insertDownload({
       releaseId,
-      qbtHash: 'abc123',
+      client: 'qbittorrent',
+      clientRef: 'abc123',
       status: 'downloading',
     });
     mockQbt(LIST_OK('abc123', 'stalledUP', 1.0));
@@ -108,7 +109,12 @@ describe('qbt_watch job', () => {
       password: 'p',
       useHttps: false,
     });
-    await insertDownload({ releaseId, qbtHash: 'abc123', status: 'imported' });
+    await insertDownload({
+      releaseId,
+      client: 'qbittorrent',
+      clientRef: 'abc123',
+      status: 'imported',
+    });
     mockQbt(LIST_OK('abc123', 'pausedUP', 1.0));
     await enqueueJob('qbt_watch', {});
     await runOnce(qbtWatchDescriptor);
@@ -126,7 +132,8 @@ describe('qbt_watch job', () => {
     });
     const downloadId = await insertDownload({
       releaseId,
-      qbtHash: 'abc123',
+      client: 'qbittorrent',
+      clientRef: 'abc123',
       status: 'downloading',
     });
     // A prior watch tick (or an outage-driven flap) already queued the import.
@@ -151,7 +158,8 @@ describe('qbt_watch job', () => {
     });
     const downloadId = await insertDownload({
       releaseId,
-      qbtHash: 'abc123',
+      client: 'qbittorrent',
+      clientRef: 'abc123',
       status: 'downloading',
     });
     mockQbt(LIST_OK('abc123', 'error', 0.5));
@@ -175,7 +183,8 @@ describe('qbt_watch job', () => {
     });
     const downloadId = await insertDownload({
       releaseId,
-      qbtHash: 'abc123',
+      client: 'qbittorrent',
+      clientRef: 'abc123',
       status: 'downloading',
     });
     mockQbt(LIST_OK('abc123', 'error', 1.0));
@@ -260,9 +269,19 @@ describe('qbt_watch — multi-category', () => {
       sizeBytes: 0,
       publishedAt: new Date(),
     });
-    await insertDownload({ releaseId: ebookReleaseId, qbtHash: 'ebhash', status: 'downloading' });
+    await insertDownload({
+      releaseId: ebookReleaseId,
+      client: 'qbittorrent',
+      clientRef: 'ebhash',
+      status: 'downloading',
+    });
     // Manga download from the beforeEach releaseId
-    await insertDownload({ releaseId, qbtHash: 'mhash', status: 'downloading' });
+    await insertDownload({
+      releaseId,
+      client: 'qbittorrent',
+      clientRef: 'mhash',
+      status: 'downloading',
+    });
 
     const calledCategories: string[] = [];
     __setQbtFetcherForTests(async (url) => {
@@ -302,7 +321,12 @@ describe('qbt_watch — multi-category', () => {
       ebook: { libraryRoot: '', qbtCategory: '' },
       audiobook: { libraryRoot: '', qbtCategory: '' },
     });
-    await insertDownload({ releaseId, qbtHash: 'mhash', status: 'downloading' });
+    await insertDownload({
+      releaseId,
+      client: 'qbittorrent',
+      clientRef: 'mhash',
+      status: 'downloading',
+    });
 
     const calledCategories: string[] = [];
     __setQbtFetcherForTests(async (url) => {
@@ -327,8 +351,19 @@ describe('qbt_watch — multi-category', () => {
   });
 
   it('marks a pending download failed when its torrent vanished (past grace)', async () => {
-    await qbtConnectionSetting.set({ host: 'x', port: 1, username: 'u', password: 'p', useHttps: false });
-    const downloadId = await insertDownload({ releaseId, qbtHash: 'gone999', status: 'queued' });
+    await qbtConnectionSetting.set({
+      host: 'x',
+      port: 1,
+      username: 'u',
+      password: 'p',
+      useHttps: false,
+    });
+    const downloadId = await insertDownload({
+      releaseId,
+      client: 'qbittorrent',
+      clientRef: 'gone999',
+      status: 'queued',
+    });
     // Backdate addedAt past the 10-minute grace window.
     const { getDb } = await import('@/server/db/client');
     const { downloads } = await import('@/server/db/schema');
@@ -347,8 +382,19 @@ describe('qbt_watch — multi-category', () => {
   });
 
   it('does NOT fail a freshly-added pending download whose torrent is not yet visible', async () => {
-    await qbtConnectionSetting.set({ host: 'x', port: 1, username: 'u', password: 'p', useHttps: false });
-    const downloadId = await insertDownload({ releaseId, qbtHash: 'fresh999', status: 'queued' });
+    await qbtConnectionSetting.set({
+      host: 'x',
+      port: 1,
+      username: 'u',
+      password: 'p',
+      useHttps: false,
+    });
+    const downloadId = await insertDownload({
+      releaseId,
+      client: 'qbittorrent',
+      clientRef: 'fresh999',
+      status: 'queued',
+    });
     mockQbt(LIST_OK('someoneelse', 'downloading', 0.5));
     await enqueueJob('qbt_watch', {});
     await runOnce(qbtWatchDescriptor);

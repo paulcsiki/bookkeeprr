@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 
 const apiFetch = vi.fn();
 
@@ -24,57 +24,51 @@ describe('VersionPill', () => {
     apiFetch.mockReset();
   });
 
-  it('shows the current version with "(Up To Date)" when no update is available', async () => {
+  function mockUpdates(state: Record<string, unknown>, updateAvailable: boolean): void {
     apiFetch.mockImplementation(async () =>
-      json({
-        buildInfo: { version: '1.0.0', commit: 'abc' },
-        state: { latestVersion: '1.0.0' },
-        updateAvailable: false,
-      }),
+      json({ buildInfo: { version: '1.0.0', commit: 'abc' }, state, updateAvailable }),
     );
+  }
+
+  async function renderPill(): Promise<HTMLElement> {
     render(<VersionPill />);
-    await waitFor(() => expect(screen.getByText('1.0.0 (abc) · Up To Date')).toBeTruthy());
+    const button = await screen.findByRole('button');
+    // Only the version and commit are shown; the status is the icon colour.
+    expect(screen.getByText('1.0.0 (abc)')).toBeTruthy();
+    expect(screen.queryByText(/Up To Date|Update Available/i)).toBeNull();
+    return button;
+  }
+
+  function icon(button: HTMLElement): SVGElement {
+    return button.querySelector('svg') as SVGElement;
+  }
+
+  it('is green when the version is known to be current', async () => {
+    mockUpdates({ latestVersion: '1.0.0' }, false);
+    const button = await renderPill();
+    expect(icon(button).getAttribute('class')).toContain('text-[var(--color-ok)]');
+    expect(button.getAttribute('title')).toBe('1.0.0 (abc) · Up to date');
+    expect(button.getAttribute('aria-label')).toBe('1.0.0 (abc) · Up to date');
   });
 
-  it('shows the CURRENT version with "(Update Available)" — never the latest', async () => {
-    apiFetch.mockImplementation(async () =>
-      json({
-        buildInfo: { version: '1.0.0', commit: 'abc' },
-        state: { latestVersion: '1.2.0' },
-        updateAvailable: true,
-      }),
-    );
-    render(<VersionPill />);
-    await waitFor(() => expect(screen.getByText('1.0.0 (abc) · Update Available')).toBeTruthy());
-    // The latest version (1.2.0) must NOT be displayed.
+  it('is orange when an update is available, and never shows the latest version', async () => {
+    mockUpdates({ latestVersion: '1.2.0' }, true);
+    const button = await renderPill();
+    expect(icon(button).getAttribute('class')).toContain('text-warn');
+    expect(button.getAttribute('title')).toBe('1.0.0 (abc) · Update available');
     expect(screen.queryByText(/1\.2\.0/)).toBeNull();
   });
 
-  it('shows just the version (no "Up To Date") when status is unknown', async () => {
-    // No update check has run yet → latestVersion null. Must NOT claim up-to-date.
-    apiFetch.mockImplementation(async () =>
-      json({
-        buildInfo: { version: '1.0.0', commit: 'abc' },
-        state: { latestVersion: null, fetchError: null },
-        updateAvailable: false,
-      }),
-    );
-    render(<VersionPill />);
-    await waitFor(() => expect(screen.getByText('1.0.0 (abc)')).toBeTruthy());
-    expect(screen.queryByText(/Up To Date/)).toBeNull();
-    expect(screen.queryByText(/Update Available/)).toBeNull();
+  it('is gray when no update check has run yet', async () => {
+    mockUpdates({ latestVersion: null, fetchError: null }, false);
+    const button = await renderPill();
+    expect(icon(button).getAttribute('class')).toContain('text-muted-foreground');
+    expect(button.getAttribute('title')).toBe('1.0.0 (abc) · Update status unknown');
   });
 
-  it('shows just the version when the update check errored', async () => {
-    apiFetch.mockImplementation(async () =>
-      json({
-        buildInfo: { version: '1.0.0', commit: 'abc' },
-        state: { latestVersion: '1.0.0', fetchError: 'network down' },
-        updateAvailable: false,
-      }),
-    );
-    render(<VersionPill />);
-    await waitFor(() => expect(screen.getByText('1.0.0 (abc)')).toBeTruthy());
-    expect(screen.queryByText(/Up To Date/)).toBeNull();
+  it('is gray when the update check errored', async () => {
+    mockUpdates({ latestVersion: '1.0.0', fetchError: 'network down' }, false);
+    const button = await renderPill();
+    expect(icon(button).getAttribute('class')).toContain('text-muted-foreground');
   });
 });

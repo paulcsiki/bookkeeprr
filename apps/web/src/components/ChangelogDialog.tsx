@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { apiFetch } from '@/lib/api-fetch';
 import { useChangelogSeen } from '@/components/hooks/useChangelogSeen';
 import { Button } from '@/components/ui/button';
+import { ReleaseNotes } from '@/components/ReleaseNotes';
 import {
   Dialog,
   DialogContent,
@@ -73,9 +74,7 @@ export function ChangelogDialog(): React.JSX.Element | null {
         </DialogHeader>
         <div className="max-h-[50vh] overflow-y-auto">
           {data.state.latestReleaseBody ? (
-            <pre className="whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
-              {data.state.latestReleaseBody}
-            </pre>
+            <ReleaseNotes body={data.state.latestReleaseBody} />
           ) : (
             <p className="text-sm text-muted-foreground">
               Welcome to v{data.buildInfo.version} — changelog will load shortly.

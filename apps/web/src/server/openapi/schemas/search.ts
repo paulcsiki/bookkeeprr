@@ -36,6 +36,8 @@ export const InteractiveGrabBody = z.object({
     isBatch: z.boolean(),
   }),
   score: z.number().nullable().optional(),
+  /** "Grab anyway": revive the release's own failed/superseded download and lift its rejection. */
+  force: z.boolean().optional(),
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -109,6 +111,8 @@ export const InteractiveSearchResult = z.object({
 /** Per-indexer failure surfaced alongside (partial) results. */
 export const IndexerSearchError = z.object({
   indexerId: z.number().int(),
+  /** The failing indexer's display name. */
+  indexerName: z.string(),
   message: z.string(),
 });
 
@@ -116,7 +120,11 @@ export const IndexerSearchError = z.object({
  *  non-matches (seeders desc). */
 export const InteractiveSearchResponse = z.object({
   results: z.array(InteractiveSearchResult),
+  /** One entry per failed query (an indexer can fail up to one per title). */
   errors: z.array(IndexerSearchError),
+  /** Names of the indexers searched (those covering the series' content
+   *  type); empty when no enabled indexer covers it. */
+  searchedIndexers: z.array(z.string()),
 });
 
 /** POST /api/search/interactive 502 — emitted only when EVERY enabled indexer
@@ -124,4 +132,5 @@ export const InteractiveSearchResponse = z.object({
 export const InteractiveSearchFailureResponse = z.object({
   error: z.string(),
   errors: z.array(IndexerSearchError),
+  searchedIndexers: z.array(z.string()),
 });

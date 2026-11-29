@@ -15,6 +15,8 @@ import * as openlibrary from '@/server/integrations/openlibrary';
 import * as comicvine from '@/server/integrations/comicvine';
 import * as audnex from '@/server/integrations/audnex';
 import * as librivox from '@/server/integrations/librivox';
+import * as googlebooks from '@/server/integrations/googlebooks';
+import * as itunes from '@/server/integrations/itunes';
 import * as browse from '@/server/discover/browse';
 import type { NytAudioHit } from '@/server/integrations/nyt';
 import { GET, type DiscoverDetail } from '@/app/api/discover/detail/route';
@@ -115,7 +117,13 @@ describe('GET /api/discover/detail — manga via MyAnimeList', () => {
       source: 'mal',
       malId: 200,
       title: 'MAL Only Series',
-      titles: { main: 'MAL Only Series', en: null, ja: null, synonyms: [], all: ['MAL Only Series'] },
+      titles: {
+        main: 'MAL Only Series',
+        en: null,
+        ja: null,
+        synonyms: [],
+        all: ['MAL Only Series'],
+      },
       coverUrl: null,
       status: 'finished',
       totalVolumes: 3,
@@ -143,6 +151,20 @@ describe('GET /api/discover/detail — manga via MyAnimeList', () => {
     const body = (await res.json()) as DiscoverDetail;
     expect(spy).not.toHaveBeenCalled();
     expect(body).toEqual({});
+  });
+});
+
+describe('GET /api/discover/detail - manga via MangaDex', () => {
+  it('returns the MangaDex chapter count for a MangaDex-only result', async () => {
+    const countSpy = vi.spyOn(mangadex, 'getChapterCount').mockResolvedValue(40);
+    const titleSpy = vi.spyOn(mangadex, 'findMangaByTitles');
+
+    const res = await GET(req('contentType=manga&source=mangadex&id=mdex:abc-uuid&title=Some'));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as DiscoverDetail;
+    expect(countSpy).toHaveBeenCalledWith('abc-uuid');
+    expect(titleSpy).not.toHaveBeenCalled();
+    expect(body).toMatchObject({ totalChapters: 40, mangadexId: 'abc-uuid' });
   });
 });
 
@@ -387,9 +409,9 @@ describe('GET /api/discover/detail — eBook via Open Library', () => {
   });
 
   it('returns {} when the work has no description', async () => {
-    vi.spyOn(openlibrary, 'getWork').mockResolvedValue({} as Awaited<
-      ReturnType<typeof openlibrary.getWork>
-    >);
+    vi.spyOn(openlibrary, 'getWork').mockResolvedValue(
+      {} as Awaited<ReturnType<typeof openlibrary.getWork>>,
+    );
     const res = await GET(req('contentType=ebook&source=openlibrary&id=OL3W'));
     const body = (await res.json()) as DiscoverDetail;
     expect(body.description == null).toBe(true);
@@ -525,13 +547,9 @@ describe('GET /api/discover/detail — audiobook via NYT', () => {
 
   it('matches the cached bestsellers by isbn key and returns the description', async () => {
     await nytApiKeySetting.set('nyt-key');
-    const spy = vi
-      .spyOn(browse, 'getAudioBestsellersCached')
-      .mockResolvedValue([nytHit()]);
+    const spy = vi.spyOn(browse, 'getAudioBestsellersCached').mockResolvedValue([nytHit()]);
 
-    const res = await GET(
-      req('contentType=audiobook&source=nyt&id=nyt:9781649374042'),
-    );
+    const res = await GET(req('contentType=audiobook&source=nyt&id=nyt:9781649374042'));
     expect(res.status).toBe(200);
     const body = (await res.json()) as DiscoverDetail;
     expect(spy).toHaveBeenCalledWith('nyt-key');
@@ -540,9 +558,7 @@ describe('GET /api/discover/detail — audiobook via NYT', () => {
 
   it('matches by title key when the isbn was absent (sourceId fell back to title)', async () => {
     await nytApiKeySetting.set('nyt-key');
-    vi.spyOn(browse, 'getAudioBestsellersCached').mockResolvedValue([
-      nytHit({ isbn: null }),
-    ]);
+    vi.spyOn(browse, 'getAudioBestsellersCached').mockResolvedValue([nytHit({ isbn: null })]);
 
     const res = await GET(
       req('contentType=audiobook&source=nyt&id=' + encodeURIComponent('nyt:Fourth Wing')),
@@ -555,9 +571,7 @@ describe('GET /api/discover/detail — audiobook via NYT', () => {
     await nytApiKeySetting.set('');
     const spy = vi.spyOn(browse, 'getAudioBestsellersCached');
 
-    const res = await GET(
-      req('contentType=audiobook&source=nyt&id=nyt:9781649374042'),
-    );
+    const res = await GET(req('contentType=audiobook&source=nyt&id=nyt:9781649374042'));
     const body = (await res.json()) as DiscoverDetail;
     expect(spy).not.toHaveBeenCalled();
     expect(body).toEqual({});
@@ -587,5 +601,195 @@ describe('GET /api/discover/detail — best-effort degrade', () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as DiscoverDetail;
     expect(body).toEqual({});
+  });
+});
+
+describe('GET /api/discover/detail - status, credits and genres', () => {
+  it('manga via AniList: status, staff with roles and genres', async () => {
+    vi.spyOn(anilist, 'getManga').mockResolvedValue(
+      anilistManga({
+        detailStatus: 'releasing',
+        genres: ['Action', 'Fantasy', 'action', ' '],
+        staff: [
+          { name: 'Shin Noah', role: 'Story' },
+          { name: 'Some Artist', role: 'Art' },
+          { name: 'Both Person', role: 'Story & Art' },
+          { name: 'Orig', role: 'Original Creator' },
+        ],
+      }),
+    );
+    const res = await GET(req('contentType=manga&source=anilist&id=101663'));
+    const body = (await res.json()) as DiscoverDetail;
+    expect(body.status).toBe('releasing');
+    expect(body.staff).toContainEqual({ name: 'Shin Noah', role: 'Story' });
+    expect(body.staff).toContainEqual({ name: 'Some Artist', role: 'Art' });
+    expect(body.staff).toContainEqual({ name: 'Both Person', role: 'Story & Art' });
+    expect(body.staff).toContainEqual({ name: 'Orig', role: 'Original Creator' });
+    expect(body.genres).toEqual(['Action', 'Fantasy']);
+  });
+
+  it('manga via AniList: keeps not_yet_released and caps genres at 12', async () => {
+    vi.spyOn(anilist, 'getManga').mockResolvedValue(
+      anilistManga({
+        detailStatus: 'not_yet_released',
+        genres: Array.from({ length: 20 }, (_, i) => `G${i}`),
+      }),
+    );
+    const res = await GET(req('contentType=manga&source=anilist&id=1'));
+    const body = (await res.json()) as DiscoverDetail;
+    expect(body.status).toBe('not_yet_released');
+    expect(body.genres).toHaveLength(12);
+  });
+
+  it('manga via AniList: omits staff/genres/status when absent', async () => {
+    vi.spyOn(anilist, 'getManga').mockResolvedValue(
+      anilistManga({ detailStatus: null, genres: [], staff: [] }),
+    );
+    const res = await GET(req('contentType=manga&source=anilist&id=1'));
+    const body = (await res.json()) as DiscoverDetail;
+    expect(body).not.toHaveProperty('status');
+    expect(body).not.toHaveProperty('staff');
+    expect(body).not.toHaveProperty('genres');
+  });
+
+  it('manga via MAL: status, authors as staff and genres', async () => {
+    await malClientIdSetting.set('cid');
+    vi.spyOn(malIndex, 'getMangaMal').mockResolvedValue({
+      source: 'mal',
+      malId: 200,
+      title: 'MAL Only Series',
+      titles: { main: 'MAL Only Series', en: null, ja: null, synonyms: [], all: [] },
+      coverUrl: null,
+      status: 'finished',
+      totalVolumes: 3,
+      totalChapters: 25,
+      year: 2010,
+      mediaType: 'manga',
+      synopsis: 'From MAL.',
+      genres: ['Drama'],
+      authors: [{ name: 'Some Writer', role: 'Story & Art' }],
+    });
+    const res = await GET(req('contentType=manga&source=mal&id=mal:200'));
+    const body = (await res.json()) as DiscoverDetail;
+    expect(body.status).toBe('finished');
+    expect(body.genres).toEqual(['Drama']);
+    expect(body.staff).toEqual([{ name: 'Some Writer', role: 'Story & Art' }]);
+  });
+
+  it('light novel via AniList: Story becomes Author, Art becomes Illustrator', async () => {
+    vi.spyOn(anilist, 'getNovel').mockResolvedValue(
+      anilistManga({
+        detailStatus: 'finished',
+        staff: [
+          { name: 'Writer', role: 'Story' },
+          { name: 'Drawer', role: 'Illustration' },
+        ],
+      }),
+    );
+    const res = await GET(req('contentType=light_novel&source=anilist&id=5'));
+    const body = (await res.json()) as DiscoverDetail;
+    expect(body.staff).toEqual([
+      { name: 'Writer', role: 'Author' },
+      { name: 'Drawer', role: 'Illustrator' },
+    ]);
+  });
+
+  it('keeps already-resolved extras when the MangaDex fallback fails', async () => {
+    vi.spyOn(anilist, 'getManga').mockResolvedValue(
+      anilistManga({ totalChapters: null, detailStatus: 'releasing', genres: ['Action'] }),
+    );
+    vi.spyOn(mangadex, 'getChapterCount').mockRejectedValue(new Error('boom'));
+    const res = await GET(req('contentType=manga&source=anilist&id=1&mdexId=abc'));
+    const body = (await res.json()) as DiscoverDetail;
+    expect(body.status).toBe('releasing');
+    expect(body.genres).toEqual(['Action']);
+  });
+
+  it('ebook via OpenLibrary: genres come from subjects, at most 6', async () => {
+    vi.spyOn(openlibrary, 'getWork').mockResolvedValue({
+      description: 'x',
+      subjects: ['Fiction', 'fiction', 'Dystopia', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8'],
+    } as Awaited<ReturnType<typeof openlibrary.getWork>>);
+    const res = await GET(req('contentType=ebook&source=openlibrary&id=OL9W'));
+    const body = (await res.json()) as DiscoverDetail;
+    expect(body.genres).toEqual(['Fiction', 'Dystopia', 'S3', 'S4', 'S5', 'S6']);
+  });
+
+  it('comic via ComicVine: totalIssues from count_of_issues', async () => {
+    await comicVineApiKeySetting.set('cv-key');
+    vi.spyOn(comicvine, 'getVolume').mockResolvedValue({
+      comicvineId: 123,
+      name: 'Saga',
+      publisher: 'Image',
+      startYear: 2012,
+      issueCount: 60,
+      coverUrl: null,
+      description: 'd',
+    } as Awaited<ReturnType<typeof comicvine.getVolume>>);
+    const res = await GET(req('contentType=comic&source=comicvine&id=123'));
+    const body = (await res.json()) as DiscoverDetail;
+    expect(body.totalIssues).toBe(60);
+  });
+
+  it('comic via ComicVine: omits totalIssues when null', async () => {
+    await comicVineApiKeySetting.set('cv-key');
+    vi.spyOn(comicvine, 'getVolume').mockResolvedValue({
+      comicvineId: 123,
+      name: 'Saga',
+      publisher: null,
+      startYear: null,
+      issueCount: null,
+      coverUrl: null,
+      description: 'd',
+    } as Awaited<ReturnType<typeof comicvine.getVolume>>);
+    const res = await GET(req('contentType=comic&source=comicvine&id=123'));
+    const body = (await res.json()) as DiscoverDetail;
+    expect(body).not.toHaveProperty('totalIssues');
+  });
+
+  it('audiobook via Audnex: narrators, author credit and genres', async () => {
+    vi.spyOn(audnex, 'getAudiobook').mockResolvedValue({
+      asin: 'B00X',
+      title: 'Project Hail Mary',
+      description: 'A lone astronaut.',
+      authors: [{ name: 'Andy Weir' }],
+      narrators: [{ name: 'Ray Porter' }],
+      genres: [{ name: 'Science Fiction' }, { name: 'Adventure' }],
+    } as Awaited<ReturnType<typeof audnex.getAudiobook>>);
+    const res = await GET(req('contentType=audiobook&source=audnex&id=B00X'));
+    const body = (await res.json()) as DiscoverDetail;
+    expect(body.narrators).toEqual(['Ray Porter']);
+    expect(body.staff).toEqual([{ name: 'Andy Weir', role: 'Author' }]);
+    expect(body.genres).toEqual(['Science Fiction', 'Adventure']);
+  });
+});
+
+describe('GET /api/discover/detail - Google Books and iTunes', () => {
+  it('resolves a Google Books ebook by its volume id', async () => {
+    const spy = vi.spyOn(googlebooks, 'getVolume').mockResolvedValue({
+      description: 'A GB synopsis.',
+      pageCount: 300,
+      coverUrl: null,
+      publishedYear: 2020,
+    });
+    const res = await GET(req('contentType=ebook&source=googlebooks&id=gb:abc123'));
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as DiscoverDetail).description).toBe('A GB synopsis.');
+    expect(spy.mock.calls[0]![0]).toBe('abc123');
+  });
+
+  it('resolves an iTunes audiobook by its collection id', async () => {
+    const spy = vi.spyOn(itunes, 'lookupAudiobook').mockResolvedValue({
+      description: 'An iTunes synopsis.',
+      author: 'Jane Doe',
+      genre: 'Fiction',
+    });
+    const res = await GET(req('contentType=audiobook&source=itunes&id=itunes:987'));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as DiscoverDetail;
+    expect(body.description).toBe('An iTunes synopsis.');
+    expect(body.staff).toEqual([{ name: 'Jane Doe', role: 'Author' }]);
+    expect(body.genres).toEqual(['Fiction']);
+    expect(spy).toHaveBeenCalledWith('987');
   });
 });

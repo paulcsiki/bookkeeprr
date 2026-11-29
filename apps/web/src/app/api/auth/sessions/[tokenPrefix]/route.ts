@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { authenticateRequest } from '@/server/auth/session-middleware';
-import { revokeSessionByPrefix } from '@/server/db/sessions';
+import { getSessionByToken, revokeSessionByPrefix } from '@/server/db/sessions';
 import { getUser } from '@/server/db/users';
 import { readSessionCookie } from '@/server/auth/session-cookie';
 import { recordAuditEvent } from '@/server/audit/record';
@@ -12,10 +12,18 @@ export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ tokenPrefix: string }> },
 ): Promise<NextResponse> {
-  // Any user credential works — session cookie (web) or bearer token (mobile).
+  // Session cookie (web), forward-auth, mobile bearer token, or an MCP agent
+  // (the manage_account_credentials tool). A personal API key is refused: a
+  // leaked key must not be able to sign its owner out of their sessions.
   const auth = await authenticateRequest(req as Parameters<typeof authenticateRequest>[0]);
   if (auth.kind !== 'authenticated' || auth.actor === 'system') {
     return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
+  }
+  if (auth.credential === 'api-key') {
+    return NextResponse.json(
+      { message: 'Sessions can only be revoked while signed in, not with an API key.' },
+      { status: 403 },
+    );
   }
   const user = await getUser(auth.actor.userId);
   if (user === null || user.disabled) {
@@ -27,7 +35,10 @@ export async function DELETE(
   // Reject if the prefix matches the current WEB session (use logout instead).
   // A bearer caller has no current web session — it may revoke any of them.
   const cookieToken = readSessionCookie(req);
-  if (cookieToken !== null && cookieToken.startsWith(tokenPrefix)) {
+  if (
+    cookieToken !== null &&
+    (await getSessionByToken(cookieToken))?.token.startsWith(tokenPrefix)
+  ) {
     return NextResponse.json(
       { message: 'Cannot revoke the current session — use logout instead' },
       { status: 400 },
@@ -40,7 +51,10 @@ export async function DELETE(
       return NextResponse.json({ message: 'Session not found' }, { status: 404 });
     }
     if (result.error === 'ambiguous') {
-      return NextResponse.json({ message: 'Ambiguous prefix — provide more characters' }, { status: 409 });
+      return NextResponse.json(
+        { message: 'Ambiguous prefix — provide more characters' },
+        { status: 409 },
+      );
     }
   }
 

@@ -12,13 +12,18 @@ export async function POST(req: Request): Promise<NextResponse> {
   const ctx = await requireAdmin(req);
   if ('status' in ctx) return NextResponse.json({ message: ctx.message }, { status: ctx.status });
   let body: unknown;
-  try { body = await req.json(); } catch { return NextResponse.json({ error: 'bad json' }, { status: 400 }); }
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'bad json' }, { status: 400 });
+  }
   const parsed = ProwlarrTestBody.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: parsed.error.message }, { status: 400 });
 
   const stored = await prowlarrConnectionSetting.get();
   const url = parsed.data.url && parsed.data.url.length > 0 ? parsed.data.url : stored.url;
-  const apiKey = parsed.data.apiKey && parsed.data.apiKey.length > 0 ? parsed.data.apiKey : stored.apiKey;
+  const apiKey =
+    parsed.data.apiKey && parsed.data.apiKey.length > 0 ? parsed.data.apiKey : stored.apiKey;
   if (url.length === 0 || apiKey.length === 0) {
     return NextResponse.json({ error: 'Prowlarr URL and API key required' }, { status: 400 });
   }

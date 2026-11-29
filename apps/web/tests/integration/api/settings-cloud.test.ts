@@ -12,6 +12,10 @@ import { hashPassword } from '@/server/auth/password';
 import { cloudSettings } from '@/server/db/settings/cloud';
 import { loadOrCreateKeypair } from '@/server/cloud/key';
 
+// These tests exercise the cloud routes as they behave with the feature on;
+// cloud-feature-off.test.ts covers the shipped (off) state.
+vi.mock('@/lib/features', () => ({ CLOUD_FEATURES_ENABLED: true }));
+
 type FetchArgs = Parameters<typeof fetch>;
 
 let h: SeedHandle;

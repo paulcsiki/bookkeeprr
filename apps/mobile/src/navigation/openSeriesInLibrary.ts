@@ -1,5 +1,9 @@
-import { CommonActions, type NavigationProp, type NavigationAction } from '@react-navigation/native';
-import type { AppTabsParamList, LibraryStackParamList } from './types';
+import {
+  CommonActions,
+  type NavigationProp,
+  type NavigationAction,
+} from '@react-navigation/native';
+import type { AppTabsParamList, LibraryStackParamList, SettingsStackParamList } from './types';
 
 // `CommonActions.navigate` is typed to return the wide `Action` union, whose
 // `ResetAction.payload` is optional. Under the app's `exactOptionalPropertyTypes`
@@ -71,4 +75,59 @@ export function openReaderInLibrary(
       }),
     ),
   );
+}
+
+/** Switch to the Library tab at its root list (Home "See all" links). */
+export function openLibraryRoot(rootNav: NavigationProp<AppTabsParamList>): void {
+  rootNav.dispatch(
+    asAction(
+      CommonActions.navigate('Library', { state: { index: 0, routes: [{ name: 'LibraryHome' }] } }),
+    ),
+  );
+}
+
+/**
+ * Open a Settings screen cross-tab with `SettingsHome` seeded beneath it, so
+ * back returns to the Settings list (same rootless-stack hazard as above).
+ */
+export function openSettingsScreen(
+  rootNav: NavigationProp<AppTabsParamList>,
+  screen: keyof SettingsStackParamList,
+): void {
+  rootNav.dispatch(
+    asAction(
+      CommonActions.navigate('Settings', {
+        state: { index: 1, routes: [{ name: 'SettingsHome' }, { name: screen }] },
+      }),
+    ),
+  );
+}
+
+/**
+ * Open Activity (in the Home stack) filtered to one series, cross-tab - the
+ * series screen's "View in Activity" link. Same rootless-stack hazard: on a
+ * cold start from a deep link the Home stack has never rendered, and a bare
+ * nested navigate would make Activity its only route (no back button, and the
+ * Home tab pops to Activity). `initial: false` keeps the stack's initial route
+ * (Dashboard) beneath it and still pushes onto an already-visited stack.
+ */
+export function openActivityForSeries(
+  rootNav: NavigationProp<AppTabsParamList>,
+  params: { seriesId: string; seriesTitle: string },
+): void {
+  rootNav.dispatch(
+    asAction(CommonActions.navigate('Home', { screen: 'Activity', params, initial: false })),
+  );
+}
+
+/**
+ * Push a Home-stack screen (Activity, your profile) cross-tab with Dashboard
+ * kept beneath it (`initial: false`; same rootless-stack hazard as above). Used
+ * by the tablet shell's Activity button and account menu.
+ */
+export function openHomeScreen(
+  rootNav: NavigationProp<AppTabsParamList>,
+  screen: 'Activity' | 'UserProfile',
+): void {
+  rootNav.dispatch(asAction(CommonActions.navigate('Home', { screen, initial: false })));
 }

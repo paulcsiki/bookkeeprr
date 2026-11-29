@@ -1,13 +1,17 @@
+import { extractClientIp } from '@/server/auth/forward-auth/peer';
 import { NextResponse } from 'next/server';
 import { LoginBody as Body } from '@/server/openapi/schemas/auth';
-import { getUserByUsername, updateUser } from '@/server/db/users';
+import { updateUser } from '@/server/db/users';
 import { createSession } from '@/server/db/sessions';
-import { verifyPassword } from '@/server/auth/password';
+import { checkLocalCredentials, loginFailureMessage } from '@/server/auth/local-login';
 import { logLoginSuccess, logLoginFailure } from '@/server/auth/events';
 import { setSessionCookie } from '@/server/auth/session-cookie';
 import { createExchangeCode } from '@/server/mobile/exchange-codes';
 import { validateReturnTo, appendExchangeCode } from '@/server/mobile/return-to';
 import { signChallengeToken } from '@/server/auth/totp-challenge';
+import { beginSignInAttempt, signInKeysFor } from '@/server/auth/sign-in-guard';
+import { rememberWebDevice } from '@/server/auth/known-device';
+import { isLocalLoginDisabled, LOCAL_LOGIN_DISABLED_MESSAGE } from '@/server/db/settings/oidc';
 
 export const dynamic = 'force-dynamic';
 
@@ -47,9 +51,13 @@ async function readBody(req: Request): Promise<{ ok: true; raw: unknown } | { ok
   if (ct.includes('application/x-www-form-urlencoded') || ct.includes('multipart/form-data')) {
     try {
       const fd = await req.formData();
-      const obj: Record<string, string> = {};
+      const obj: Record<string, unknown> = {};
       for (const [k, v] of fd.entries()) {
         if (typeof v === 'string') obj[k] = v;
+      }
+      // Form fields are strings; the schema wants a boolean.
+      if (typeof obj.remember === 'string') {
+        obj.remember = !['false', '0', 'off'].includes(obj.remember.toLowerCase());
       }
       return { ok: true, raw: obj };
     } catch {
@@ -85,48 +93,61 @@ export async function POST(req: Request): Promise<Response> {
     }
   }
 
-  const ip = req.headers.get('x-forwarded-for') ?? null;
+  // SSO only: refuse before looking at the credentials, so the response
+  // never says whether they were right.
+  if (await isLocalLoginDisabled()) {
+    return NextResponse.json({ message: LOCAL_LOGIN_DISABLED_MESSAGE }, { status: 403 });
+  }
+
+  const ip = extractClientIp(req);
   const ua = req.headers.get('user-agent');
 
-  const user = await getUserByUsername(parsed.data.username);
-  if (user === null) {
-    logLoginFailure({ username: parsed.data.username, ipAddress: ip, reason: 'user_not_found' });
-    return NextResponse.json({ message: 'Invalid username or password' }, { status: 401 });
+  // A known-device cookie for this account lifts the account/IP lockouts.
+  const keys = await signInKeysFor(req, parsed.data.username);
+  const attempt = beginSignInAttempt(keys);
+  if (attempt.blocked !== undefined) return attempt.blocked;
+  const { ticket } = attempt;
+
+  let check: Awaited<ReturnType<typeof checkLocalCredentials>>;
+  try {
+    check = await checkLocalCredentials(parsed.data.username, parsed.data.password);
+  } catch (e) {
+    ticket.release();
+    throw e;
   }
-  if (user.disabled) {
-    logLoginFailure({ username: parsed.data.username, ipAddress: ip, reason: 'disabled' });
-    return NextResponse.json({ message: 'Account disabled' }, { status: 401 });
+  if (!check.ok) {
+    ticket.fail();
+    logLoginFailure({ username: parsed.data.username, ipAddress: ip, reason: check.reason });
+    return NextResponse.json({ message: loginFailureMessage(check.reason) }, { status: 401 });
   }
-  // OIDC-only account — no local password to verify. The DB invariant ties
-  // authSource==='oidc' to passwordHash===null; we test both so TypeScript can
-  // narrow passwordHash to a non-null string below.
-  if (user.authSource === 'oidc' || user.passwordHash === null) {
-    logLoginFailure({ username: parsed.data.username, ipAddress: ip, reason: 'bad_password' });
-    return NextResponse.json({ message: 'Invalid username or password' }, { status: 401 });
-  }
-  const ok = await verifyPassword(parsed.data.password, user.passwordHash);
-  if (!ok) {
-    logLoginFailure({ username: parsed.data.username, ipAddress: ip, reason: 'bad_password' });
-    return NextResponse.json({ message: 'Invalid username or password' }, { status: 401 });
-  }
+  const user = check.user;
 
   // TOTP challenge: if the user has 2FA enabled, don't issue a session yet.
   // Return a short-lived challenge token instead.
+  // A correct password on a TOTP account settles nothing yet: the counters
+  // are cleared only once the second factor succeeds.
   if (user.totpEnabledAt !== null) {
-    const challengeToken = await signChallengeToken(user.id);
+    ticket.release();
+    const challengeToken = await signChallengeToken(user);
     return NextResponse.json({ requiresTotp: true, challengeToken });
   }
 
+  ticket.succeed();
   const session = await createSession({
     userId: user.id,
     userAgent: ua,
     ipAddress: ip,
+    remember: parsed.data.remember ?? true,
   });
   await updateUser(user.id, { lastLoginAt: new Date() });
   logLoginSuccess({ userId: user.id, username: user.username, ipAddress: ip, userAgent: ua });
 
+  // A temporary-password user must choose a new password before the app
+  // gets a token: no exchange code yet. The session cookie is still set so
+  // POST /api/auth/change-password (with the same return_to) can finish the
+  // hand-off.
   let redirectTo: string | null = null;
-  if (validatedReturnTo !== null) {
+  if (validatedReturnTo !== null && !user.mustChangePassword) {
     const code = await createExchangeCode(user.id);
     redirectTo = appendExchangeCode(validatedReturnTo, code);
   }
@@ -140,7 +161,8 @@ export async function POST(req: Request): Promise<Response> {
       status: 302,
       headers: { Location: redirectTo },
     });
-    setSessionCookie(res, session.token, req);
+    setSessionCookie(res, session.token, req, { remember: parsed.data.remember });
+    await rememberWebDevice(res, user, req, { remember: parsed.data.remember });
     return res;
   }
 
@@ -153,6 +175,8 @@ export async function POST(req: Request): Promise<Response> {
     },
     ...(redirectTo !== null ? { redirect_to: redirectTo } : {}),
   });
-  setSessionCookie(res, session.token, req);
+  setSessionCookie(res, session.token, req, { remember: parsed.data.remember });
+  // A full sign-in: remember this browser (see known-device.ts).
+  await rememberWebDevice(res, user, req, { remember: parsed.data.remember });
   return res;
 }

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
+import { requestWith, sessionCookie } from '../helpers/sessions';
 import { expectShape } from '../../helpers/assert-spec';
 import { MessageResponse } from '@/server/openapi/schemas/common';
 import {
@@ -95,7 +96,7 @@ describe('PUT /api/settings/flaresolverr', () => {
 describe('GET /api/settings/flaresolverr', () => {
   it('round-trips the stored URL unmasked', async () => {
     await flaresolverrSetting.set({ url: 'http://flaresolverr:8191' });
-    const res = await GET();
+    const res = await GET(requestWith(await sessionCookie('admin', 'reader-admin')));
     expect(res.status).toBe(200);
     const body = await expectShape(FlaresolverrSchema, res, 'GET /api/settings/flaresolverr');
     expect(body.url).toBe('http://flaresolverr:8191');
@@ -192,5 +193,19 @@ describe('POST /api/settings/flaresolverr/test', () => {
     );
     expect(res.status).toBe(502);
     expect(solveGetMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('GET /api/settings/flaresolverr is admin-only', () => {
+  it('401 without a session', async () => {
+    const res = await GET(requestWith(null));
+    expect(res.status).toBe(401);
+    await expectShape(MessageResponse, res, 'GET /api/settings/flaresolverr (401)');
+  });
+
+  it('403 for a member', async () => {
+    const res = await GET(requestWith(await sessionCookie('user', 'reader-member')));
+    expect(res.status).toBe(403);
+    await expectShape(MessageResponse, res, 'GET /api/settings/flaresolverr (403)');
   });
 });

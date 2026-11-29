@@ -23,6 +23,32 @@ beforeEach(async () => {
 afterEach(() => h.cleanup());
 
 describe('mobile_push_devices DAL', () => {
+  it('registering a token for one account removes it from every other account', async () => {
+    const other = await insertUser({
+      username: 'push-other',
+      passwordHash: 'h',
+      role: 'user',
+      mustChangePassword: false,
+    });
+    await upsertPushDevice({
+      userId,
+      deviceToken: 'shared',
+      platform: 'ios',
+      snsEndpointArn: null,
+    });
+    await upsertPushDevice({ userId, deviceToken: 'mine', platform: 'ios', snsEndpointArn: null });
+    await upsertPushDevice({
+      userId: other.id,
+      deviceToken: 'shared',
+      platform: 'ios',
+      snsEndpointArn: null,
+    });
+    expect(await listPushDeviceTokensForUsers([userId])).toEqual([{ userId, deviceToken: 'mine' }]);
+    expect(await listPushDeviceTokensForUsers([other.id])).toEqual([
+      { userId: other.id, deviceToken: 'shared' },
+    ]);
+  });
+
   it('upsert + list returns the token', async () => {
     await upsertPushDevice({
       userId,

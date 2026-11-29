@@ -1,14 +1,14 @@
 # syntax=docker/dockerfile:1.7
 
-ARG NODE_VERSION=22
+ARG NODE_VERSION=26
 
 # --- build stage ---
 # Build context = monorepo root. Install all workspace deps so the
 # build resolves @bookkeeprr/* workspace packages.
 FROM node:${NODE_VERSION}-bookworm-slim AS build
 WORKDIR /app
-RUN corepack enable
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc tsconfig.base.json ./
+RUN npm install -g pnpm@12.18.0
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY apps/website/package.json apps/website/
 COPY packages/tokens/package.json packages/tokens/
 COPY packages/types/package.json packages/types/

@@ -46,7 +46,7 @@ export async function getDeviceId(): Promise<string> {
 export function getDeviceName(): string {
   switch (Platform.OS) {
     case 'ios':
-      return 'your iPhone';
+      return Platform.isPad === true ? 'your iPad' : 'your iPhone';
     case 'android':
       return 'your Android';
     default:

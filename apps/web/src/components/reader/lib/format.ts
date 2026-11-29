@@ -68,9 +68,7 @@ export function chapterPositions(book: ChromeBook): number[] {
   if (isTimeBased(book)) {
     const total = book.totalSec ?? 0;
     return chapters.map((c, i) =>
-      total > 0 && c.startSec != null
-        ? clamp01(c.startSec / total)
-        : clamp01(i / chapters.length),
+      total > 0 && c.startSec != null ? clamp01(c.startSec / total) : clamp01(i / chapters.length),
     );
   }
   const pages = totalPages(book);
@@ -113,10 +111,7 @@ export function pageAt(book: ChromeBook, position: number): number {
  * Pure scrub math: a pointer's `clientX` mapped to a 0..1 position within a
  * rail rect. Extracted so the drag handlers stay trivial and testable.
  */
-export function posFromClientX(
-  clientX: number,
-  rect: { left: number; width: number },
-): number {
+export function posFromClientX(clientX: number, rect: { left: number; width: number }): number {
   if (rect.width <= 0) return 0;
   return clamp01((clientX - rect.left) / rect.width);
 }

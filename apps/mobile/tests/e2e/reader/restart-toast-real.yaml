@@ -1,0 +1,67 @@
+appId: com.bookkeeprr.app
+# Harness real-server flow: finishing a volume and reopening it right away
+# starts over at page 1 and shows the restart toast (not the last page).
+# Seed: series 2 'Seed Comic', volume id 2, one 3-page CBZ.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- scrollUntilVisible:
+    element: { id: 'grid-card-2' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-2' }
+- extendedWaitUntil:
+    visible: { id: 'btn-volumes' }
+    timeout: 15000
+- tapOn: { id: 'btn-volumes' }
+- scrollUntilVisible:
+    element: { id: 'vol-2' }
+    centerElement: true
+- tapOn: { id: 'vol-2' }
+- extendedWaitUntil:
+    visible: { id: 'volume-action-read' }
+    timeout: 10000
+- tapOn: { id: 'volume-action-read' }
+- extendedWaitUntil:
+    visible: { id: 'reader-comics' }
+    timeout: 20000
+- extendedWaitUntil:
+    visible: 'Page . of 3'
+    timeout: 20000
+
+# Read to the end.
+- repeat:
+    while:
+      notVisible: { id: 'reader-finished' }
+    times: 4
+    commands:
+      - tapOn: { id: 'reader-tap-overlay', point: '90%,50%' }
+      - waitForAnimationToEnd: { timeout: 2000 }
+- extendedWaitUntil:
+    visible: { id: 'reader-finished' }
+    timeout: 10000
+- tapOn: { id: 'reader-finished-back' }
+- extendedWaitUntil:
+    visible: { id: 'screen-series-volumes' }
+    timeout: 10000
+
+# Reopen at once: page 1 plus the restart toast.
+- tapOn: { id: 'vol-2' }
+- extendedWaitUntil:
+    visible: { id: 'volume-action-read' }
+    timeout: 10000
+- tapOn: { id: 'volume-action-read' }
+- extendedWaitUntil:
+    visible: { id: 'reader-restart-toast' }
+    timeout: 15000
+- takeScreenshot: restart-toast
+- extendedWaitUntil:
+    visible: 'Page 1 of 3'
+    timeout: 10000
+- tapOn: { id: 'reader-back' }

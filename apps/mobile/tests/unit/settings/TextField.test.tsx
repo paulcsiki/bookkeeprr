@@ -20,11 +20,21 @@ it('fires onChangeText', async () => {
 });
 
 it('shows an error message', async () => {
-  await wrap(<TextField testID="f" label="Issuer" value="" onChangeText={() => {}} error="required" />);
+  await wrap(
+    <TextField testID="f" label="Issuer" value="" onChangeText={() => {}} error="required" />,
+  );
   expect(screen.getByText('required')).toBeTruthy();
 });
 
 it('shows helper text when no error', async () => {
-  await wrap(<TextField testID="f" label="Issuer" value="" onChangeText={() => {}} helper="The OIDC discovery URL" />);
+  await wrap(
+    <TextField
+      testID="f"
+      label="Issuer"
+      value=""
+      onChangeText={() => {}}
+      helper="The OIDC discovery URL"
+    />,
+  );
   expect(screen.getByText('The OIDC discovery URL')).toBeTruthy();
 });

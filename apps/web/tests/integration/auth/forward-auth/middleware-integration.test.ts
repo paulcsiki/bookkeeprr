@@ -3,12 +3,17 @@ import { NextRequest } from 'next/server';
 import { seedDb, type SeedHandle } from '../../helpers/seed';
 import { authenticateRequest } from '@/server/auth/session-middleware';
 import { forwardAuthConfigSetting } from '@/server/db/settings/forward-auth';
-import { insertUser } from '@/server/db/users';
+import { getUser, insertUser, updateUser } from '@/server/db/users';
 import { getSessionByToken, createSession } from '@/server/db/sessions';
 import { hashPassword } from '@/server/auth/password';
+import { getDb } from '@/server/db/client';
+import { sessions } from '@/server/db/schema';
 
-function mkReq(headers: Record<string, string>): NextRequest {
-  return new NextRequest(new URL('http://localhost/'), { headers });
+/** A browser page load (the only kind of request that gets a session). */
+function mkReq(headers: Record<string, string>, path = '/'): NextRequest {
+  return new NextRequest(new URL(path, 'http://localhost'), {
+    headers: { 'sec-fetch-mode': 'navigate', ...headers },
+  });
 }
 
 async function enableForwardAuth(
@@ -42,7 +47,7 @@ describe('authenticateRequest: forward-auth integration', () => {
     await enableForwardAuth();
     const res = await authenticateRequest(
       mkReq({
-        'x-forwarded-for': '10.0.0.42',
+        'x-bookkeeprr-peer': '10.0.0.42',
         'remote-user': 'alice',
         'remote-groups': 'bookkeeprr-users',
       }),
@@ -60,7 +65,7 @@ describe('authenticateRequest: forward-auth integration', () => {
     await enableForwardAuth();
     const r1 = await authenticateRequest(
       mkReq({
-        'x-forwarded-for': '10.0.0.42',
+        'x-bookkeeprr-peer': '10.0.0.42',
         'remote-user': 'reused',
         'remote-groups': '',
       }),
@@ -69,7 +74,7 @@ describe('authenticateRequest: forward-auth integration', () => {
     const token1 = r1.sessionTokenToSet!;
     const r2 = await authenticateRequest(
       mkReq({
-        'x-forwarded-for': '10.0.0.42',
+        'x-bookkeeprr-peer': '10.0.0.42',
         'remote-user': 'reused',
         cookie: `bookkeeprr_session=${token1}`,
       }),
@@ -78,11 +83,37 @@ describe('authenticateRequest: forward-auth integration', () => {
     expect(r2.sessionTokenToSet).toBeUndefined();
   });
 
+  it('authenticates cookie-less API calls from the headers without creating a session', async () => {
+    await enableForwardAuth();
+    const headers = {
+      'x-bookkeeprr-peer': '10.0.0.42',
+      'remote-user': 'alice',
+      'remote-groups': 'bookkeeprr-users',
+    };
+    for (let i = 0; i < 3; i++) {
+      const api = await authenticateRequest(
+        new NextRequest(new URL('/api/series', 'http://localhost'), { headers }),
+      );
+      expect(api.kind).toBe('authenticated');
+      if (api.kind !== 'authenticated') throw new Error();
+      expect(api.sessionTokenToSet).toBeUndefined();
+    }
+    // A non-browser client fetching a page (no Sec-Fetch-Mode, no HTML accept) gets none either.
+    const curl = await authenticateRequest(
+      new NextRequest(new URL('/library', 'http://localhost'), {
+        headers: { ...headers, accept: '*/*' },
+      }),
+    );
+    if (curl.kind !== 'authenticated') throw new Error();
+    expect(curl.sessionTokenToSet).toBeUndefined();
+    expect(await getDb().select().from(sessions)).toHaveLength(0);
+  });
+
   it('creates a fresh session when the cookie maps to a different user', async () => {
     await enableForwardAuth();
     const r1 = await authenticateRequest(
       mkReq({
-        'x-forwarded-for': '10.0.0.42',
+        'x-bookkeeprr-peer': '10.0.0.42',
         'remote-user': 'alice',
         'remote-groups': '',
       }),
@@ -91,7 +122,7 @@ describe('authenticateRequest: forward-auth integration', () => {
     const aliceToken = r1.sessionTokenToSet!;
     const r2 = await authenticateRequest(
       mkReq({
-        'x-forwarded-for': '10.0.0.42',
+        'x-bookkeeprr-peer': '10.0.0.42',
         'remote-user': 'bob',
         cookie: `bookkeeprr_session=${aliceToken}`,
       }),
@@ -114,7 +145,7 @@ describe('authenticateRequest: forward-auth integration', () => {
     await enableForwardAuth();
     const res = await authenticateRequest(
       mkReq({
-        'x-forwarded-for': '203.0.113.5',
+        'x-bookkeeprr-peer': '203.0.113.5',
         'remote-user': 'alice',
       }),
     );
@@ -125,7 +156,7 @@ describe('authenticateRequest: forward-auth integration', () => {
     await enableForwardAuth({ allowedGroups: ['bookkeeprr-users'] });
     const res = await authenticateRequest(
       mkReq({
-        'x-forwarded-for': '10.0.0.42',
+        'x-bookkeeprr-peer': '10.0.0.42',
         'remote-user': 'charlie',
         'remote-groups': 'random-team',
       }),
@@ -146,5 +177,25 @@ describe('authenticateRequest: forward-auth integration', () => {
     if (res.kind !== 'authenticated' || res.actor === 'system') throw new Error();
     expect(res.actor.userId).toBe(u.id);
     expect(res.sessionTokenToSet).toBeUndefined();
+  });
+  it('records the sign-in at most once a minute, not on every request', async () => {
+    await enableForwardAuth();
+    const headers = {
+      'x-bookkeeprr-peer': '10.0.0.42',
+      'remote-user': 'alice',
+      'remote-groups': 'bookkeeprr-users',
+    };
+    const api = () =>
+      authenticateRequest(new NextRequest(new URL('/api/series', 'http://localhost'), { headers }));
+    const first = await api();
+    if (first.kind !== 'authenticated' || first.actor === 'system') throw new Error();
+    const id = first.actor.userId;
+    const stamp = new Date(Date.now() - 10_000);
+    await updateUser(id, { lastLoginAt: stamp });
+    await api();
+    expect((await getUser(id))!.lastLoginAt!.getTime()).toBe(stamp.getTime());
+    await updateUser(id, { lastLoginAt: new Date(Date.now() - 120_000) });
+    await api();
+    expect((await getUser(id))!.lastLoginAt!.getTime()).toBeGreaterThan(Date.now() - 5_000);
   });
 });

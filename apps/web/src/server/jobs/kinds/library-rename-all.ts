@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { listAllSeries } from '@/server/db/series';
 import { applyRenamePlan } from '@/server/importer/rename';
+import { syncAfterLibraryChange } from '@/server/library-sync';
 import { logger } from '@/server/logger';
 import type { JobKindDescriptor } from '../types';
 import { DEFAULT_RETRY_POLICY } from '../types';
@@ -38,11 +39,13 @@ export const libraryRenameAllDescriptor: JobKindDescriptor<
       errors: [],
     };
 
+    const changed: number[] = [];
     for (const s of all) {
       result.seriesProcessed++;
       try {
-        const res = await applyRenamePlan(s.id);
+        const res = await applyRenamePlan(s.id, { sync: false });
         if (res.renamed > 0) {
+          changed.push(s.id);
           result.seriesChanged++;
           result.filesRenamed += res.renamed;
         }
@@ -57,6 +60,9 @@ export const libraryRenameAllDescriptor: JobKindDescriptor<
         result.errors.push({ seriesId: s.id, message });
       }
     }
+
+    // One media-server rescan per content type for the whole run.
+    if (changed.length > 0) await syncAfterLibraryChange(changed);
 
     log.info(
       {

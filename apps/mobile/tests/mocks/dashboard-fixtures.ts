@@ -1,0 +1,156 @@
+/**
+ * `GET /api/dashboard` in the server's wire shape (raw DB content-type keys,
+ * ISO strings). A busy three-member household with goals set; the session user
+ * is id 1 (see the /api/mobile/me handlers). Shared by the Jest handlers and
+ * the in-app e2e fetch mock, so it stays dependency-free.
+ */
+export const fixtureDashboard = {
+  period: 'week',
+  greetingName: 'Alex',
+  memberCount: 3,
+  continueItems: [],
+  personal: {
+    current: { minutes: 412, units: 186, booksFinished: 2, streakDays: 6 },
+    previous: { minutes: 330, units: 150, booksFinished: 3, streakDays: 0 },
+    distribution: [45, 80, 0, 62, 95, 70, 60],
+    trend: [120, 200, 180, 260, 300, 240, 330, 412, 280, 350, 300, 412],
+    favType: 'manga',
+  },
+  goals: {
+    goals: { yearlyBooks: 52, weeklyMinutes: 300, streakDays: 30 },
+    yearBooksDone: 41,
+    weekMinutesDone: 412,
+    streakDays: 6,
+  },
+  leaderboard: {
+    time: [
+      { userId: 1, displayName: 'Alex', avatarUrl: null, role: 'admin', value: 412 },
+      { userId: 2, displayName: 'Sam', avatarUrl: null, role: 'user', value: 305 },
+      { userId: 3, displayName: 'Member 3', avatarUrl: null, role: 'user', value: 0 },
+    ],
+    books: [
+      { userId: 2, displayName: 'Sam', avatarUrl: null, role: 'user', value: 3 },
+      { userId: 1, displayName: 'Alex', avatarUrl: null, role: 'admin', value: 2 },
+      { userId: 3, displayName: 'Member 3', avatarUrl: null, role: 'user', value: 0 },
+    ],
+    streak: [
+      { userId: 1, displayName: 'Alex', avatarUrl: null, role: 'admin', value: 6 },
+      { userId: 2, displayName: 'Sam', avatarUrl: null, role: 'user', value: 2 },
+      { userId: 3, displayName: 'Member 3', avatarUrl: null, role: 'user', value: 0 },
+    ],
+  },
+  format: {
+    byType: { manga: 210, comic: 64, light_novel: 48, audiobook: 90 },
+    totalMinutes: 412,
+  },
+  releases: [
+    {
+      seriesId: 1,
+      volumeId: 9101,
+      title: 'Vinland Saga',
+      contentType: 'manga',
+      coverUrl: null,
+      date: '2026-11-22',
+      whenLabel: 'Tomorrow',
+      detail: 'Vol. 28',
+      soon: true,
+    },
+    {
+      seriesId: 2,
+      volumeId: 9102,
+      title: 'Berserk',
+      contentType: 'manga',
+      coverUrl: null,
+      date: '2026-12-04',
+      whenLabel: 'Dec 4',
+      detail: 'Vol. 43',
+      soon: false,
+    },
+  ],
+  server: { minutes: 717, booksFinished: 5, units: 340, activeReaders: 2, totalMembers: 3 },
+  recent: [
+    {
+      seriesId: 2,
+      title: 'Berserk',
+      contentType: 'manga',
+      coverUrl: null,
+      author: 'Kentaro Miura',
+      addedAt: '2026-11-19T10:00:00Z',
+    },
+    {
+      seriesId: 1,
+      title: 'Vinland Saga',
+      contentType: 'manga',
+      coverUrl: null,
+      author: 'Makoto Yukimura',
+      addedAt: '2026-11-12T10:00:00Z',
+    },
+  ],
+  feed: [
+    {
+      id: 11,
+      kind: 'finished',
+      seriesId: 1,
+      volumeId: 3,
+      seriesTitle: 'Vinland Saga',
+      coverUrl: null,
+      contentType: 'manga',
+      createdAt: '2026-11-21T08:00:00Z',
+      actorId: 2,
+      actorName: 'Sam',
+      actorAvatarUrl: null,
+    },
+    {
+      id: 12,
+      kind: 'started',
+      seriesId: 2,
+      volumeId: 5,
+      seriesTitle: 'Berserk',
+      coverUrl: null,
+      contentType: 'manga',
+      createdAt: '2026-11-20T20:00:00Z',
+      actorId: 1,
+      actorName: 'Alex',
+      actorAvatarUrl: null,
+    },
+    {
+      id: 13,
+      kind: 'grabbed',
+      seriesId: 1,
+      volumeId: 4,
+      seriesTitle: 'Vinland Saga',
+      coverUrl: null,
+      contentType: 'manga',
+      createdAt: '2026-11-20T12:00:00Z',
+      actorId: null,
+      actorName: null,
+      actorAvatarUrl: null,
+    },
+  ],
+};
+
+/** `GET /api/dashboard/prefs`: every widget on, canonical order. */
+export const fixtureDashboardPrefs = {
+  order: [
+    'continue',
+    'personal',
+    'goals',
+    'leaderboard',
+    'format',
+    'feed',
+    'releases',
+    'server',
+    'recent',
+  ],
+  enabled: {
+    continue: true,
+    personal: true,
+    goals: true,
+    leaderboard: true,
+    format: true,
+    feed: true,
+    releases: true,
+    server: true,
+    recent: true,
+  },
+};

@@ -1,0 +1,107 @@
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+# Discover shelves and their states (fetch-mock fixtures, see the Discover
+# section of src/lib/e2e-fetch-mock.ts): a healthy manga shelf with one title
+# already in the library, a shelf whose provider failed, the metadata sources
+# sheet, the provider filter, Comics without a ComicVine key and the
+# sources-down banner on eBooks. Screenshots: disc-01 .. disc-05.
+# Assertions use testIDs: iOS collapses a Pressable's child Text into one label.
+- runFlow: { file: ../onboarding/connected.yaml }
+- tapOn: { id: 'btn-go-library' }
+- assertVisible: { id: 'screen-library-grid' }
+- tapOn:
+    id: 'tab-discover'
+    repeat: 2
+- extendedWaitUntil:
+    visible: { id: 'discover-row-trending' }
+    timeout: 15000
+- assertVisible: { id: 'discover-quickadd-101517' }
+- assertVisible: { id: 'discover-inlib-105778' }
+- assertVisible: { id: 'discover-row-failed-popular' }
+- assertVisible: { id: 'discover-sources-badge' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: disc-01-shelves
+
+# Metadata sources sheet (the mock user is an admin: Fix links show).
+- tapOn: { id: 'discover-sources' }
+- extendedWaitUntil:
+    visible: { id: 'discover-source-anilist' }
+    timeout: 10000
+- assertVisible: { id: 'discover-source-fix-comicvine' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: disc-02-sources
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'sheet-close' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- extendedWaitUntil:
+    notVisible: { id: 'discover-source-anilist' }
+    timeout: 10000
+
+# Provider filter. On manga every provider is unavailable (AniList failed,
+# MyAnimeList needs a key, MangaDex is off), so filter light novels instead.
+- tapOn: { id: 'discover-provider' }
+- extendedWaitUntil:
+    visible: { id: 'discover-provider-mal' }
+    timeout: 10000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: disc-03-provider
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'sheet-close' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- extendedWaitUntil:
+    notVisible: { id: 'discover-provider-mal' }
+    timeout: 10000
+- tapOn: { id: 'discover-type-novel' }
+- extendedWaitUntil:
+    visible: { id: 'discover-row-novel-trending' }
+    timeout: 10000
+- tapOn: { id: 'discover-provider' }
+- extendedWaitUntil:
+    visible: { id: 'discover-provider-novelupdates' }
+    timeout: 10000
+- tapOn: { id: 'discover-provider-novelupdates' }
+- extendedWaitUntil:
+    visible: { id: 'discover-provider-clear' }
+    timeout: 10000
+- tapOn: { id: 'discover-provider-clear' }
+- extendedWaitUntil:
+    visible: { id: 'discover-row-novel-fresh' }
+    timeout: 10000
+
+# Comics: ComicVine has no key.
+- tapOn: { id: 'discover-type-comic' }
+- extendedWaitUntil:
+    visible: { id: 'discover-comicvine-locked' }
+    timeout: 10000
+- assertVisible: { id: 'discover-comicvine-key' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: disc-04-comicvine
+
+# eBooks: Google Books failed, Open Library answered -> warn banner.
+- swipe:
+    from: { id: 'discover-type-comic' }
+    direction: LEFT
+- tapOn: { id: 'discover-type-ebook' }
+- extendedWaitUntil:
+    visible: { id: 'discover-provider-errors' }
+    timeout: 10000
+- assertVisible: { id: 'discover-row-ebook-trending' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: disc-05-sources-down

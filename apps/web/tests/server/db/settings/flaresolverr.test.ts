@@ -1,9 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedDb, type SeedHandle } from '../../../integration/helpers/seed';
-import {
-  flaresolverrSetting,
-  isFlaresolverrConfigured,
-} from '@/server/db/settings/flaresolverr';
+import { flaresolverrSetting, isFlaresolverrConfigured } from '@/server/db/settings/flaresolverr';
 
 let h: SeedHandle;
 beforeEach(async () => {

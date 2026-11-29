@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api-fetch';
 import { Button } from '@/components/ui/button';
+import { ReleaseNotes } from '@/components/ReleaseNotes';
 import {
   Dialog,
   DialogContent,
@@ -76,11 +77,7 @@ export function VersionHistoryDialog({
                   {r.publishedAt ? new Date(r.publishedAt).toLocaleDateString() : 'unknown'}
                 </div>
               </div>
-              {r.body ? (
-                <pre className="whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
-                  {r.body}
-                </pre>
-              ) : null}
+              {r.body ? <ReleaseNotes body={r.body} /> : null}
               <Link
                 href={r.htmlUrl}
                 target="_blank"

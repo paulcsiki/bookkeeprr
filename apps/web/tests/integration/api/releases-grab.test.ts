@@ -12,7 +12,10 @@ import {
 } from '@/server/integrations/qbittorrent/client';
 import { expectShape } from '../../helpers/assert-spec';
 import { ErrorResponse } from '@/server/openapi/schemas/common';
-import { ReleaseGrabResponse } from '@/server/openapi/schemas/releases';
+import { GrabConflictResponse, ReleaseGrabResponse } from '@/server/openapi/schemas/releases';
+import { ensureSuwayomiIndexer } from '@/server/db/indexers';
+import { suwayomiSetting } from '@/server/db/settings/suwayomi';
+import { confirmLink } from '@/server/db/suwayomi-links';
 
 let h: SeedHandle;
 let releaseId: number;
@@ -103,13 +106,83 @@ describe('POST /api/releases/[id]/grab', () => {
   it('409 when an active downloads row exists', async () => {
     await insertDownload({
       releaseId,
-      qbtHash: 'abcdef0123456789abcdef0123456789abcdef01',
+      client: 'qbittorrent',
+      clientRef: 'abcdef0123456789abcdef0123456789abcdef01',
       status: 'queued',
     });
     mockQbtHappy();
     const res = await POST(req({}), { params: Promise.resolve({ id: String(releaseId) }) });
     expect(res.status).toBe(409);
     await expectShape(ErrorResponse, res, 'POST /api/releases/{id}/grab');
+    const body = await expectShape(GrabConflictResponse, res, 'POST /api/releases/{id}/grab');
+    expect(body.code).toBe('already-grabbed');
+    expect(body.downloadId).toBeGreaterThan(0);
+  });
+
+  it('409 duplicate-grab carries downloadId; force revives the failed row (201)', async () => {
+    const downloadId = await insertDownload({
+      releaseId,
+      client: 'qbittorrent',
+      clientRef: 'abcdef0123456789abcdef0123456789abcdef01',
+      status: 'failed',
+    });
+    mockQbtHappy();
+    const blocked = await POST(req({}), { params: Promise.resolve({ id: String(releaseId) }) });
+    expect(blocked.status).toBe(409);
+    const conflict = await expectShape(
+      GrabConflictResponse,
+      blocked,
+      'POST /api/releases/{id}/grab',
+    );
+    expect(conflict.code).toBe('duplicate-grab');
+    expect(conflict.downloadId).toBe(downloadId);
+
+    mockQbtHappy();
+    const forced = await POST(req({ force: true }), {
+      params: Promise.resolve({ id: String(releaseId) }),
+    });
+    expect(forced.status).toBe(201);
+    const ok = await expectShape(ReleaseGrabResponse, forced, 'POST /api/releases/{id}/grab');
+    expect(ok.downloadId).toBe(downloadId);
+  });
+
+  it('409 suwayomi-not-linked for a release of a manga that is not the current link', async () => {
+    await suwayomiSetting.set({
+      enabled: true,
+      baseUrl: 'http://suwayomi:4567',
+      authMode: 'none',
+      username: '',
+      password: '',
+      preferredSources: [],
+      maxEnqueuePerSeriesPerCycle: 5,
+      maxConcurrentDownloads: 3,
+    });
+    const suwayomiIndexerId = await ensureSuwayomiIndexer();
+    await confirmLink(h.seriesId, {
+      sourceId: '100',
+      sourceName: 'Src',
+      mangaId: 2,
+      mangaTitle: 'M',
+      mangaUrl: '/manga/2',
+      thumbnailUrl: null,
+      chapterCount: null,
+    });
+    const staleId = await upsertReleaseByGuid({
+      indexerId: suwayomiIndexerId,
+      indexerGuid: 'suwayomi:1:10',
+      seriesId: h.seriesId,
+      title: 'Ch. 10',
+      link: 'suwayomi:1:10',
+      targetKind: 'chapter',
+      targetLow: 10,
+      targetHigh: 10,
+      sizeBytes: 0,
+      publishedAt: new Date(),
+    });
+    const res = await POST(req({}), { params: Promise.resolve({ id: String(staleId) }) });
+    expect(res.status).toBe(409);
+    const body = await expectShape(GrabConflictResponse, res, 'POST /api/releases/{id}/grab');
+    expect(body.code).toBe('suwayomi-not-linked');
   });
 
   it('503 when qbt not configured', async () => {

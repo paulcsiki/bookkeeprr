@@ -9,6 +9,7 @@ import { describe, it, expect } from 'vitest';
 import {
   isScanItemAlreadyOwned,
   matchExistingSeries,
+  withoutOwnedFiles,
   type ExistingSeriesEntry,
 } from '@/server/importer/owned-check';
 import type { ScanItem } from '@/server/importer/import-scan';
@@ -65,11 +66,17 @@ function makeSeries(
     totalChapters: null,
     status: 'releasing',
     monitoring: 'all',
+    monitoringAuto: false,
     granularity: 'volume',
+    ownedThroughChapter: null,
+    futureFloor: null,
     rootPath: '/library/manga/test-series',
     qualityProfileId: 1,
     groupId: null,
     addedAt: new Date(0),
+    monitoringAutoDisabledAt: null,
+    collectionOptOut: false,
+    addedByUserId: null,
     updatedAt: new Date(0),
     extraSearchTermsJson: '[]',
     ...overrides,
@@ -262,5 +269,76 @@ describe('matchExistingSeries', () => {
     const s = makeSeries({ titleEnglish: 'Solo Leveling', contentType: 'manga' });
     const item = makeItem({ detectedTitle: 'Solo Leveling v01-v03', contentType: 'manga' });
     expect(matchExistingSeries(item, [makeEntry(s, [1])])).toBeNull();
+  });
+});
+
+describe('folder items (manga/comic): ownership is decided per file', () => {
+  const dir = '/library/comics/Solo Leveling';
+  const s = makeSeries({ titleEnglish: 'Solo Leveling', contentType: 'manga' });
+
+  it('does not hide new volumes dropped into an owned series folder', () => {
+    const item = makeItem({
+      path: dir,
+      detectedTitle: 'Solo Leveling',
+      contentType: 'manga',
+      files: [`${dir}/v08.cbz`, `${dir}/Solo Leveling v09.cbz`],
+    });
+    const owned = makeEntry(s, [1, 2, 3, 4, 5, 6, 7]);
+    expect(isScanItemAlreadyOwned(item, [owned])).toBe(false);
+    expect(withoutOwnedFiles(item, [owned]).files).toEqual(item.files);
+  });
+
+  it('drops only the files whose volume is already owned', () => {
+    const item = makeItem({
+      path: dir,
+      detectedTitle: 'Solo Leveling',
+      contentType: 'manga',
+      files: [`${dir}/Solo Leveling v01 (copy).cbz`, `${dir}/Solo Leveling v08.cbz`],
+    });
+    const owned = makeEntry(s, [1]);
+    expect(withoutOwnedFiles(item, [owned]).files).toEqual([`${dir}/Solo Leveling v08.cbz`]);
+  });
+
+  it('hides the folder when every file is an owned volume', () => {
+    const item = makeItem({
+      path: dir,
+      detectedTitle: 'Solo Leveling',
+      contentType: 'manga',
+      files: [`${dir}/v01.cbz`, `${dir}/v02.cbz`],
+    });
+    expect(isScanItemAlreadyOwned(item, [makeEntry(s, [1, 2])])).toBe(true);
+  });
+});
+
+describe('loose single-file items: the volume comes from the file name', () => {
+  const s = makeSeries({ id: 5, titleEnglish: 'Overlord', contentType: 'light_novel' });
+  const file = '/library/books/Overlord v03.epub';
+  const item = makeItem({
+    path: file,
+    detectedTitle: 'Overlord',
+    contentType: 'light_novel',
+    files: [file],
+  });
+
+  it('is not hidden when only volume 1 is owned', () => {
+    expect(isScanItemAlreadyOwned(item, [makeEntry(s, [1])])).toBe(false);
+  });
+
+  it('is hidden when its own volume is owned', () => {
+    expect(isScanItemAlreadyOwned(item, [makeEntry(s, [3])])).toBe(true);
+  });
+
+  it('is offered as that volume of the existing series', () => {
+    expect(matchExistingSeries(item, [makeEntry(s, [1])])?.volume).toBe(3);
+  });
+
+  it('keeps volume 1 for a file with no volume marker', () => {
+    const plain = makeItem({
+      path: '/library/books/Overlord.epub',
+      detectedTitle: 'Overlord',
+      contentType: 'light_novel',
+      files: ['/library/books/Overlord.epub'],
+    });
+    expect(matchExistingSeries(plain, [makeEntry(s, [])])?.volume).toBe(1);
   });
 });

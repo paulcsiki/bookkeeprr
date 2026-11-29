@@ -1,953 +1,1795 @@
-import { useState, useMemo, useEffect } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  View,
-  Text,
-  ScrollView,
-  RefreshControl,
-  Linking,
-  TextInput,
-  Pressable,
   BackHandler,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  Text,
+  View,
+  useWindowDimensions,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated from 'react-native-reanimated';
+import { useIsFocused, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { NavigationProp } from '@react-navigation/native';
 import {
-  Filter,
-  Search,
-  LibraryBig,
-  ArrowLeft,
-  FolderPlus,
-  Info,
+  ArrowUpDown,
+  ChevronRight,
   CloudOff,
+  Compass,
+  Bell,
+  BellOff,
+  Folder,
+  FolderInput,
+  FolderPlus,
+  LayoutGrid,
+  Library as LibraryIcon,
+  List,
+  MoreHorizontal,
+  MoreVertical,
+  Plus,
+  Search,
+  Wand2,
+  X,
 } from 'lucide-react-native';
-import { ScreenContainer } from '@/components/ScreenContainer';
-import { AppBar } from '@/components/AppBar';
-import { IconButton } from '@/components/IconButton';
-import { Skeleton } from '@/components/Skeleton';
-import { EmptyState } from '@/components/EmptyState';
-import { Cover } from '@/components/Cover';
-import { ContentTypePill } from '@/components/Pill';
+import { RenameAllSheet } from '@/features/library/RenameAllSheet';
+import { collectionTypeOf } from '@/features/collections/model';
 import { useTokens } from '@/theme/ThemeProvider';
-import { fonts } from '@/theme/typography';
+import { fonts, text } from '@/theme/typography';
+import { TRANSPARENT } from '@/theme/color';
+import {
+  ActionList,
+  BackButton,
+  BarIconButton,
+  Banner,
+  Button,
+  CompactTitleBar,
+  DropMenu,
+  Fab,
+  LargeTitle,
+  SearchBarButton,
+  SearchField,
+  SelectionBar,
+  Sheet,
+  SheetHeader,
+  Skeleton,
+  TAB_BAR_CLEARANCE,
+  useBottomClearance,
+  LARGE_TITLE_SCROLL,
+  toast,
+  useDeviceNoun,
+  useKitPlatform,
+  type MenuItem,
+} from '@/components/kit';
 import {
   useLibrary,
   useLibrarySummary,
-  useUpdateAvailable,
   useDownloads,
   useLibraryGroups,
+  useMe,
+  useSetSeriesMonitoring,
+  monitorDidNotStick,
+  useFetchSeriesDetail,
 } from '@/api/hooks';
 import { useBookSeriesMemberMap } from '@/api/hooks/useBookSeries';
+import { useFetchSeriesChapters } from '@/api/hooks/useSeriesDetail';
+import { isOnlineNow } from '@/state/connectivityStore';
 import { GridCard } from '@/features/library/GridCard';
 import { ListRow } from '@/features/library/ListRow';
-import { FilterChipRow } from '@/features/library/FilterChipRow';
-import { GroupRow } from '@/features/library/groups/GroupRow';
-import { FolderCard } from '@/features/library/groups/FolderCard';
-import { BookSeriesRow } from '@/features/library/BookSeriesRow';
-import { BookSeriesCard } from '@/features/library/BookSeriesCard';
-import { GroupCrumbsBar } from '@/features/library/groups/GroupCrumbsBar';
 import {
-  GroupDndProvider,
-  DropTarget,
-  SeriesDragSource,
-} from '@/features/library/groups/GroupDndProvider';
-import { MoveToGroupSheet } from '@/features/library/groups/MoveToGroupSheet';
+  GroupCard,
+  GroupListRow,
+  GroupStrip,
+  GroupStripTile,
+  type FanCover,
+} from '@/features/library/GroupTile';
+import {
+  FastScroll,
+  createFractionStore,
+  INDEX_LETTERS,
+  LetterRail,
+  indexTrackFits,
+  indexTrackHeight,
+} from '@/features/library/LetterIndex';
+import { rowIndexOf, rowsOf, type VirtualRow } from '@/features/library/virtualRows';
+import {
+  phoneRowFirstKey,
+  phoneRowIndexOfKey,
+  useKeepTopItem,
+} from '@/features/library/useKeepTopItem';
+import { FlashList, type FlashListRef } from '@shopify/flash-list';
+import { useQuickReturn } from '@/components/kit/useQuickReturn';
+import { useWindowSideInsets } from '@/components/SideInsets';
+import { isPhoneLandscape } from '@/responsive/usePhoneLandscape';
+import { BookCard, BookListRow } from '@/features/library/BookTile';
+import { OfflineRow, OfflineTile } from '@/features/library/OfflineTile';
+import { TypeChipsBar } from '@/features/library/TypeChipsBar';
+import { LibraryFilterSheet } from '@/features/library/LibraryFilterSheet';
+import {
+  SeriesActionsSheet,
+  seriesActionItems,
+  useReadTarget,
+  pickReadTarget,
+  needsChapters,
+  type SeriesActionHandlers,
+} from '@/features/library/SeriesActionsSheet';
+import {
+  HEALTH_OPTIONS,
+  MON_OPTIONS,
+  READ_OPTIONS,
+  apiSortFor,
+  buildLibraryItems,
+  groupCountsLine,
+  itemKey,
+  letterOf,
+  phoneColumnsFor,
+  seriesCountOf,
+  showsLetterIndex,
+  sortLabel,
+  statsParts,
+  typeCounts,
+  FRESH_OPTIONS,
+  type LibraryItem,
+} from '@/features/library/libraryModel';
+import { MoveToGroupSheet, type MoveSeries } from '@/features/library/groups/MoveToGroupSheet';
 import { CreateGroupSheet } from '@/features/library/groups/CreateGroupSheet';
 import { GroupActionsSheet } from '@/features/library/groups/GroupActionsSheet';
 import { RenameGroupSheet } from '@/features/library/groups/RenameGroupSheet';
 import { DeleteGroupConfirmSheet } from '@/features/library/groups/DeleteGroupConfirmSheet';
 import {
-  childrenOf,
+  crumbChain,
   descendantGroupIds,
   displayPath,
   seriesUnderGroup,
   type GroupNode,
 } from '@/features/library/groups/lib';
-import { UpdateBanner } from '@/features/updates/UpdateBanner';
+import { useOpenSearch } from '@/navigation/shellActions';
 import { NetworkErrorScreen } from '@/features/system/NetworkErrorScreen';
 import { useIsOnline, useOnlineGate } from '@/features/system/online';
 import { useOfflineLibrarySeries } from '@/features/system/offlineContent';
-import { ChangelogTrigger } from '@/features/updates/ChangelogTrigger';
+import { useOfflineDownloads } from '@/features/reader/lib/useOfflineDownloads';
 import { applyLibraryFilters } from '@/features/library/applyFilters';
-import { useLibraryFilter, type LibrarySort } from '@/state/libraryFilterStore';
+import { libraryContentCounts } from '@bookkeeprr/logic';
+import { useLibraryFilter } from '@/state/libraryFilterStore';
 import { useLayout } from '@/responsive/useLayout';
+import LibraryTablet from '@/features/library/tablet/LibraryTablet';
+import {
+  LibraryPlaceProvider,
+  useLibraryPlace,
+  useScrollPlace,
+} from '@/features/library/libraryPlace';
 import type { LibraryStackParamList, AppTabsParamList } from '@/navigation/types';
 import type { SeriesSummary } from '@/api/schemas';
 
-// Mono section eyebrow per the design (library-groups-screens.jsx:84-86):
-// `GROUPS · n`, `IN THIS GROUP · n`, `UNGROUPED · n`.
-function SectionLabel({ label, n }: { label: string; n: number }) {
-  const t = useTokens();
-  return (
-    <Text
+type Nav = NativeStackNavigationProp<LibraryStackParamList>;
+type SheetKind =
+  'filter' | 'more' | 'series' | 'group' | 'move' | 'selectionMore' | 'rename-all' | null;
+
+/** iOS cannot present a modal while another is still being dismissed (the new
+ * one silently never appears), so a sheet opened from another sheet waits for
+ * the first one's close animation (220ms) plus the UIKit dismissal. */
+const CHAIN_MS = 520;
+/** Height of the quick-return chip bar on a phone turned to landscape. */
+const LANDSCAPE_CHIP_BAR = 44;
+
+type RowCtx = {
+  renderCell: (it: LibraryItem) => ReactNode;
+  renderRow: (it: LibraryItem) => ReactNode;
+  numCols: number;
+  gutter: number;
+  rule: string;
+};
+
+/**
+ * One virtualized row. Memoized on the row and `deps` (everything the row's
+ * look depends on), so a scroll-driven render of the screen leaves it alone.
+ */
+const LibraryRowView = memo(function LibraryRowView({
+  row,
+  ctx,
+}: {
+  row: VirtualRow;
+  /** Changes whenever what the row shows changes (only its identity matters here). */
+  deps: object;
+  ctx: { current: RowCtx };
+}) {
+  const c = ctx.current;
+  return row.kind === 'grid' ? (
+    <View style={{ paddingHorizontal: c.gutter }}>
+      <Grid
+        cols={c.numCols}
+        cells={row.items.map((it) => ({ key: itemKey(it), node: c.renderCell(it) }))}
+      />
+    </View>
+  ) : (
+    <View
       style={{
-        paddingHorizontal: 14,
-        marginTop: 4,
-        marginBottom: 10,
-        fontFamily: fonts.mono.regular,
-        fontSize: 10.5,
-        letterSpacing: 1.26, // 0.12em × 10.5px
-        color: t.textMuted,
+        paddingHorizontal: c.gutter,
+        borderTopWidth: row.first ? 1 : 0,
+        borderTopColor: c.rule,
       }}
     >
-      {label} · {n}
-    </Text>
+      {c.renderRow(row.item)}
+    </View>
+  );
+});
+
+/** Grid of fixed-width cells (3 per row on phones, 4 / 6 on tablets). */
+function Grid({
+  cols,
+  cells,
+  onCellLayout,
+}: {
+  cols: number;
+  cells: Array<{ key: string; node: ReactNode }>;
+  /** Cell y within the grid (letter index jumps). */
+  onCellLayout?: ((key: string, y: number) => void) | undefined;
+}) {
+  const gap = cols >= 4 ? 4 : cols === 2 ? 8 : 6;
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -gap }}>
+      {cells.map((c) => (
+        <View
+          key={c.key}
+          onLayout={onCellLayout ? (e) => onCellLayout(c.key, e.nativeEvent.layout.y) : undefined}
+          style={{ width: `${100 / cols}%`, paddingHorizontal: gap, marginBottom: 20 }}
+        >
+          {c.node}
+        </View>
+      ))}
+    </View>
   );
 }
 
-function sortRows(rows: SeriesSummary[], sort: LibrarySort): SeriesSummary[] {
-  if (sort === 'volumes:desc') {
-    return [...rows].sort((a, b) => b.volumes - a.volumes);
-  }
-  if (sort === 'progress:asc') {
-    // Sort by download ratio ascending (least progress first)
-    const ratio = (s: SeriesSummary) => (s.volumes > 0 ? s.downloaded / s.volumes : 1);
-    return [...rows].sort((a, b) => ratio(a) - ratio(b));
-  }
-  // API already sorted for the other keys; return as-is.
-  return rows;
+function CenteredState({
+  icon: Icon,
+  dashed,
+  title,
+  body,
+  children,
+  testID,
+}: {
+  icon: typeof Search;
+  dashed?: boolean;
+  title: string;
+  body?: string;
+  children?: ReactNode;
+  testID?: string;
+}) {
+  const t = useTokens();
+  return (
+    <View testID={testID} style={{ alignItems: 'center', paddingTop: 40, paddingHorizontal: 16 }}>
+      <View
+        style={{
+          width: 56,
+          height: 56,
+          borderRadius: 16,
+          alignItems: 'center',
+          justifyContent: 'center',
+          borderWidth: 1,
+          borderStyle: dashed ? 'dashed' : 'solid',
+          borderColor: t.border,
+          backgroundColor: dashed ? TRANSPARENT : t.elevated,
+        }}
+      >
+        <Icon size={24} color={t.textMuted} />
+      </View>
+      <Text
+        style={{
+          marginTop: 16,
+          textAlign: 'center',
+          fontFamily: fonts.sans.semibold,
+          fontSize: 18,
+          color: t.text,
+        }}
+      >
+        {title}
+      </Text>
+      {body ? (
+        <Text
+          style={{
+            marginTop: 6,
+            textAlign: 'center',
+            fontFamily: fonts.sans.regular,
+            fontSize: 14,
+            lineHeight: 20,
+            color: t.textMuted,
+          }}
+        >
+          {body}
+        </Text>
+      ) : null}
+      {children ? <View style={{ marginTop: 20, alignSelf: 'stretch' }}>{children}</View> : null}
+    </View>
+  );
 }
 
+/**
+ * The Library tab. Tablets and unfolded foldables get the tablet Library (its
+ * own toolbar, groups strip, fluid grid and press-point menus); the phone
+ * class keeps this screen. The class follows the window size, never the
+ * orientation, so rotating does not swap screens.
+ */
 export default function Library() {
+  const { isTablet } = useLayout();
+  // The place (open group, filter sheet, scroll) lives above the swap so a fold
+  // or unfold keeps the user where they were.
+  return (
+    <LibraryPlaceProvider>{isTablet ? <LibraryTablet /> : <LibraryPhone />}</LibraryPlaceProvider>
+  );
+}
+
+function LibraryPhone() {
   const t = useTokens();
-  const navigation = useNavigation<NativeStackNavigationProp<LibraryStackParamList>>();
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  // Group browse position: null = library root, otherwise the open group's id.
-  const [path, setPath] = useState<number | null>(null);
-  const filter = useLibraryFilter();
-  // Map client sort keys to the subset the API understands. New client-only keys
-  // fall back to added_at:desc; sorting is then applied client-side below.
-  const apiSort: 'added_at:desc' | 'added_at:asc' | 'title:asc' =
-    filter.sort === 'volumes:desc' || filter.sort === 'progress:asc'
-      ? 'added_at:desc'
-      : filter.sort;
-  const q = useLibrary({ page: 1, limit: 50, sort: apiSort, q: query.trim() || undefined });
-  const groupsQ = useLibraryGroups();
-  const { memberMap: bookSeriesMemberMap, bookSeriesList } = useBookSeriesMemberMap();
-  const summary = useLibrarySummary();
-  const update = useUpdateAvailable();
-  const [bannerDismissed, setBannerDismissed] = useState(false);
-  const showBanner = update.available && !bannerDismissed && update.serverCurrent !== null;
-  const downloads = useDownloads();
-  const layout = useLayout();
+  // "this phone" on a phone, "this iPad" / "this tablet" in a narrow tablet window.
+  const device = useDeviceNoun();
+  const insets = useSafeAreaInsets();
+  const kit = useKitPlatform();
+  const android = kit === 'android';
+  const navigation = useNavigation<Nav>();
+  const route = useRoute<RouteProp<LibraryStackParamList, 'LibraryHome'>>();
+  const openSearch = useOpenSearch();
+  const bottomClearance = useBottomClearance(TAB_BAR_CLEARANCE);
   const online = useIsOnline();
   const { gate } = useOnlineGate();
+  const filter = useLibraryFilter();
+  const me = useMe();
+  const isAdmin = me.data?.role === 'admin';
+  const gutter = 20;
+  const { width: winW, height: winH } = useWindowDimensions();
+  const sideInsets = useWindowSideInsets();
+  const landscape = isPhoneLandscape(winW, winH);
+  const numCols = phoneColumnsFor(
+    filter.coverSize,
+    winW,
+    winH,
+    winW - sideInsets.left - sideInsets.right - gutter * 2,
+  );
+  // Small covers (4 columns): smaller status chips, the ring alone says "new".
+  const compact = filter.coverSize === 's';
+  // The type pill says nothing while one content type is selected.
+  const showType = filter.contentTypes.length !== 1;
+
+  // Android M3 search view (iOS uses the global search screen instead).
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const q = useLibrary({ sort: apiSortFor(filter.sort), q: query.trim() || undefined });
+  const groupsQ = useLibraryGroups();
+  const { memberMap, bookSeriesList } = useBookSeriesMemberMap();
+  const summary = useLibrarySummary();
+  const downloads = useDownloads();
   const offlineSeries = useOfflineLibrarySeries();
-  const numCols =
-    layout.class === 'tablet-landscape' ? 6 : layout.class === 'tablet-portrait' ? 4 : 2;
+  const phone = useOfflineDownloads();
+  const monitoring = useSetSeriesMonitoring();
 
-  // Build a map of seriesId → download progress (0–1) for active downloads.
-  const liveProgressBySeriesId = new Map<number, number>();
-  for (const d of downloads.data?.downloads ?? []) {
-    if (
-      d.series !== null &&
-      (d.status === 'downloading' || d.status === 'queued') &&
-      d.progress != null
-    ) {
-      liveProgressBySeriesId.set(d.series.id, d.progress);
-    }
-  }
-
-  const filteredRows = useMemo(() => {
-    const rows = applyLibraryFilters(q.data?.rows ?? [], {
-      contentTypes: filter.contentTypes,
-      read: filter.read,
-      mon: filter.mon,
-      health: filter.health,
-    });
-    return sortRows(rows, filter.sort);
-  }, [q.data?.rows, filter.contentTypes, filter.read, filter.mon, filter.health, filter.sort]);
-
-  // Browse mode = the screen's existing no-filter/no-search condition. Any
-  // active facet/sort (filter.isFiltered, the same check the filter badge uses)
-  // or a search query switches to flat mode, where the groups UI fully hides
-  // and the existing grid/list of all matches renders unchanged.
-  const browseMode = !filter.isFiltered() && query.trim().length === 0;
-  const groups = groupsQ.data?.groups ?? [];
-  // Resolve the open group from the live groups list — if it was deleted on the
-  // server (or groups haven't loaded yet), fall back to the root view.
-  const currentGroup = path !== null ? (groups.find((g) => g.id === path) ?? null) : null;
-  const activePath = currentGroup?.id ?? null;
-  const inGroup = browseMode && currentGroup !== null;
-  const childGroups = browseMode ? childrenOf(groups, activePath) : [];
-  // Series shown in browse mode: directly in the open group (or ungrouped at root).
-  const memberRows = browseMode ? filteredRows.filter((s) => s.groupId === activePath) : [];
-  const allRows = q.data?.rows ?? [];
-
-  // In browse mode, collapse member titles into book-series cards so the
-  // library grid mirrors the web's collapseForView behaviour. Emit one
-  // book-series card per distinct book-series id; hide the individual member
-  // series from the series list. The book-series card only appears when at
-  // least one member is visible in the current group context (memberRows).
-  //
-  // When search/filter is active (browseMode === false) the flat list renders
-  // unchanged — member titles surface individually, matching web behaviour.
-  const { bookSeriesCards, standaloneRows } = useMemo(() => {
-    if (!browseMode) return { bookSeriesCards: [], standaloneRows: memberRows };
-    const emitted = new Set<number>();
-    const cards: typeof bookSeriesList = [];
-    const standalone: typeof memberRows = [];
-    for (const s of memberRows) {
-      const bsId = bookSeriesMemberMap.get(s.id);
-      if (bsId !== undefined) {
-        if (!emitted.has(bsId)) {
-          const bs = bookSeriesList.find((b) => b.id === bsId);
-          if (bs) {
-            cards.push(bs);
-            emitted.add(bsId);
-          } else {
-            // book series not found in list (shouldn't happen) — show as standalone
-            standalone.push(s);
-          }
-        }
-        // else already emitted — skip this member
-      } else {
-        standalone.push(s);
+  const liveProgress = useMemo(() => {
+    const m = new Map<number, number>();
+    for (const d of downloads.data?.downloads ?? []) {
+      if (d.series && (d.status === 'downloading' || d.status === 'queued') && d.progress != null) {
+        m.set(d.series.id, d.progress);
       }
     }
-    return { bookSeriesCards: cards, standaloneRows: standalone };
-  }, [browseMode, memberRows, bookSeriesMemberMap, bookSeriesList]);
+    return m;
+  }, [downloads.data]);
+  const phoneBySeries = useMemo(() => {
+    const m = new Map<number, string[]>();
+    for (const it of phone.items) {
+      if (it.seriesId != null && !it.broken) m.set(it.seriesId, it.readableKeys);
+    }
+    return m;
+  }, [phone.items]);
 
-  const rowsToRender = browseMode ? standaloneRows : filteredRows;
+  // ---- data -------------------------------------------------------------
+  const rows = useMemo(() => q.data?.rows ?? [], [q.data]);
+  const groups = useMemo(() => groupsQ.data?.groups ?? [], [groupsQ.data]);
+  const pool = useMemo(
+    () =>
+      applyLibraryFilters(rows, {
+        contentTypes: filter.contentTypes,
+        read: 'all',
+        mon: 'all',
+        health: 'all',
+      }),
+    [rows, filter.contentTypes],
+  );
+  const matched = useMemo(
+    () =>
+      applyLibraryFilters(pool, {
+        contentTypes: [],
+        read: filter.read,
+        mon: filter.mon,
+        health: filter.health,
+        fresh: filter.fresh,
+      }),
+    [pool, filter.read, filter.mon, filter.health, filter.fresh],
+  );
+  const facetCount = filter.facetCount();
+  const flat = filter.isNarrowed() || query.trim().length > 0;
 
-  // Android hardware back pops the group path (to the parent) before the
-  // default behavior (leaving the screen) applies. There is no prior
-  // hardware-back interception in the app, so this uses the standard RN
-  // BackHandler subscription directly.
-  const parentId = currentGroup?.parentId ?? null;
+  const place = useLibraryPlace();
+  const [path, setPath] = useState<number | null>(route.params?.groupId ?? place.path.current);
   useEffect(() => {
-    if (!inGroup) return;
+    place.path.current = path;
+  }, [place, path]);
+  // Global search picks a group by navigating here with `groupId`: open it.
+  const routeGroupId = route.params?.groupId;
+  useEffect(() => {
+    if (routeGroupId === undefined) return;
+    setPath(routeGroupId);
+    setSearchOpen(false);
+    setQuery('');
+    navigation.setParams({ groupId: undefined });
+  }, [routeGroupId, navigation]);
+  const currentGroup = path !== null ? (groups.find((g) => g.id === path) ?? null) : null;
+  const inGroup = !flat && currentGroup !== null;
+  const cwd = inGroup ? currentGroup.id : null;
+  const parentId = currentGroup?.parentId ?? null;
+
+  const items = useMemo(
+    () =>
+      buildLibraryItems({
+        rows: matched,
+        groups,
+        cwd,
+        flat,
+        sort: filter.sort,
+        memberMap,
+        bookSeriesList,
+      }),
+    [matched, groups, cwd, flat, filter.sort, memberMap, bookSeriesList],
+  );
+  const shownSeries = useMemo(() => seriesCountOf(items), [items]);
+  // Phone: groups live in a horizontal strip above the grid / list, not as
+  // cover-sized cells.
+  const stripGroups = useMemo(() => items.filter((i) => i.kind === 'group'), [items]);
+  const bodyItems = useMemo(() => items.filter((i) => i.kind !== 'group'), [items]);
+  const bodyKeys = useMemo(() => bodyItems.map(itemKey), [bodyItems]);
+  const itemLetter = (it: LibraryItem) =>
+    letterOf(
+      it.kind === 'book' ? it.book.name : it.kind === 'series' ? it.series.title : it.group.name,
+    );
+  // Derived once per data change, not per render (1500 series: these walk every row).
+  const onlineCounts = useMemo(() => typeCounts(rows), [rows]);
+  const presentLetters = useMemo(() => new Set(bodyItems.map(itemLetter)), [bodyItems]);
+  const stats = useMemo(
+    () => statsParts(rows, groups.length, summary.data?.total),
+    [rows, groups.length, summary.data?.total],
+  );
+  const itemKindCounts = useMemo(
+    () => ({
+      groups: stripGroups.length,
+      bookSeries: bodyItems.filter((i) => i.kind === 'book').length,
+      series: bodyItems.filter((i) => i.kind === 'series').length,
+    }),
+    [stripGroups, bodyItems],
+  );
+  const groupSubline = (g: GroupNode) => {
+    const c = libraryContentCounts(
+      seriesUnderGroup(rows, groups, g.id).map((s) => s.id),
+      (id) => memberMap.get(id),
+    );
+    return groupCountsLine({ groups: g.subgroupCount, ...c });
+  };
+  const fanOf = (g: GroupNode): FanCover[] =>
+    seriesUnderGroup(rows, groups, g.id)
+      .slice(0, 3)
+      .map((s) => ({ id: s.id, title: s.title, coverUrl: s.coverUrl, contentType: s.contentType }));
+
+  // ---- sheets -----------------------------------------------------------
+  const [sheet, setSheet] = useState<SheetKind>(place.filterOpen.current ? 'filter' : null);
+  useEffect(() => {
+    place.filterOpen.current = sheet === 'filter';
+  }, [place, sheet]);
+  const [seriesTarget, setSeriesTarget] = useState<SeriesSummary | null>(null);
+  const [groupTarget, setGroupTarget] = useState<GroupNode | null>(null);
+  const [moveTargets, setMoveTargets] = useState<MoveSeries[]>([]);
+  const [createTarget, setCreateTarget] = useState<{ parentId: number | null } | null>(null);
+  const [renameTarget, setRenameTarget] = useState<GroupNode | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<GroupNode | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => (timer.current ? clearTimeout(timer.current) : undefined), []);
+  const chain = (next: () => void) => {
+    setSheet(null);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(next, CHAIN_MS);
+  };
+
+  // ---- Android contextual selection --------------------------------------
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const selecting = android && selected.size > 0;
+  const toggleSelected = (id: number) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const selectedRows = useMemo(() => rows.filter((r) => selected.has(r.id)), [rows, selected]);
+  const singleSelected = selectedRows.length === 1 ? selectedRows[0]! : null;
+  const selectionRead = useReadTarget(sheet === 'selectionMore' ? singleSelected : null);
+
+  // Android hardware back: leave selection, then search, then pop the group.
+  // Only while Library is the visible screen (it stays mounted under other
+  // tabs and pushed series pages, where this listener would swallow Back).
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (!focused || (!selecting && !searchOpen && !inGroup)) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      setPath(parentId);
+      if (selecting) setSelected(new Set());
+      else if (searchOpen) {
+        setSearchOpen(false);
+        setQuery('');
+      } else setPath(parentId);
       return true;
     });
     return () => sub.remove();
-  }, [inGroup, parentId]);
+  }, [focused, selecting, searchOpen, inGroup, parentId]);
 
-  // Group management sheets. createTarget doubles as the open flag so the
-  // sheet can target the root (parentId null) and still be closed.
-  const [createTarget, setCreateTarget] = useState<{ parentId: number | null } | null>(null);
-  const [actionsGroup, setActionsGroup] = useState<GroupNode | null>(null);
-  const [renameTarget, setRenameTarget] = useState<GroupNode | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<GroupNode | null>(null);
-  const onNewGroup = (newParentId: number | null) => setCreateTarget({ parentId: newParentId });
+  // ---- Read button: resolve the volume to open, then the reader / player ----
+  const fetchDetail = useFetchSeriesDetail();
+  const fetchChapters = useFetchSeriesChapters();
+  const openReader = (s: SeriesSummary) => {
+    // Series with chapter files may open their next chapter. Offline the
+    // chapters fetch would pause forever: open by volume then.
+    Promise.all([
+      fetchDetail(s.id),
+      needsChapters(s) && isOnlineNow() ? fetchChapters(s.id) : undefined,
+    ])
+      .then(([detail, chapters]) => {
+        const target = pickReadTarget(s.contentType, detail.volumesList, chapters);
+        if (!target) {
+          toast({ message: 'Nothing to open yet', tone: 'info' });
+          openSeries(s);
+          return;
+        }
+        navigation.navigate('Reader', {
+          ...target,
+          coverUrl: s.coverUrl,
+          title: s.title,
+          contentType: s.contentType,
+        });
+      })
+      .catch(() =>
+        toast({
+          message:
+            s.contentType === 'audio' ? "Couldn't open the player" : "Couldn't open the reader",
+          tone: 'err',
+        }),
+      );
+  };
 
-  // If the open path sat inside the deleted subtree, pop to the deleted
-  // group's parent (groups here is the pre-invalidation snapshot, so the
-  // descendant walk still sees the deleted nodes).
+  // ---- A-Z index: cell positions + scroll metrics ---------------------------
+  const listRef = useRef<FlashListRef<VirtualRow>>(null);
+  // `useScrollPlace` and the jumps below speak `scrollTo({ y })`; the virtualized
+  // list takes an offset.
+  const scrollRef = useMemo(
+    () => ({
+      current: {
+        scrollTo: (o: { y: number; animated?: boolean }) =>
+          listRef.current?.scrollToOffset({ offset: o.y, animated: o.animated ?? false }),
+      },
+    }),
+    [],
+  );
+  const outerY = useRef(0);
+  const bodyY = useRef(0);
+  const stripY = useRef<number | null>(null);
+  const contentH = useRef(1);
+  const viewH = useRef(1);
+  // Read only by the fast-scroll thumb, which subscribes: scrolling must not re-render the screen.
+  const scrollFrac = useRef(createFractionStore()).current;
+  const scrollPlace = useScrollPlace(place, scrollRef);
+  const scrollToContentY = (y: number, animated = false) =>
+    scrollRef.current.scrollTo({ y: Math.max(0, y), animated });
+
+  // ---- scroll: compact bar + sticky chips --------------------------------
+  const [scrolled, setScrolled] = useState(false);
+  const [stuck, setStuck] = useState(false);
+  const chipsY = useRef<number | null>(null);
+  // Landscape phone: no compact title bar (only the status inset stays) and the
+  // chip row is a quick-return bar that hides on scroll down.
+  const barH = insets.top + (landscape ? 0 : android ? 64 : 44);
+  const chipBarH = landscape ? LANDSCAPE_CHIP_BAR : 56;
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const y = e.nativeEvent.contentOffset.y;
+    const s = y > LARGE_TITLE_SCROLL;
+    setScrolled((p) => (p === s ? p : s));
+    const st = chipsY.current !== null && y > chipsY.current - barH;
+    setStuck((p) => (p === st ? p : st));
+    // The virtualized list reports its sizes with each scroll event.
+    const { contentSize, layoutMeasurement } = e.nativeEvent;
+    if (contentSize) {
+      contentH.current = contentSize.height;
+      scrollPlace.onContentSizeChange(contentSize.width, contentSize.height);
+    }
+    if (layoutMeasurement) viewH.current = layoutMeasurement.height;
+    const max = contentH.current - viewH.current;
+    if (max > 0) scrollFrac.set(Math.min(1, Math.max(0, y / max)));
+    scrollPlace.onScrollEvent(e);
+  };
+  const quick = useQuickReturn(landscape, barH + chipBarH, onScroll);
+
+  // A turn or a grid/list switch re-chunks the rows, so the same pixel offset
+  // would land on other series: keep the first visible series at the top.
+  const onRowsViewable = useKeepTopItem({
+    listRef,
+    layoutKey: `${filter.view}:${numCols}`,
+    dataKey: [
+      filter.sort,
+      query.trim(),
+      path ?? '',
+      filter.contentTypes.join(','),
+      filter.read,
+      filter.mon,
+      filter.health,
+      filter.fresh,
+    ].join('|'),
+    rowFirstKey: phoneRowFirstKey(bodyKeys[0]),
+    rowIndexOfKey: phoneRowIndexOfKey(bodyKeys, numCols, filter.view === 'grid'),
+    offset: barH + chipBarH,
+    topKeyRef: place.topKey,
+    ready: bodyKeys.length > 0,
+    onUnplaceable: scrollPlace.restoreFraction,
+  });
+
+  // ---- navigation helpers ---------------------------------------------------
+  const openSeries = (s: { id: number }) =>
+    navigation.navigate('SeriesOverview', { seriesId: String(s.id) });
+  const openSettings = (screen: 'LibraryScan') =>
+    navigation.getParent<NavigationProp<AppTabsParamList>>()?.navigate('Settings', { screen });
+  // Both Add actions open the global Search screen in Discover scope.
+  const addSeries = gate(() => openSearch({ scope: 'discover' }));
+  const onFilter = online
+    ? () => setSheet('filter')
+    : () => toast({ message: 'Unavailable offline', tone: 'info' });
+  const clearAll = () => {
+    filter.clearFilters();
+    setQuery('');
+  };
+
+  const toggleMonitor = (list: SeriesSummary[]) => {
+    const on = list.some((s) => !s.monitored);
+    // Monitor only patches the unmonitored ones; the rest keep their mode.
+    const turnedOn = list.filter((s) => !s.monitored).length;
+    const kept = list.length - turnedOn;
+    monitoring.mutate(
+      { series: list, monitored: on },
+      {
+        onSuccess: (stored) =>
+          on && monitorDidNotStick(stored)
+            ? toast({
+                message:
+                  list.length === 1
+                    ? `Monitoring is still off for "${list[0]!.title}"`
+                    : 'Monitoring is still off for some of these series',
+                tone: 'err',
+              })
+            : toast({
+                message:
+                  list.length === 1
+                    ? on
+                      ? stored[0] === 'all' &&
+                        list[0]!.contentType !== 'ebook' &&
+                        list[0]!.contentType !== 'audio'
+                        ? `Monitoring all volumes of "${list[0]!.title}"`
+                        : `Monitoring "${list[0]!.title}"`
+                      : `Stopped monitoring "${list[0]!.title}"`
+                    : on
+                      ? kept > 0
+                        ? `Monitoring ${turnedOn} more series (${kept} already monitored)`
+                        : `Monitoring ${list.length} series`
+                      : `Stopped monitoring ${list.length} series`,
+                tone: 'ok',
+              }),
+        onError: () => toast({ message: "Couldn't update monitoring", tone: 'err' }),
+      },
+    );
+  };
+  const removeFromPhone = (s: SeriesSummary) => {
+    const keys = phoneBySeries.get(s.id);
+    if (!keys) return;
+    phone
+      .removeMany(keys)
+      .then(() => toast({ message: `Removed from ${device}`, tone: 'ok' }))
+      .catch(() => toast({ message: "Couldn't remove the download", tone: 'err' }));
+  };
+  const moveOf = (s: SeriesSummary): MoveSeries => ({
+    id: s.id,
+    title: s.title,
+    coverUrl: s.coverUrl,
+    groupId: s.groupId,
+  });
+  // Convert to collection: admins, every title a standalone ebook (or every
+  // one an audiobook) in no collection yet.
+  const convertable = (list: readonly SeriesSummary[]) => {
+    const ct = list[0] ? collectionTypeOf(list[0].contentType) : null;
+    return (
+      isAdmin &&
+      ct !== null &&
+      list.every((x) => x.contentType === list[0]!.contentType && !memberMap.has(x.id))
+    );
+  };
+  const openConvert = (list: readonly SeriesSummary[]) => {
+    const ct = list[0] ? collectionTypeOf(list[0].contentType) : null;
+    if (!ct) return;
+    navigation.navigate('CollectionMatch', {
+      mode: 'convert',
+      contentType: ct,
+      seriesIds: list.map((x) => x.id),
+    });
+  };
+  const handlersFor = (s: SeriesSummary, close: () => void): SeriesActionHandlers => ({
+    onRead: (params) => {
+      close();
+      navigation.navigate('Reader', {
+        ...params,
+        coverUrl: s.coverUrl,
+        title: s.title,
+        contentType: s.contentType,
+      });
+    },
+    onOpen: () => {
+      close();
+      openSeries(s);
+    },
+    onMove: gate(() =>
+      chain(() => {
+        setMoveTargets([moveOf(s)]);
+        setSheet('move');
+      }),
+    ),
+    onToggleMonitor: gate(() => {
+      close();
+      toggleMonitor([s]);
+    }),
+    onDownload: () => {
+      close();
+      navigation.navigate('SeriesVolumes', { seriesId: String(s.id) });
+    },
+    onRemoveFromPhone: () => {
+      close();
+      removeFromPhone(s);
+    },
+    onConvert: convertable([s])
+      ? gate(() => {
+          close();
+          openConvert([s]);
+        })
+      : undefined,
+  });
+
+  const onSeriesPress = (s: SeriesSummary) => (selecting ? toggleSelected(s.id) : openSeries(s));
+  const onSeriesLongPress = (s: SeriesSummary) => {
+    // Android selection mode exists for the bulk actions (Move, Monitor),
+    // which are admin-only; members get the single-series actions sheet
+    // rather than an empty selection bar.
+    if (android && isAdmin) toggleSelected(s.id);
+    else {
+      setSeriesTarget(s);
+      setSheet('series');
+    }
+  };
+  const onGroupLongPress = (g: GroupNode) => {
+    if (!isAdmin) return;
+    setGroupTarget(g);
+    setSheet('group');
+  };
   const onGroupDeleted = (deletedParentId: number | null) => {
-    if (
-      path !== null &&
-      deleteTarget !== null &&
-      descendantGroupIds(groups, deleteTarget.id).has(path)
-    ) {
+    if (path !== null && deleteTarget && descendantGroupIds(groups, deleteTarget.id).has(path)) {
       setPath(deletedParentId);
     }
   };
 
-  // Long-press target for the Move-to-group sheet. Phones only: tablet
-  // long-press is reserved for drag-and-drop — tablets reach the
-  // sheet via the series detail's Group row instead.
-  const [moveSeries, setMoveSeries] = useState<SeriesSummary | null>(null);
-  const onSeriesLongPress = layout.isTablet ? undefined : (s: SeriesSummary) => setMoveSeries(s);
+  // ---- header pieces --------------------------------------------------------
+  const MoreIcon = android ? MoreVertical : MoreHorizontal;
+  const libraryMenu: MenuItem[] = [
+    ...(!android
+      ? [{ icon: Plus, label: 'Add series', id: 'add', onPress: () => chain(addSeries) }]
+      : []),
+    ...(isAdmin
+      ? [
+          {
+            icon: FolderPlus,
+            label: 'New group',
+            id: 'new-group',
+            onPress: gate(() => chain(() => setCreateTarget({ parentId: null }))),
+          },
+          {
+            icon: FolderInput,
+            label: 'Import a folder',
+            id: 'import',
+            hint: android ? undefined : 'Settings',
+            onPress: gate(() => {
+              setSheet(null);
+              openSettings('LibraryScan');
+            }),
+          },
+          {
+            icon: Wand2,
+            label: 'Rename all',
+            id: 'rename-all',
+            onPress: gate(() => chain(() => setSheet('rename-all'))),
+          },
+        ]
+      : []),
+  ];
+  const headerTrailing = inGroup ? (
+    isAdmin ? (
+      <BarIconButton
+        icon={MoreIcon}
+        label="Group actions"
+        testID="btn-group-actions"
+        onPress={() => {
+          setGroupTarget(currentGroup);
+          setSheet('group');
+        }}
+      />
+    ) : null
+  ) : (
+    <>
+      {isAdmin ? (
+        <BarIconButton
+          icon={MoreIcon}
+          label="More library actions"
+          testID="library-more"
+          onPress={() => setSheet('more')}
+        />
+      ) : null}
+      {!android ? (
+        <Pressable
+          testID="library-add"
+          accessibilityRole="button"
+          accessibilityLabel="Add series"
+          onPress={addSeries}
+          style={({ pressed }) => ({
+            width: 44,
+            height: 44,
+            borderRadius: 22,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: t.primary,
+            transform: [{ scale: pressed ? 0.95 : 1 }],
+          })}
+        >
+          <Plus size={22} color={t.primaryFg} />
+        </Pressable>
+      ) : null}
+    </>
+  );
 
-  // Tablet drag-and-drop: real drag of series covers onto folder cards /
-  // breadcrumbs. The provider is inert on phones and in flat mode (no
-  // groups UI → no drop targets). While a drag is live the grid's scroll is
-  // locked so the measured drop frames stay valid.
-  const dndEnabled = layout.isTablet && browseMode;
-  const [dndDragging, setDndDragging] = useState(false);
-
-  const rootSubtitle = summary.data
-    ? `${summary.data.total} SERIES · ${summary.data.monitored} MONITORED · ${summary.data.missing} MISSING`
-    : q.data
-      ? `${q.data.total} SERIES · ${q.data.rows.filter((s) => s.monitored).length} MONITORED · ${q.data.rows.filter((s) => s.downloaded < s.volumes).length} MISSING`
-      : '0 SERIES';
-  const subtitle =
-    inGroup && currentGroup
-      ? `${displayPath(groups, currentGroup.id).toUpperCase()} · ${seriesUnderGroup(allRows, groups, currentGroup.id).length} SERIES`
-      : rootSubtitle;
-
-  if (online && q.isLoading) {
-    return (
-      <ScreenContainer testID={`screen-library-${filter.view}`}>
-        <ScrollView contentContainerStyle={{ padding: 16, gap: 16 }}>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
-            {Array.from({ length: 8 }).map((_, i) => (
-              <View key={i} style={{ width: '47%' }}>
-                <Skeleton variant="card" />
-              </View>
-            ))}
-          </View>
+  const crumbs = currentGroup ? crumbChain(groups, currentGroup.id) : [];
+  const groupHeader = inGroup ? (
+    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+      <View style={{ marginLeft: -4, marginTop: 2 }}>
+        <BackButton
+          testID="group-back-chip"
+          label={
+            parentId !== null
+              ? `Back to ${groups.find((g) => g.id === parentId)?.name ?? 'Library'}`
+              : 'Back to Library'
+          }
+          onBack={() => setPath(parentId)}
+        />
+      </View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          accessibilityLabel="Breadcrumb"
+          contentContainerStyle={{ alignItems: 'center', gap: 4 }}
+        >
+          <Pressable testID="group-crumb-library" onPress={() => setPath(null)}>
+            <Text style={{ fontFamily: fonts.sans.regular, fontSize: 12.5, color: t.textMuted }}>
+              Library
+            </Text>
+          </Pressable>
+          {crumbs.slice(0, -1).map((c) => (
+            <View key={c.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <ChevronRight size={12} color={t.textMuted} />
+              <Pressable onPress={() => setPath(c.id)}>
+                <Text
+                  style={{ fontFamily: fonts.sans.regular, fontSize: 12.5, color: t.textMuted }}
+                >
+                  {c.name}
+                </Text>
+              </Pressable>
+            </View>
+          ))}
         </ScrollView>
-      </ScreenContainer>
-    );
-  }
+        <LargeTitle
+          title={currentGroup.name}
+          subtitle={
+            <Text
+              style={{
+                marginTop: 4,
+                fontFamily: fonts.mono.regular,
+                fontSize: 12,
+                color: t.textMuted,
+              }}
+            >
+              {groupCountsLine(itemKindCounts)}
+            </Text>
+          }
+          trailing={headerTrailing}
+        />
+      </View>
+    </View>
+  ) : null;
 
-  // Online error with no cached data: the blocking retry screen.
+  // ---- render helpers -----------------------------------------------------
+  const flatPath = (s: SeriesSummary) => (flat && s.groupId !== null ? s.groupPath : undefined);
+  const renderCell = (it: LibraryItem): ReactNode => {
+    if (it.kind === 'group') {
+      return (
+        <GroupCard
+          group={it.group}
+          fan={fanOf(it.group)}
+          subline={groupSubline(it.group)}
+          hot={false}
+          onPress={() => setPath(it.group.id)}
+          onLongPress={isAdmin ? () => onGroupLongPress(it.group) : undefined}
+        />
+      );
+    }
+    if (it.kind === 'book') {
+      return (
+        <BookCard
+          book={it.book}
+          members={it.members}
+          liveProgress={liveProgress}
+          narrow
+          compact={compact}
+          showType={showType}
+          onPress={() =>
+            navigation.navigate('BookSeriesDetail', { bookSeriesId: String(it.book.id) })
+          }
+        />
+      );
+    }
+    const s = it.series;
+    return (
+      <GridCard
+        series={s}
+        downloadProgress={liveProgress.get(s.id) ?? null}
+        onPhone={phoneBySeries.has(s.id)}
+        selected={selecting ? selected.has(s.id) : undefined}
+        groupPath={flatPath(s)}
+        narrow
+        compact={compact}
+        showType={showType}
+        onRead={() => openReader(s)}
+        onPress={() => onSeriesPress(s)}
+        onLongPress={() => onSeriesLongPress(s)}
+      />
+    );
+  };
+  const renderRow = (it: LibraryItem): ReactNode => {
+    if (it.kind === 'group') {
+      return (
+        <GroupListRow
+          key={itemKey(it)}
+          group={it.group}
+          subline={groupSubline(it.group)}
+          onPress={() => setPath(it.group.id)}
+          onLongPress={isAdmin ? () => onGroupLongPress(it.group) : undefined}
+        />
+      );
+    }
+    if (it.kind === 'book') {
+      return (
+        <BookListRow
+          key={itemKey(it)}
+          book={it.book}
+          members={it.members}
+          liveProgress={liveProgress}
+          onPress={() =>
+            navigation.navigate('BookSeriesDetail', { bookSeriesId: String(it.book.id) })
+          }
+        />
+      );
+    }
+    const s = it.series;
+    return (
+      <ListRow
+        key={itemKey(it)}
+        series={s}
+        downloadProgress={liveProgress.get(s.id) ?? null}
+        onPhone={phoneBySeries.has(s.id)}
+        selected={selecting ? selected.has(s.id) : undefined}
+        groupPath={flatPath(s)}
+        onPress={() => onSeriesPress(s)}
+        onLongPress={onSeriesLongPress && (() => onSeriesLongPress(s))}
+      />
+    );
+  };
+
+  // ---- full-screen branches ---------------------------------------------------
+  const view = filter.view;
+  const loading = online && q.isLoading && !q.data;
+  const empty = online && !loading && rows.length === 0 && groups.length === 0 && !flat;
+  // The series rows exist only in the final branch below (online, loaded, not empty, with items).
+  const showRows = online && !loading && !empty && items.length > 0;
+  const virtualRows = useMemo(
+    () => (showRows ? rowsOf(bodyItems, view === 'grid' ? numCols : 1, view === 'grid') : []),
+    [showRows, bodyItems, view, numCols],
+  );
+  // Rows are memoized: they re-render when their data or `rowsDeps` change, not on
+  // every scroll-driven render of this screen. The latest render helpers are
+  // read through a ref, so the row callbacks never go stale.
+  const rowCtx = useRef({ renderCell, renderRow, numCols, gutter, rule: t.border });
+  rowCtx.current = { renderCell, renderRow, numCols, gutter, rule: t.border };
+  const rowsDeps = useMemo(
+    () => ({
+      selecting,
+      selected,
+      liveProgress,
+      phoneBySeries,
+      compact,
+      showType,
+      flat,
+      isAdmin,
+      groups,
+      view,
+      numCols,
+      gutter,
+      rule: t.border,
+      online,
+    }),
+    [
+      selecting,
+      selected,
+      liveProgress,
+      phoneBySeries,
+      compact,
+      showType,
+      flat,
+      isAdmin,
+      groups,
+      view,
+      numCols,
+      gutter,
+      t.border,
+      online,
+    ],
+  );
   if (online && q.isError && !q.data) {
     return <NetworkErrorScreen cachedCount={0} onRetry={() => q.refetch()} />;
   }
 
-  // Offline with no cached library data: the query is paused (no error, never
-  // resolves), so neither the skeleton nor the online error branch can run.
-  // Surface the downloaded-series grid (or an empty state) instead so the user
-  // can still reach what they've saved.
-  if (!online && !q.data) {
-    return (
-      <ScreenContainer testID={`screen-library-${filter.view}`}>
-        <AppBar
-          large
-          title="Library"
-          subtitle={`DOWNLOADED · ${offlineSeries.length}`}
-          trailing={
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <IconButton
-                testID="btn-search"
-                accessibilityLabel="Search library"
-                onPress={() => {
-                  setSearchOpen((open) => {
-                    if (open) setQuery('');
-                    return !open;
-                  });
+  const offlineRows = offlineSeries.filter(
+    (r) => filter.contentTypes.length === 0 || filter.contentTypes.includes(r.contentType),
+  );
+  const offlineCounts = typeCounts(
+    offlineSeries.map((r) => ({ contentType: r.contentType }) as SeriesSummary),
+  );
+  const counts = online ? onlineCounts : offlineCounts;
+  const total = online ? rows.length : offlineSeries.length;
+
+  const chipsBar = (prefix: string) => (
+    <TypeChipsBar
+      prefix={prefix}
+      gutter={gutter}
+      counts={counts}
+      total={total}
+      inGroupCount={inGroup ? shownSeries : null}
+      facetCount={facetCount}
+      onFilter={onFilter}
+    />
+  );
+
+  const activeFacets = (
+    [
+      ['read', READ_OPTIONS, 'Reading', filter.read, () => filter.setRead('all')],
+      ['mon', MON_OPTIONS, 'Monitoring', filter.mon, () => filter.setMon('all')],
+      ['fresh', FRESH_OPTIONS, 'Arrivals', filter.fresh, () => filter.setFresh('all')],
+      ['health', HEALTH_OPTIONS, 'On disk', filter.health, () => filter.setHealth('all')],
+    ] as const
+  ).filter(([, , , v]) => v !== 'all');
+
+  let body: ReactNode;
+  if (!online) {
+    body =
+      offlineSeries.length === 0 ? (
+        <CenteredState
+          icon={CloudOff}
+          title="No downloaded series"
+          body="Download volumes while you're online to read them offline."
+        />
+      ) : offlineRows.length === 0 ? (
+        <CenteredState icon={Search} title="Nothing saved for this filter">
+          <Button variant="secondary" label="Show all" onPress={() => filter.setContentTypes([])} />
+        </CenteredState>
+      ) : view === 'grid' ? (
+        <Grid
+          cols={numCols}
+          cells={offlineRows.map((r) => ({
+            key: r.readableKey,
+            node: (
+              <OfflineTile
+                row={r}
+                onPress={() =>
+                  r.seriesId != null
+                    ? navigation.navigate('SeriesOverview', { seriesId: String(r.seriesId) })
+                    : undefined
+                }
+              />
+            ),
+          }))}
+        />
+      ) : (
+        <View style={{ borderTopWidth: 1, borderTopColor: t.border }}>
+          {offlineRows.map((r) => (
+            <OfflineRow
+              key={r.readableKey}
+              row={r}
+              onPress={() =>
+                r.seriesId != null
+                  ? navigation.navigate('SeriesOverview', { seriesId: String(r.seriesId) })
+                  : undefined
+              }
+            />
+          ))}
+        </View>
+      );
+  } else if (loading) {
+    body = (
+      <View testID="library-loading" accessibilityState={{ busy: true }}>
+        <Grid
+          cols={numCols}
+          cells={Array.from({ length: numCols * 3 }, (_, i) => ({
+            key: `sk${i}`,
+            node: (
+              <View style={{ gap: 8 }}>
+                <Skeleton
+                  variant="cover"
+                  width="100%"
+                  style={{ aspectRatio: 2 / 3, borderRadius: 8 }}
+                />
+                <Skeleton variant="line" width="80%" />
+                <Skeleton variant="line" width="50%" />
+              </View>
+            ),
+          }))}
+        />
+      </View>
+    );
+  } else if (empty) {
+    body = (
+      <CenteredState
+        testID="library-empty"
+        icon={LibraryIcon}
+        title="Your library is empty"
+        body="Add your first series and bookkeeprr starts watching every indexer you've connected for new volumes, issues and books."
+      >
+        <View style={{ gap: 10 }}>
+          <Button
+            testID="library-empty-add"
+            size="lg"
+            icon={Compass}
+            label="Find something to add"
+            onPress={addSeries}
+          />
+          {isAdmin ? (
+            <Button
+              testID="library-empty-import"
+              size="lg"
+              variant="secondary"
+              label="Import a folder"
+              onPress={gate(() => openSettings('LibraryScan'))}
+            />
+          ) : null}
+        </View>
+      </CenteredState>
+    );
+  } else if (items.length === 0) {
+    body =
+      inGroup && currentGroup ? (
+        <CenteredState
+          testID="library-group-empty"
+          icon={Folder}
+          dashed
+          title="This group is empty"
+          {...(isAdmin
+            ? { body: 'Long-press any series in your library and choose Move to group.' }
+            : {})}
+        >
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flex: 1 }}>
+              <Button variant="secondary" label="Back" onPress={() => setPath(parentId)} />
+            </View>
+            {isAdmin ? (
+              <View style={{ flex: 1 }}>
+                <Button
+                  variant="danger"
+                  label="Delete group"
+                  onPress={gate(() => setDeleteTarget(currentGroup))}
+                />
+              </View>
+            ) : null}
+          </View>
+        </CenteredState>
+      ) : (
+        <CenteredState
+          testID="library-no-matches"
+          icon={Search}
+          title={
+            query.trim() ? `No titles match "${query.trim()}"` : 'No series match these filters'
+          }
+          body={
+            query.trim()
+              ? 'Try a different spelling, or search by series name.'
+              : 'Loosen a filter to see more of your library.'
+          }
+        >
+          <Button
+            testID="library-clear-filters"
+            variant="secondary"
+            label="Clear search and filters"
+            onPress={clearAll}
+          />
+        </CenteredState>
+      );
+  } else {
+    const strip =
+      stripGroups.length > 0 ? (
+        <View
+          onLayout={(e) => {
+            stripY.current = e.nativeEvent.layout.y;
+          }}
+        >
+          <GroupStrip count={stripGroups.length} gutter={gutter}>
+            {stripGroups.map((it) =>
+              it.kind === 'group' ? (
+                <GroupStripTile
+                  key={itemKey(it)}
+                  group={it.group}
+                  fan={fanOf(it.group)}
+                  subline={groupSubline(it.group)}
+                  onPress={() => setPath(it.group.id)}
+                  onMenu={isAdmin ? () => onGroupLongPress(it.group) : undefined}
+                />
+              ) : null,
+            )}
+          </GroupStrip>
+        </View>
+      ) : null;
+    // The series themselves are the list's rows (virtualized); only the groups
+    // strip lives in the header.
+    body = strip;
+  }
+
+  // A-Z index for title sorts (phone, 8+ items in view).
+  const indexOn =
+    online && !loading && !selecting && showsLetterIndex(filter.sort, bodyItems.length);
+  const railLetters = filter.sort === 'title:desc' ? [...INDEX_LETTERS].reverse() : INDEX_LETTERS;
+  const stickyH = chipBarH;
+  // The A-Z track sits between the pinned bars and the bottom edge of the page.
+  const [pageH, setPageH] = useState(0);
+  const indexTop = landscape ? barH + chipBarH + 8 : barH + 140;
+  const indexBottom = landscape ? 16 : bottomClearance + (android ? 72 : 24);
+  const trackOk = (isAndroid: boolean) =>
+    !landscape ||
+    pageH === 0 ||
+    indexTrackFits(indexTrackHeight(pageH, indexTop, indexBottom), isAndroid);
+  const jumpToLetter = (l: string) => {
+    const idx = bodyItems.findIndex((x) => itemLetter(x) === l);
+    if (idx < 0) return;
+    // Rows have no measured offsets: scroll to the row, leaving room under the pinned bars.
+    void listRef.current?.scrollToIndex({
+      index: rowIndexOf(idx, numCols, view === 'grid'),
+      animated: false,
+      viewOffset: -(barH + stickyH),
+    });
+  };
+  const letterAtFrac = (fr: number) => {
+    const it = bodyItems[Math.min(bodyItems.length - 1, Math.floor(fr * bodyItems.length))];
+    return it ? itemLetter(it) : null;
+  };
+  // Header stats are shortcuts: series clears filters, monitored filters,
+  // groups scrolls to the strip.
+  const toGroups = () => {
+    clearAll();
+    setPath(null);
+    setTimeout(() => {
+      if (stripY.current !== null) {
+        // Header offsets are measured inside the list header, below the content padding.
+        scrollToContentY(
+          insets.top + 8 + outerY.current + bodyY.current + stripY.current - barH - stickyH,
+          true,
+        );
+      }
+    }, 60);
+  };
+
+  const title = inGroup && currentGroup ? currentGroup.name : 'Library';
+  const showChips = !empty;
+  const fabVisible = android && !inGroup && !loading && !selecting && online;
+
+  return (
+    <View
+      testID={`screen-library-${view}`}
+      onLayout={(e) => setPageH(e.nativeEvent.layout.height)}
+      style={{ flex: 1, backgroundColor: t.bg }}
+    >
+      <>
+        <FlashList
+          ref={listRef}
+          testID="library-scroll"
+          data={virtualRows}
+          extraData={rowsDeps}
+          keyExtractor={(r: VirtualRow) => r.key}
+          getItemType={(r: VirtualRow) => r.kind}
+          onViewableItemsChanged={onRowsViewable}
+          renderItem={({ item: r }: { item: VirtualRow }) => (
+            <LibraryRowView row={r} deps={rowsDeps} ctx={rowCtx} />
+          )}
+          onScroll={quick.onScrollJs}
+          onContentSizeChange={(w: number, h: number) => {
+            contentH.current = h;
+            scrollPlace.onContentSizeChange(w, h);
+          }}
+          onLayout={(e: LayoutChangeEvent) => {
+            viewH.current = e.nativeEvent.layout.height;
+            scrollPlace.onViewLayout(e);
+          }}
+          scrollEventThrottle={16}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            online ? (
+              <RefreshControl
+                refreshing={q.isFetching && !q.isLoading}
+                onRefresh={() => {
+                  q.refetch();
+                  groupsQ.refetch();
+                }}
+                tintColor={t.primary}
+                colors={[t.primary]}
+                progressBackgroundColor={t.elevated}
+              />
+            ) : undefined
+          }
+          contentContainerStyle={{
+            paddingTop: insets.top + 8,
+            paddingBottom: bottomClearance,
+          }}
+          ListHeaderComponent={
+            <>
+              <View style={{ paddingHorizontal: gutter }}>
+                {android && !inGroup ? (
+                  <View style={{ marginBottom: 20 }}>
+                    {searchOpen ? (
+                      <SearchField
+                        value={query}
+                        onChangeText={setQuery}
+                        placeholder="Search your library"
+                        onBack={() => {
+                          setSearchOpen(false);
+                          setQuery('');
+                        }}
+                      />
+                    ) : (
+                      <SearchBarButton
+                        testID="library-search-bar"
+                        onOpen={() => setSearchOpen(true)}
+                      />
+                    )}
+                  </View>
+                ) : null}
+                {inGroup ? (
+                  groupHeader
+                ) : (
+                  <LargeTitle
+                    title="Library"
+                    subtitle={
+                      loading ? (
+                        <View style={{ marginTop: 8 }}>
+                          <Skeleton variant="line" width={190} />
+                        </View>
+                      ) : (
+                        <Text
+                          testID="library-stats"
+                          style={{
+                            marginTop: 4,
+                            fontFamily: fonts.mono.regular,
+                            fontSize: 12,
+                            color: t.textMuted,
+                          }}
+                        >
+                          {!online ? (
+                            `${offlineSeries.length} saved on ${device}`
+                          ) : !stats ? (
+                            'Nothing here yet'
+                          ) : (
+                            <>
+                              <Text
+                                testID="library-stats-series"
+                                accessibilityRole="button"
+                                accessibilityLabel={`${stats.series}: show everything`}
+                                onPress={clearAll}
+                              >
+                                {stats.series}
+                              </Text>
+                              {' · '}
+                              <Text
+                                testID="library-stats-monitored"
+                                accessibilityRole="button"
+                                accessibilityLabel={`${stats.monitored}: filter to monitored`}
+                                onPress={() => filter.setMon('monitored')}
+                              >
+                                {stats.monitored}
+                              </Text>
+                              {' · '}
+                              <Text
+                                testID="library-stats-groups"
+                                accessibilityRole="button"
+                                accessibilityLabel={`${stats.groups}: jump to groups`}
+                                onPress={toGroups}
+                              >
+                                {stats.groups}
+                              </Text>
+                              {stats.size ? ` · ${stats.size}` : ''}
+                            </>
+                          )}
+                        </Text>
+                      )
+                    }
+                    trailing={online ? headerTrailing : null}
+                  />
+                )}
+                {!online ? (
+                  <View style={{ marginTop: 16 }}>
+                    <Banner
+                      tone="warn"
+                      icon={CloudOff}
+                      title="Offline."
+                      testID="library-offline-banner"
+                    >
+                      {`Showing the ${offlineSeries.length} ${offlineSeries.length === 1 ? 'title' : 'titles'} saved on ${device}.`}
+                    </Banner>
+                  </View>
+                ) : null}
+              </View>
+
+              {showChips ? (
+                <View
+                  onLayout={(e) => {
+                    chipsY.current = e.nativeEvent.layout.y;
+                  }}
+                  style={{ marginTop: 16, paddingVertical: 10 }}
+                >
+                  {chipsBar('')}
+                </View>
+              ) : null}
+
+              <View
+                style={{ paddingHorizontal: gutter }}
+                onLayout={(e) => {
+                  outerY.current = e.nativeEvent.layout.y;
                 }}
               >
-                <Search size={18} color={searchOpen ? t.primary : t.textMuted} strokeWidth={1.75} />
-              </IconButton>
-              <IconButton
-                testID="btn-filter"
-                accessibilityLabel="Filter"
-                onPress={gate(() => navigation.navigate('FilterSheet'))}
-                badge={filter.isFiltered()}
-              >
-                <Filter
-                  size={18}
-                  color={filter.isFiltered() ? t.primary : t.textMuted}
-                  strokeWidth={1.75}
-                />
-              </IconButton>
-            </View>
-          }
-        />
-        {offlineSeries.length === 0 ? (
-          <ScrollView
-            contentContainerStyle={{ padding: 24, flexGrow: 1, justifyContent: 'center' }}
-          >
-            <EmptyState
-              variant="primary"
-              icon={CloudOff}
-              title="No downloaded series"
-              body="Download volumes while you're online to read them offline."
-            />
-          </ScrollView>
-        ) : (
-          <ScrollView contentContainerStyle={{ paddingVertical: 16 }}>
-            <Text
-              style={{
-                paddingHorizontal: 14,
-                marginBottom: 10,
-                fontFamily: fonts.mono.regular,
-                fontSize: 10.5,
-                letterSpacing: 1.26,
-                color: t.textMuted,
-              }}
-            >
-              DOWNLOADED · {offlineSeries.length}
-            </Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 4 }}>
-              {offlineSeries.map((r) => (
-                <View
-                  key={r.readableKey}
-                  style={{ width: `${100 / numCols}%`, paddingHorizontal: 4, marginBottom: 16 }}
-                >
-                  <Pressable
-                    testID={`offline-series-${r.readableKey}`}
-                    accessibilityRole="button"
-                    onPress={() =>
-                      r.seriesId != null
-                        ? navigation.navigate('SeriesOverview', { seriesId: String(r.seriesId) })
-                        : undefined
-                    }
+                {online && !loading && !empty && rows.length > 0 ? (
+                  <View
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 }}
                   >
-                    <Cover uri={r.coverUrl} hue={r.hue} title={r.title}>
-                      <View style={{ position: 'absolute', top: 7, left: 7 }}>
-                        <ContentTypePill type={r.contentType} size="xs" />
-                      </View>
-                    </Cover>
+                    <Pressable
+                      testID="library-sort"
+                      accessibilityRole="button"
+                      accessibilityLabel={`Sorted by ${sortLabel(filter.sort)}`}
+                      onPress={onFilter}
+                      style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40 }}
+                    >
+                      <ArrowUpDown size={14} color={t.textMuted} />
+                      <Text
+                        style={{ fontFamily: fonts.sans.regular, fontSize: 13, color: t.textMuted }}
+                      >
+                        {sortLabel(filter.sort)}
+                      </Text>
+                    </Pressable>
                     <Text
                       numberOfLines={1}
                       style={{
-                        fontFamily: fonts.sans.medium,
-                        fontSize: 12.5,
-                        color: t.text,
-                        marginTop: 6,
-                      }}
-                    >
-                      {r.title}
-                    </Text>
-                    <Text
-                      style={{
-                        fontFamily: fonts.mono.regular,
-                        fontSize: 9,
-                        letterSpacing: 0.4,
+                        flex: 1,
+                        fontFamily: fonts.sans.regular,
+                        fontSize: 13,
                         color: t.textMuted,
-                        marginTop: 2,
                       }}
                     >
-                      {r.volumeCount} {r.volumeCount === 1 ? 'VOLUME' : 'VOLUMES'}
+                      {flat ? `· ${shownSeries} of ${rows.length} shown` : ''}
                     </Text>
-                  </Pressable>
-                </View>
-              ))}
-            </View>
-          </ScrollView>
-        )}
-      </ScreenContainer>
-    );
-  }
-
-  // In browse mode an empty filteredRows just means every series lives in a
-  // group (or the open group is empty) — the groups UI still renders. The
-  // whole-library empty state only applies when there are no groups either.
-  //
-  // When a search or filter is active (browseMode === false), an empty result
-  // must NOT take this full-screen branch: it has no AppBar, so it would hide
-  // the search field and filter button and leave no way to clear the query
-  // (you had to restart the app). Instead we fall through to the normal render
-  // and show an inline "no matches" message below the still-visible controls.
-  if (filteredRows.length === 0 && !q.isLoading && browseMode && groups.length === 0) {
-    return (
-      <ScreenContainer testID={`screen-library-${filter.view}`}>
-        {/* Pull-to-refresh works on the empty state too, so you can re-check for
-            newly added/synced series without leaving the screen. flexGrow keeps
-            the empty card centered while still allowing the drag gesture. */}
-        <ScrollView
-          contentContainerStyle={{ padding: 24, flexGrow: 1, justifyContent: 'center' }}
-          refreshControl={
-            <RefreshControl
-              refreshing={q.isFetching}
-              onRefresh={() => q.refetch()}
-              tintColor={t.primary}
-            />
-          }
-        >
-          <EmptyState
-            variant="primary"
-            icon={LibraryBig}
-            title="Your library is empty"
-            body="Add your first series and bookkeeprr will monitor releases."
-            actionLabel="Add series"
-            onAction={gate(() => navigation.navigate('AddSeries'))}
-          />
-        </ScrollView>
-      </ScreenContainer>
-    );
-  }
-
-  return (
-    <ScreenContainer testID={`screen-library-${filter.view}`}>
-      <GroupDndProvider enabled={dndEnabled} onDraggingChange={setDndDragging}>
-        <ChangelogTrigger />
-        <AppBar
-          large
-          title={inGroup && currentGroup ? currentGroup.name : 'Library'}
-          subtitle={subtitle}
-          trailing={
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              {layout.isTablet && browseMode ? (
-                <Pressable
-                  testID="btn-new-group"
-                  accessibilityRole="button"
-                  accessibilityLabel="New group"
-                  onPress={gate(() => onNewGroup(activePath))}
-                  style={{
-                    height: 36,
-                    paddingHorizontal: 14,
-                    borderRadius: 8,
-                    backgroundColor: t.surface,
-                    borderWidth: 1,
-                    borderColor: t.border,
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 7,
+                    <ViewToggle />
+                  </View>
+                ) : null}
+                {facetCount > 0 ? (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={{ marginHorizontal: -gutter, marginBottom: 8 }}
+                    contentContainerStyle={{ gap: 6, paddingHorizontal: gutter }}
+                  >
+                    {activeFacets.map(([k, opts, label, v, clear]) => (
+                      <Pressable
+                        key={k}
+                        testID={`library-facet-${k}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove filter ${label}`}
+                        onPress={clear}
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 6,
+                          height: 32,
+                          paddingLeft: 12,
+                          paddingRight: 8,
+                          borderRadius: android ? 8 : 16,
+                          borderWidth: 1,
+                          borderColor: t.primary,
+                          backgroundColor: t.elevated,
+                        }}
+                      >
+                        <Text
+                          style={{ fontFamily: fonts.sans.medium, fontSize: 12.5, color: t.text }}
+                        >
+                          {`${label}: ${(opts as ReadonlyArray<{ value: string; label: string }>).find((o) => o.value === v)?.label ?? v}`}
+                        </Text>
+                        <X size={14} color={t.text} />
+                      </Pressable>
+                    ))}
+                    <Pressable
+                      testID="library-clear-facets"
+                      accessibilityRole="button"
+                      onPress={() => {
+                        filter.setRead('all');
+                        filter.setMon('all');
+                        filter.setHealth('all');
+                        filter.setFresh('all');
+                      }}
+                      style={{ height: 32, justifyContent: 'center', paddingHorizontal: 8 }}
+                    >
+                      <Text
+                        style={{ fontFamily: fonts.sans.medium, fontSize: 12.5, color: t.primary }}
+                      >
+                        Clear all
+                      </Text>
+                    </Pressable>
+                  </ScrollView>
+                ) : null}
+                <View
+                  style={{ paddingTop: 4 }}
+                  onLayout={(e) => {
+                    bodyY.current = e.nativeEvent.layout.y;
                   }}
                 >
-                  <FolderPlus size={15} color={t.text} strokeWidth={1.7} />
-                  <Text
-                    style={{
-                      fontFamily: fonts.sans.medium,
-                      fontSize: 13,
-                      fontWeight: '500',
-                      color: t.text,
-                    }}
-                  >
-                    New group
-                  </Text>
-                </Pressable>
+                  {body}
+                </View>
+              </View>
+            </>
+          }
+          ListFooterComponent={
+            <View style={{ paddingHorizontal: gutter }}>
+              {online && !loading && items.length > 0 ? (
+                <Text
+                  style={[
+                    text.bodySm,
+                    { marginTop: 24, textAlign: 'center', fontSize: 12, color: t.textMuted },
+                  ]}
+                >
+                  {android
+                    ? 'Long-press a title to select it'
+                    : 'Long-press a title for more actions'}
+                </Text>
               ) : null}
-              <IconButton
-                testID="btn-search"
-                accessibilityLabel="Search library"
-                onPress={() => {
-                  setSearchOpen((open) => {
-                    if (open) setQuery('');
-                    return !open;
-                  });
-                }}
-              >
-                <Search size={18} color={searchOpen ? t.primary : t.textMuted} strokeWidth={1.75} />
-              </IconButton>
-              <IconButton
-                testID="btn-filter"
-                accessibilityLabel="Filter"
-                onPress={gate(() => navigation.navigate('FilterSheet'))}
-                badge={filter.isFiltered()}
-              >
-                <Filter
-                  size={18}
-                  color={filter.isFiltered() ? t.primary : t.textMuted}
-                  strokeWidth={1.75}
-                />
-              </IconButton>
             </View>
           }
         />
-        {searchOpen ? (
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 8,
-              height: 40,
-              paddingHorizontal: 12,
-              marginHorizontal: 14,
-              marginBottom: 8,
-              borderRadius: 10,
-              backgroundColor: t.surface,
-              borderWidth: 1,
-              borderColor: t.border,
-            }}
+
+        {indexOn && !android && trackOk(android) ? (
+          <LetterRail
+            letters={railLetters}
+            present={presentLetters}
+            onJump={jumpToLetter}
+            top={indexTop}
+            bottom={indexBottom}
+          />
+        ) : null}
+        {indexOn && android && trackOk(android) ? (
+          <FastScroll
+            fraction={0}
+            store={scrollFrac}
+            letterAt={letterAtFrac}
+            onScrub={(fr) => scrollToContentY(fr * (contentH.current - viewH.current))}
+            top={indexTop}
+            bottom={indexBottom}
+          />
+        ) : null}
+
+        <CompactTitleBar title={title} visible={scrolled && !selecting} />
+        {stuck && showChips && !selecting ? (
+          <Animated.View
+            testID="library-sticky-bar"
+            style={[
+              {
+                position: 'absolute',
+                top: barH,
+                left: 0,
+                right: 0,
+                zIndex: 19,
+                paddingVertical: landscape ? 2 : 10,
+                backgroundColor: android ? t.elevated : t.bg,
+                borderBottomWidth: android ? 0 : 1,
+                borderBottomColor: t.border,
+              },
+              quick.barStyle,
+            ]}
           >
-            <Search size={16} color={t.textMuted} strokeWidth={1.75} />
-            <TextInput
-              testID="input-library-search"
-              value={query}
-              onChangeText={setQuery}
-              autoFocus
-              placeholder="Search your library…"
-              placeholderTextColor={t.textMuted}
-              style={{
-                flex: 1,
-                color: t.text,
-                fontFamily: fonts.sans.regular,
-                fontSize: 14,
-                padding: 0,
-              }}
+            {chipsBar('library-sticky-')}
+          </Animated.View>
+        ) : null}
+
+        {selecting ? (
+          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 30 }}>
+            <SelectionBar
+              count={selected.size}
+              onClose={() => setSelected(new Set())}
+              actions={
+                <>
+                  {/* Move and monitor PATCH the series: admin-only. */}
+                  {isAdmin ? (
+                    <>
+                      <BarIconButton
+                        icon={FolderInput}
+                        label="Move to group"
+                        testID="selection-move"
+                        onPress={gate(() => {
+                          setMoveTargets(selectedRows.map(moveOf));
+                          setSheet('move');
+                        })}
+                      />
+                      <BarIconButton
+                        icon={selectedRows.some((s) => !s.monitored) ? Bell : BellOff}
+                        label={
+                          selectedRows.some((s) => !s.monitored)
+                            ? 'Monitor new releases'
+                            : 'Stop monitoring'
+                        }
+                        testID="selection-monitor"
+                        onPress={gate(() => {
+                          toggleMonitor(selectedRows);
+                          setSelected(new Set());
+                        })}
+                      />
+                      {convertable(selectedRows) ? (
+                        <BarIconButton
+                          icon={LibraryIcon}
+                          label="Convert to collection"
+                          testID="selection-convert"
+                          onPress={gate(() => {
+                            const list = selectedRows;
+                            setSelected(new Set());
+                            openConvert(list);
+                          })}
+                        />
+                      ) : null}
+                    </>
+                  ) : null}
+                  {singleSelected ? (
+                    <BarIconButton
+                      icon={MoreVertical}
+                      label="More actions"
+                      testID="selection-more"
+                      onPress={() => setSheet('selectionMore')}
+                    />
+                  ) : null}
+                </>
+              }
             />
           </View>
         ) : null}
-        {inGroup && currentGroup && layout.isTablet ? (
-          <GroupCrumbsBar groups={groups} currentId={currentGroup.id} onNavigate={setPath} />
-        ) : inGroup ? (
-          <View style={{ paddingHorizontal: 14, paddingBottom: 12 }}>
-            <Pressable
-              testID="group-back-chip"
-              onPress={() => setPath(parentId)}
-              style={{
-                alignSelf: 'flex-start',
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 6,
-                height: 32,
-                paddingLeft: 8,
-                paddingRight: 12,
-                borderRadius: 999,
-                backgroundColor: t.surface,
-                borderWidth: 1,
-                borderColor: t.border,
-              }}
-            >
-              <ArrowLeft size={14} color={t.text} strokeWidth={1.75} />
-              <Text
-                style={{
-                  fontFamily: fonts.sans.medium,
-                  fontSize: 12.5,
-                  fontWeight: '500',
-                  color: t.text,
-                }}
-              >
-                {parentId !== null
-                  ? (groups.find((g) => g.id === parentId)?.name ?? 'Library')
-                  : 'Library'}
-              </Text>
-            </Pressable>
+
+        {fabVisible ? (
+          <View style={{ position: 'absolute', right: 16, bottom: 16, zIndex: 25 }}>
+            <Fab icon={Plus} label="Add series" testID="library-add-fab" onPress={addSeries} />
           </View>
+        ) : null}
+
+        {/* ---- overlays ---- */}
+        <LibraryFilterSheet
+          open={sheet === 'filter'}
+          onClose={() => setSheet(null)}
+          pool={pool}
+          shown={matched.length}
+          coverSizes
+        />
+        {android ? (
+          <DropMenu
+            open={sheet === 'more'}
+            onClose={() => setSheet(null)}
+            groups={[
+              libraryMenu.filter((i) => i.id === 'new-group'),
+              libraryMenu.filter((i) => i.id === 'import' || i.id === 'rename-all'),
+            ].filter((g) => g.length > 0)}
+          />
         ) : (
-          <FilterChipRow rows={q.data?.rows ?? []} />
+          <Sheet open={sheet === 'more'} onClose={() => setSheet(null)} label="Library actions">
+            <SheetHeader title="Library" onClose={() => setSheet(null)} />
+            <View style={{ paddingHorizontal: 20, paddingBottom: 8 }}>
+              <ActionList testID="library-action" items={libraryMenu} />
+            </View>
+          </Sheet>
         )}
-        <ScrollView
-          scrollEnabled={!dndDragging}
-          refreshControl={
-            <RefreshControl
-              refreshing={q.isFetching}
-              onRefresh={() => q.refetch()}
-              tintColor={t.primary}
-            />
+        {sheet === 'rename-all' ? <RenameAllSheet open onClose={() => setSheet(null)} /> : null}
+        <SeriesActionsSheet
+          series={sheet === 'series' ? seriesTarget : null}
+          visible={sheet === 'series'}
+          onClose={() => setSheet(null)}
+          groupLabel={
+            seriesTarget?.groupId != null
+              ? displayPath(groups, seriesTarget.groupId) || seriesTarget.groupPath || 'Group'
+              : 'No group'
           }
-          contentContainerStyle={{ paddingTop: 12, paddingBottom: 24 }}
-        >
-          {showBanner ? (
-            <UpdateBanner
-              mobile={update.mobile}
-              serverCurrent={update.serverCurrent!}
-              onInstall={() =>
-                Linking.openURL('https://github.com/paulcsiki/bookkeeprr-mobile/releases').catch(
-                  () => {
-                    /* best-effort — external link */
-                  },
-                )
-              }
-              onOpenChangelog={() =>
-                navigation
-                  .getParent<NavigationProp<AppTabsParamList>>()
-                  ?.navigate('Settings', { screen: 'VersionHistory' })
-              }
-              onDismiss={() => setBannerDismissed(true)}
-            />
-          ) : null}
-          {browseMode && layout.isTablet ? (
-            // Tablet browse: folder CARDS + book-series CARDS in the grid before
-            // the series cells (per TabLibraryGroups); the phone row section + ghost
-            // row are replaced by the top-bar "New group" button. Each folder card
-            // is a measured drop target for the drag-and-drop provider.
-            <>
-              {!inGroup && (childGroups.length > 0 || bookSeriesCards.length > 0) ? (
-                <Text
-                  style={{
-                    paddingHorizontal: 14,
-                    marginTop: 4,
-                    marginBottom: 10,
-                    fontFamily: fonts.mono.regular,
-                    fontSize: 10.5,
-                    letterSpacing: 1.26, // 0.12em × 10.5px
-                    color: t.textMuted,
-                  }}
-                >
-                  GROUPS · {childGroups.length} — UNGROUPED · {standaloneRows.length} · DRAG COVERS ONTO
-                  FOLDERS
-                </Text>
-              ) : null}
-              {childGroups.length > 0 || bookSeriesCards.length > 0 ? (
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 4 }}>
-                  {childGroups.map((g) => (
-                    <View key={g.id} style={{ width: `${100 / numCols}%`, paddingHorizontal: 4 }}>
-                      <DropTarget id={`group-${g.id}`}>
-                        {(hot) => (
-                          <FolderCard
-                            group={g}
-                            fanSeries={seriesUnderGroup(allRows, groups, g.id)
-                              .slice(0, 3)
-                              .map((s) => ({ id: s.id, coverUrl: s.coverUrl }))}
-                            dropState={hot ? 'hot' : 'idle'}
-                            onPress={() => setPath(g.id)}
-                            onLongPress={() => setActionsGroup(g)}
-                          />
-                        )}
-                      </DropTarget>
-                    </View>
-                  ))}
-                  {bookSeriesCards.map((bs) => (
-                    <View
-                      key={`bs-${bs.id}`}
-                      style={{ width: `${100 / numCols}%`, paddingHorizontal: 4 }}
-                    >
-                      <BookSeriesCard
-                        bookSeries={bs}
-                        onPress={() =>
-                          navigation.navigate('BookSeriesDetail', {
-                            bookSeriesId: String(bs.id),
-                          })
-                        }
-                      />
-                    </View>
-                  ))}
-                </View>
-              ) : null}
-            </>
-          ) : null}
-          {browseMode && !layout.isTablet ? (
-            <>
-              {childGroups.length > 0 ? (
-                <>
-                  <SectionLabel label="GROUPS" n={childGroups.length} />
-                  <View
-                    style={{
-                      borderTopWidth: 1,
-                      borderBottomWidth: 1,
-                      borderColor: t.border,
-                      marginBottom: 16,
-                    }}
-                  >
-                    {childGroups.map((g, i) => (
-                      <View
-                        key={g.id}
-                        style={{ borderTopWidth: i ? 1 : 0, borderTopColor: t.border }}
-                      >
-                        <GroupRow
-                          group={g}
-                          fanSeries={seriesUnderGroup(allRows, groups, g.id)
-                            .slice(0, 2)
-                            .map((s) => ({ id: s.id, coverUrl: s.coverUrl }))}
-                          onPress={() => setPath(g.id)}
-                          onLongPress={() => setActionsGroup(g)}
-                          testID={`group-row-${g.id}`}
-                        />
-                      </View>
-                    ))}
-                    <Pressable
-                      testID="new-group-row"
-                      onPress={gate(() => onNewGroup(activePath))}
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 12,
-                        paddingVertical: 12,
-                        paddingHorizontal: 14,
-                        borderTopWidth: 1,
-                        borderTopColor: t.border,
-                      }}
-                    >
-                      <View style={{ width: 46, alignItems: 'center' }}>
-                        <FolderPlus size={19} color={t.primary} strokeWidth={1.7} />
-                      </View>
-                      <Text
-                        style={{ fontFamily: fonts.sans.medium, fontSize: 14, color: t.primary }}
-                      >
-                        New group…
-                      </Text>
-                    </Pressable>
-                  </View>
-                </>
-              ) : (
-                <Pressable
-                  testID="new-group-row"
-                  onPress={gate(() => onNewGroup(activePath))}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 12,
-                    paddingVertical: 12,
-                    paddingHorizontal: 14,
-                    marginBottom: 16,
-                  }}
-                >
-                  <View style={{ width: 46, alignItems: 'center' }}>
-                    <FolderPlus size={19} color={t.primary} strokeWidth={1.7} />
-                  </View>
-                  <Text style={{ fontFamily: fonts.sans.medium, fontSize: 14, color: t.primary }}>
-                    New group…
-                  </Text>
-                </Pressable>
-              )}
-              {/* Book-series rows: appear when member titles are present in this view.
-                  Shown below groups, above individual series — mirrors the groups pattern. */}
-              {bookSeriesCards.length > 0 ? (
-                <>
-                  <SectionLabel label="BOOK SERIES" n={bookSeriesCards.length} />
-                  <View
-                    style={{
-                      borderTopWidth: 1,
-                      borderBottomWidth: 1,
-                      borderColor: t.border,
-                      marginBottom: 16,
-                    }}
-                  >
-                    {bookSeriesCards.map((bs, i) => (
-                      <View
-                        key={`bs-${bs.id}`}
-                        style={{ borderTopWidth: i ? 1 : 0, borderTopColor: t.border }}
-                      >
-                        <BookSeriesRow
-                          bookSeries={bs}
-                          onPress={() =>
-                            navigation.navigate('BookSeriesDetail', {
-                              bookSeriesId: String(bs.id),
-                            })
-                          }
-                          testID={`book-series-row-${bs.id}`}
-                        />
-                      </View>
-                    ))}
-                  </View>
-                </>
-              ) : null}
-            </>
-          ) : null}
-          {inGroup && childGroups.length === 0 && memberRows.length === 0 ? (
-            <View
-              style={{
-                marginHorizontal: 14,
-                borderWidth: 1,
-                borderStyle: 'dashed',
-                borderColor: t.border,
-                borderRadius: 12,
-                paddingVertical: 40,
-                paddingHorizontal: 20,
-                alignItems: 'center',
-              }}
-            >
-              <Text style={{ fontFamily: fonts.display.semibold, fontSize: 16, color: t.text }}>
-                This group is empty
-              </Text>
-              <Text
-                style={{
-                  fontFamily: fonts.sans.regular,
-                  fontSize: 12.5,
-                  color: t.textMuted,
-                  marginTop: 6,
-                  textAlign: 'center',
-                }}
-              >
-                {layout.isTablet
-                  ? 'Drag covers here, or onto a breadcrumb to move them back out.'
-                  : 'Long-press a series cover to move it here.'}
-              </Text>
-            </View>
-          ) : !browseMode && rowsToRender.length === 0 ? (
-            // Active search/filter with no matches. The AppBar (search field +
-            // filter button) stays mounted above, so the query is still
-            // editable/clearable — only the result area shows this message.
-            <View
-              testID="library-no-matches"
-              style={{ paddingTop: 48, paddingHorizontal: 24, alignItems: 'center' }}
-            >
-              <Search size={28} color={t.textMuted} strokeWidth={1.5} />
-              <Text
-                style={{
-                  fontFamily: fonts.display.semibold,
-                  fontSize: 16,
-                  color: t.text,
-                  marginTop: 12,
-                }}
-              >
-                No matches
-              </Text>
-              <Text
-                style={{
-                  fontFamily: fonts.sans.regular,
-                  fontSize: 13,
-                  color: t.textMuted,
-                  marginTop: 6,
-                  textAlign: 'center',
-                }}
-              >
-                {query.trim().length > 0
-                  ? `Nothing in your library matches “${query.trim()}”.`
-                  : 'No series match the current filters.'}
-              </Text>
-            </View>
-          ) : (
-            <>
-              {browseMode && !layout.isTablet ? (
-                <SectionLabel
-                  label={inGroup ? 'IN THIS GROUP' : 'UNGROUPED'}
-                  n={standaloneRows.length}
-                />
-              ) : null}
-              {filter.view === 'grid' ? (
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 4 }}>
-                  {rowsToRender.map((s) => (
-                    <View key={s.id} style={{ width: `${100 / numCols}%`, paddingHorizontal: 4 }}>
-                      {/* SeriesDragSource renders children unchanged unless the
-                        dnd provider is enabled (tablet browse mode). */}
-                      <SeriesDragSource series={{ id: s.id, title: s.title, coverUrl: s.coverUrl, groupId: s.groupId }}>
-                        <GridCard
-                          series={s}
-                          downloadProgress={liveProgressBySeriesId.get(s.id) ?? null}
-                          onPress={() =>
-                            navigation.navigate('SeriesOverview', { seriesId: String(s.id) })
-                          }
-                          onLongPress={onSeriesLongPress && (() => onSeriesLongPress(s))}
-                        />
-                      </SeriesDragSource>
-                    </View>
-                  ))}
-                </View>
-              ) : (
-                <View>
-                  {rowsToRender.map((s) => (
-                    <SeriesDragSource
-                      key={s.id}
-                      series={{ id: s.id, title: s.title, coverUrl: s.coverUrl, groupId: s.groupId }}
-                    >
-                      <ListRow
-                        series={s}
-                        onPress={() =>
-                          navigation.navigate('SeriesOverview', { seriesId: String(s.id) })
-                        }
-                        onLongPress={onSeriesLongPress && (() => onSeriesLongPress(s))}
-                      />
-                    </SeriesDragSource>
-                  ))}
-                </View>
-              )}
-            </>
-          )}
-          {browseMode && !layout.isTablet ? (
-            <View
-              style={{
-                paddingTop: 16,
-                paddingHorizontal: 14,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 8,
-              }}
-            >
-              <Info size={12} color={t.textMuted} strokeWidth={1.75} />
-              <Text
-                style={{
-                  fontFamily: fonts.mono.regular,
-                  fontSize: 10,
-                  letterSpacing: 0.5, // 0.05em × 10px
-                  color: t.textMuted,
-                }}
-              >
-                LONG-PRESS A COVER · MOVE TO GROUP
-              </Text>
-            </View>
-          ) : null}
-          {/* Error with partial data (stale) is handled inline by the scroll view refresh. Full-page error is handled above. */}
-        </ScrollView>
-        {moveSeries !== null ? (
+          onPhone={seriesTarget ? phoneBySeries.has(seriesTarget.id) : false}
+          admin={isAdmin}
+          handlers={
+            seriesTarget
+              ? handlersFor(seriesTarget, () => setSheet(null))
+              : {
+                  onRead: () => undefined,
+                  onOpen: () => undefined,
+                  onMove: () => undefined,
+                  onToggleMonitor: () => undefined,
+                  onDownload: () => undefined,
+                  onRemoveFromPhone: () => undefined,
+                }
+          }
+        />
+        {android && singleSelected ? (
+          <DropMenu
+            open={sheet === 'selectionMore'}
+            onClose={() => setSheet(null)}
+            groups={(() => {
+              const h = handlersFor(singleSelected, () => setSelected(new Set()));
+              const { primary, secondary } = seriesActionItems(
+                singleSelected,
+                selectionRead,
+                phoneBySeries.has(singleSelected.id),
+                h,
+                isAdmin,
+                device,
+              );
+              return [
+                primary,
+                secondary.filter((i) => i.id === 'download' || i.id === 'remove-phone'),
+              ];
+            })()}
+          />
+        ) : null}
+        {moveTargets.length > 0 ? (
           <MoveToGroupSheet
-            series={{
-              id: moveSeries.id,
-              title: moveSeries.title,
-              coverUrl: moveSeries.coverUrl,
-              groupId: moveSeries.groupId,
-            }}
-            visible
-            onClose={() => setMoveSeries(null)}
+            series={moveTargets}
+            visible={sheet === 'move'}
+            onClose={() => setSheet(null)}
+            onMoved={() => setSelected(new Set())}
           />
         ) : null}
         <GroupActionsSheet
-          group={actionsGroup}
-          visible={actionsGroup !== null}
-          onClose={() => setActionsGroup(null)}
-          onRename={() => {
-            setRenameTarget(actionsGroup);
-            setActionsGroup(null);
-          }}
-          onNewSubgroup={() => {
-            if (actionsGroup !== null) setCreateTarget({ parentId: actionsGroup.id });
-            setActionsGroup(null);
-          }}
-          onDelete={() => {
-            setDeleteTarget(actionsGroup);
-            setActionsGroup(null);
-          }}
+          group={sheet === 'group' ? groupTarget : null}
+          visible={sheet === 'group'}
+          onClose={() => setSheet(null)}
+          onRename={gate(() => {
+            const g = groupTarget;
+            chain(() => setRenameTarget(g));
+          })}
+          onNewSubgroup={gate(() => {
+            const g = groupTarget;
+            chain(() => setCreateTarget({ parentId: g?.id ?? null }));
+          })}
+          onDelete={gate(() => {
+            const g = groupTarget;
+            chain(() => setDeleteTarget(g));
+          })}
         />
         <CreateGroupSheet
           visible={createTarget !== null}
@@ -967,7 +1809,56 @@ export default function Library() {
           onClose={() => setDeleteTarget(null)}
           onDeleted={onGroupDeleted}
         />
-      </GroupDndProvider>
-    </ScreenContainer>
+      </>
+    </View>
+  );
+}
+
+/** Grid / list toggle on the result line (mock radiogroup of two icons). */
+function ViewToggle() {
+  const t = useTokens();
+  const { view, setView } = useLibraryFilter();
+  return (
+    <View
+      accessibilityRole="radiogroup"
+      accessibilityLabel="View"
+      style={{
+        flexDirection: 'row',
+        padding: 2,
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: t.border,
+        backgroundColor: t.sunken,
+      }}
+    >
+      {(
+        [
+          ['grid', LayoutGrid, 'Grid'],
+          ['list', List, 'List'],
+        ] as const
+      ).map(([v, Icon, label]) => {
+        const on = view === v;
+        return (
+          <Pressable
+            key={v}
+            testID={`library-view-${v}`}
+            accessibilityRole="radio"
+            accessibilityLabel={label}
+            accessibilityState={{ checked: on }}
+            onPress={() => setView(v)}
+            style={{
+              width: 36,
+              height: 32,
+              borderRadius: 8,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: on ? t.primary : TRANSPARENT,
+            }}
+          >
+            <Icon size={16} color={on ? t.primaryFg : t.textMuted} />
+          </Pressable>
+        );
+      })}
+    </View>
   );
 }

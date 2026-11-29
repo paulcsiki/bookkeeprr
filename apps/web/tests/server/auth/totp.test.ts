@@ -9,23 +9,60 @@ import {
   generateRecoveryCodes,
   hashRecoveryCode,
   verifyRecoveryCode,
+  TOTP_KEY_FILE,
 } from '@/server/auth/totp';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 // ─── Encrypt / decrypt ────────────────────────────────────────────────────────
 
-describe('encryptSecret / decryptSecret (no env key)', () => {
+describe('encryptSecret / decryptSecret (no env key, no config dir)', () => {
   beforeEach(() => {
     delete process.env.BOOKKEEPRR_TOTP_ENC_KEY;
+    process.env.BOOKKEEPRR_CONFIG_DIR = join(tmpdir(), 'bk-totp-missing-dir-does-not-exist');
+  });
+  afterEach(() => {
+    delete process.env.BOOKKEEPRR_CONFIG_DIR;
   });
 
-  it('round-trips without encryption when env key is unset', () => {
+  it('round-trips without encryption when no key is available', () => {
     const plaintext = 'JBSWY3DPEHPK3PXP';
     expect(decryptSecret(encryptSecret(plaintext))).toBe(plaintext);
   });
 
-  it('returns plaintext unchanged when env key is unset', () => {
+  it('returns plaintext unchanged when no key is available', () => {
     const plaintext = 'mysecretbase32value';
     expect(encryptSecret(plaintext)).toBe(plaintext);
+  });
+});
+
+describe('encryptSecret / decryptSecret (generated key file)', () => {
+  let dir: string;
+  beforeEach(() => {
+    delete process.env.BOOKKEEPRR_TOTP_ENC_KEY;
+    dir = mkdtempSync(join(tmpdir(), 'bk-totp-'));
+    process.env.BOOKKEEPRR_CONFIG_DIR = dir;
+  });
+  afterEach(() => {
+    delete process.env.BOOKKEEPRR_CONFIG_DIR;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('generates a key file in the config dir and encrypts with it', () => {
+    const encrypted = encryptSecret('JBSWY3DPEHPK3PXP');
+    expect(encrypted.split('.').length).toBe(3);
+    const keyFile = join(dir, TOTP_KEY_FILE);
+    expect(existsSync(keyFile)).toBe(true);
+    expect(Buffer.from(readFileSync(keyFile, 'utf8').trim(), 'base64').length).toBe(32);
+    expect(decryptSecret(encrypted)).toBe('JBSWY3DPEHPK3PXP');
+  });
+
+  it('answers null (not a throw) when the key changed', () => {
+    const encrypted = encryptSecret('JBSWY3DPEHPK3PXP');
+    writeFileSync(join(dir, TOTP_KEY_FILE), Buffer.alloc(32, 7).toString('base64'));
+    expect(decryptSecret(encrypted)).toBeNull();
+    expect(verifyTotpCode(decryptSecret(encrypted), '123456')).toBe(false);
   });
 });
 

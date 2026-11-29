@@ -3,11 +3,7 @@ import { NextRequest } from 'next/server';
 import { seedDb, type SeedHandle } from '../helpers/seed';
 import { insertUser } from '@/server/db/users';
 import { createSession } from '@/server/db/sessions';
-import {
-  listRecentActivity,
-  listUserActivity,
-  recordActivity,
-} from '@/server/db/activity-events';
+import { listRecentActivity, listUserActivity, recordActivity } from '@/server/db/activity-events';
 import * as client from '@/server/db/client';
 import { PUT as PROGRESS_PUT } from '@/app/api/reader/progress/[readableKey]/route';
 
@@ -127,7 +123,9 @@ describe('reader finish emits an activity event', () => {
 
   it('records a finished event when position crosses 100% (once)', async () => {
     // Partial save: no finish event.
-    await PROGRESS_PUT(putProgress(0.5), { params: Promise.resolve({ readableKey: 'audio:vol:1' }) });
+    await PROGRESS_PUT(putProgress(0.5), {
+      params: Promise.resolve({ readableKey: 'audio:vol:1' }),
+    });
     expect(await listRecentActivity(10)).toHaveLength(0);
 
     // Crossing 100%: one finished event.

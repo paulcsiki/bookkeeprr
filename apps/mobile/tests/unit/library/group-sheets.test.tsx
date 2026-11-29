@@ -1,11 +1,15 @@
+import { useToasts } from '@/state/toastStore';
+import { useRenamePrompt } from '@/state/renamePromptStore';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import type { ReactElement } from 'react';
+import { TextInput } from 'react-native';
 import { CreateGroupSheet } from '@/features/library/groups/CreateGroupSheet';
 import { GroupActionsSheet } from '@/features/library/groups/GroupActionsSheet';
 import { RenameGroupSheet } from '@/features/library/groups/RenameGroupSheet';
 import { DeleteGroupConfirmSheet } from '@/features/library/groups/DeleteGroupConfirmSheet';
+import { KitPlatformProvider } from '@/components/kit';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 import { AuthProvider } from '@/auth/AuthContext';
 import { server } from '../../mocks/server';
@@ -72,11 +76,26 @@ async function wrap(ui: ReactElement) {
 }
 
 describe('CreateGroupSheet', () => {
+  // Regression (iOS e2e): autoFocus raised the keyboard while the sheet was
+  // still sliding in, which could leave the panel off-screen behind a dimmed
+  // scrim. The name field now focuses once the open slide has finished.
+  it('focuses the name field after the sheet has opened, not on mount', async () => {
+    const focus = (TextInput as unknown as { prototype: { focus: jest.Mock } }).prototype.focus;
+    focus.mockClear();
+    await wrap(<CreateGroupSheet visible parentId={null} groups={GROUPS} onClose={() => {}} />);
+    expect(screen.getByTestId('create-group-input').props.autoFocus).toBeFalsy();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 400));
+    });
+    expect(focus).toHaveBeenCalled();
+  });
+
   it('shows the Library context line at the root and disables Create when empty', async () => {
     await wrap(<CreateGroupSheet visible parentId={null} groups={GROUPS} onClose={() => {}} />);
 
     expect(screen.getByTestId('create-group-sheet')).toBeTruthy();
-    expect(screen.getByText('IN · LIBRARY')).toBeTruthy();
+    expect(screen.getByText('In Library root')).toBeTruthy();
+    expect(screen.getByText('New group')).toBeTruthy();
     expect(screen.getByTestId('create-group-confirm')).toBeDisabled();
 
     // Whitespace-only stays disabled; a real name enables.
@@ -92,7 +111,14 @@ describe('CreateGroupSheet', () => {
       http.post(`${BASE}/api/library/groups`, async ({ request }) => {
         received = await request.json();
         return HttpResponse.json(
-          { id: 9, name: 'Isekai', parentId: 2, path: 'Shonen / Classics / Isekai', seriesCount: 0, subgroupCount: 0 },
+          {
+            id: 9,
+            name: 'Isekai',
+            parentId: 2,
+            path: 'Shonen / Classics / Isekai',
+            seriesCount: 0,
+            subgroupCount: 0,
+          },
           { status: 201 },
         );
       }),
@@ -100,7 +126,8 @@ describe('CreateGroupSheet', () => {
     const onClose = jest.fn();
     await wrap(<CreateGroupSheet visible parentId={2} groups={GROUPS} onClose={onClose} />);
 
-    expect(screen.getByText('IN · SHONEN / CLASSICS')).toBeTruthy();
+    expect(screen.getByText('In Shonen / Classics')).toBeTruthy();
+    expect(screen.getByText('New subgroup')).toBeTruthy();
     await fireEvent.changeText(screen.getByTestId('create-group-input'), '  Isekai  ');
     await fireEvent.press(screen.getByTestId('create-group-confirm'));
 
@@ -115,7 +142,14 @@ describe('CreateGroupSheet', () => {
       http.post(`${BASE}/api/library/groups`, async ({ request }) => {
         received = await request.json();
         return HttpResponse.json(
-          { id: 10, name: 'Romance', parentId: null, path: 'Romance', seriesCount: 0, subgroupCount: 0 },
+          {
+            id: 10,
+            name: 'Romance',
+            parentId: null,
+            path: 'Romance',
+            seriesCount: 0,
+            subgroupCount: 0,
+          },
           { status: 201 },
         );
       }),
@@ -130,6 +164,29 @@ describe('CreateGroupSheet', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   }, 30_000);
 
+  it('offers Rename all when the rename leaves files misplaced', async () => {
+    server.use(
+      http.patch(`${BASE}/api/library/groups/:id`, () =>
+        HttpResponse.json({ ...SHONEN, name: 'Shounen', misplacedFiles: 12 }),
+      ),
+    );
+    useToasts.setState({ toasts: [] });
+    useRenamePrompt.setState({ seriesId: null, all: false });
+    await wrap(<RenameGroupSheet group={SHONEN} visible onClose={jest.fn()} />);
+    await fireEvent.changeText(screen.getByTestId('rename-group-input'), 'Shounen');
+    await fireEvent.press(screen.getByTestId('rename-group-confirm'));
+    await waitFor(() =>
+      expect(useToasts.getState().toasts.some((x) => x.action?.label === 'Rename files')).toBe(
+        true,
+      ),
+    );
+    useToasts
+      .getState()
+      .toasts.find((x) => x.action?.label === 'Rename files')!
+      .action!.onPress();
+    expect(useRenamePrompt.getState().all).toBe(true);
+  }, 30_000);
+
   it('surfaces a 409 inline and stays open', async () => {
     server.use(
       http.post(`${BASE}/api/library/groups`, () =>
@@ -142,7 +199,8 @@ describe('CreateGroupSheet', () => {
     const onClose = jest.fn();
     await wrap(<CreateGroupSheet visible parentId={null} groups={GROUPS} onClose={onClose} />);
 
-    await fireEvent.changeText(screen.getByTestId('create-group-input'), 'Shonen');
+    // A name the client cannot see as taken (a concurrent create) reaches the server.
+    await fireEvent.changeText(screen.getByTestId('create-group-input'), 'Isekai');
     await fireEvent.press(screen.getByTestId('create-group-confirm'));
 
     await waitFor(() => expect(screen.getByTestId('create-group-error')).toBeTruthy());
@@ -170,13 +228,34 @@ describe('GroupActionsSheet', () => {
 
     expect(screen.getByTestId('group-actions-sheet')).toBeTruthy();
     expect(screen.getByText('Classics')).toBeTruthy();
-    expect(screen.getByText('SHONEN / CLASSICS')).toBeTruthy();
 
     await fireEvent.press(screen.getByTestId('group-action-rename'));
     expect(onRename).toHaveBeenCalledTimes(1);
     await fireEvent.press(screen.getByTestId('group-action-subgroup'));
     expect(onNewSubgroup).toHaveBeenCalledTimes(1);
     await fireEvent.press(screen.getByTestId('group-action-delete'));
+    expect(onDelete).toHaveBeenCalledTimes(1);
+  }, 30_000);
+});
+
+describe('GroupActionsSheet (Android)', () => {
+  it('renders an M3 overflow menu instead of a sheet', async () => {
+    const onDelete = jest.fn();
+    await wrap(
+      <KitPlatformProvider platform="android">
+        <GroupActionsSheet
+          group={CLASSICS}
+          visible
+          onClose={() => {}}
+          onRename={() => {}}
+          onNewSubgroup={() => {}}
+          onDelete={onDelete}
+        />
+      </KitPlatformProvider>,
+    );
+    expect(screen.getByTestId('drop-menu')).toBeTruthy();
+    expect(screen.queryByTestId('group-actions-sheet')).toBeNull();
+    await fireEvent.press(screen.getByTestId('menu-delete'));
     expect(onDelete).toHaveBeenCalledTimes(1);
   }, 30_000);
 });
@@ -242,10 +321,12 @@ describe('DeleteGroupConfirmSheet', () => {
 
     // Shonen: self + Classics = 2 groups, recursive seriesCount = 2.
     expect(
-      screen.getByText('Deletes 2 groups and 2 series from your library. Files on disk are untouched.'),
+      screen.getByText(
+        'This removes 1 subgroup and 2 series from your library. Files on disk are not touched.',
+      ),
     ).toBeTruthy();
     expect(screen.getByTestId('delete-group-input')).toBeTruthy();
-    expect(screen.getByText("Type the group's name to confirm")).toBeTruthy();
+    expect(screen.getByText('Type the group name to confirm')).toBeTruthy();
     expect(screen.getByTestId('delete-group-confirm')).toBeDisabled();
 
     // Wrong case stays disabled; the exact name arms the button.
@@ -266,9 +347,7 @@ describe('DeleteGroupConfirmSheet', () => {
       />,
     );
 
-    expect(
-      screen.getByText('Deletes 1 group and 0 series from your library. Files on disk are untouched.'),
-    ).toBeTruthy();
+    expect(screen.getByText('This group is empty. Files on disk are not touched.')).toBeTruthy();
     expect(screen.queryByTestId('delete-group-input')).toBeNull();
     expect(screen.getByTestId('delete-group-confirm')).not.toBeDisabled();
   }, 30_000);
@@ -295,7 +374,7 @@ describe('DeleteGroupConfirmSheet', () => {
     );
 
     expect(
-      screen.getByText('Deletes 1 group and 1 series from your library. Files on disk are untouched.'),
+      screen.getByText('This removes 1 series from your library. Files on disk are not touched.'),
     ).toBeTruthy();
     await fireEvent.changeText(screen.getByTestId('delete-group-input'), 'Classics');
     await fireEvent.press(screen.getByTestId('delete-group-confirm'));

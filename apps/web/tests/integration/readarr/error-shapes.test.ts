@@ -8,10 +8,12 @@ import { GET as bookByIdGET } from '@/app/api/readarr/v1/book/[id]/route';
 import { GET as authorLookupGET } from '@/app/api/readarr/v1/author/lookup/route';
 import { __setFederatedDepsForTests, __resetFederatedForTests } from '@/server/search/federated';
 import { insertSeries } from '@/server/db/series';
+import { SYSTEM_HEADERS, setReadarrSystemKey } from './system-key';
 
 let h: SeedHandle;
 beforeEach(async () => {
   h = await seedDb({ skipDefaultSeries: true });
+  await setReadarrSystemKey();
 });
 afterEach(() => {
   h.cleanup();
@@ -23,7 +25,7 @@ describe('Readarr v1 error shapes', () => {
     const r = await authorPOST(
       new Request('http://x', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: '{not json',
       }),
     );
@@ -37,7 +39,7 @@ describe('Readarr v1 error shapes', () => {
     const r = await authorPOST(
       new Request('http://x', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: JSON.stringify({
           foreignAuthorId: 'X',
           metadataProfileId: 7,
@@ -97,7 +99,7 @@ describe('Readarr v1 error shapes', () => {
     const r = await authorPOST(
       new Request('http://x', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
         body: JSON.stringify({
           foreignAuthorId: '105778',
           metadataProfileId: 3,

@@ -68,7 +68,8 @@ async function seedImportableDownload(numFiles: number): Promise<number> {
   });
   const downloadId = await insertDownload({
     releaseId,
-    qbtHash: 'b'.repeat(40),
+    client: 'qbittorrent',
+    clientRef: 'b'.repeat(40),
     status: 'completed',
   });
   const imported = [];

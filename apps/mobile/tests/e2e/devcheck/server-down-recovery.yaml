@@ -1,0 +1,110 @@
+appId: com.bookkeeprr.app
+# Device check, real server behind the fault proxy, run by hand. Not in the
+# harness suites (no connected-real-server marker): it needs
+# scripts/mobile-e2e/devcheck-proxy.py on port 13121 in front of the harness
+# server, the device mapped to it (Android: adb reverse tcp:13121 tcp:13121;
+# the iOS simulator shares the Mac's loopback, so run the proxy there) and a
+# real-server bundle (a `--keep-running` harness run leaves one up):
+#   python3 scripts/mobile-e2e/devcheck-proxy.py 13121 13120 &
+#   maestro test -e BOOKKEEPRR_E2E_SERVER_URL=http://localhost:13120 \
+#     -e BK_PROXY_URL=http://localhost:13121 \
+#     tests/e2e/devcheck/server-down-recovery.yaml
+#
+#   1. Signed in through the proxy, the server goes away while the device
+#      stays online: the Library turns to its offline state.
+#   2. The server comes back: the app notices on its own re-probe (5 s, 15 s,
+#      30 s, then every 60 s) without being backgrounded or touched.
+#   3. Server down again, then sign out and sign in to a working server: the
+#      new session is not paused by the old server's state; the Library loads
+#      at once.
+---
+- runScript: { file: scripts/proxy.js, env: { DC: 'reset' } }
+- runFlow:
+    file: subflows/sign-in.yaml
+    env:
+      BK_SERVER_URL: '${BK_PROXY_URL}'
+- extendedWaitUntil:
+    visible: { id: 'grid-card-.*' }
+    timeout: 20000
+
+# ── 1. Server down, device online. ──
+- runScript: { file: scripts/proxy.js, env: { DC: 'set?mode=down' } }
+- swipe: { start: '50%,30%', end: '50%,80%' }
+- extendedWaitUntil:
+    visible: { id: 'library-offline-banner' }
+    timeout: 60000
+- takeScreenshot: server-down-01-offline
+
+# ── 2. Server back: recovers with no interaction. ──
+- runScript: { file: scripts/proxy.js, env: { DC: 'set?mode=pass' } }
+- extendedWaitUntil:
+    notVisible: { id: 'library-offline-banner' }
+    timeout: 90000
+- takeScreenshot: server-down-02-recovered
+
+# ── 3. Down again, then switch to a working server. ──
+- runScript: { file: scripts/proxy.js, env: { DC: 'set?mode=down' } }
+- swipe: { start: '50%,30%', end: '50%,80%' }
+- extendedWaitUntil:
+    visible: { id: 'library-offline-banner' }
+    timeout: 60000
+- tapOn: { id: 'tab-settings' }
+- scrollUntilVisible:
+    element: { id: 'btn-signout' }
+    visibilityPercentage: 50
+    centerElement: true
+    timeout: 40000
+- tapOn: { id: 'btn-signout' }
+- tapOn: { id: 'btn-signout-confirm' }
+- extendedWaitUntil:
+    visible: { id: 'screen-.*(welcome|sign-in|server-url).*' }
+    timeout: 20000
+- runFlow:
+    when:
+      visible: { id: 'screen-welcome' }
+    commands:
+      - tapOn: { id: 'btn-get-started' }
+- runFlow:
+    when:
+      visible: { id: 'screen-sign-in' }
+    commands:
+      - tapOn: { id: 'server-chip' }
+- extendedWaitUntil:
+    visible: { id: 'screen-server-url' }
+    timeout: 10000
+- tapOn: { id: 'input-server-url' }
+- runFlow:
+    when:
+      visible: { id: 'btn-clear-url' }
+    commands:
+      - tapOn: { id: 'btn-clear-url' }
+      - tapOn: { id: 'input-server-url' }
+- inputText: '${BOOKKEEPRR_E2E_SERVER_URL}'
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: { id: 'screen-sign-in' }
+    timeout: 20000
+- tapOn: { id: 'input-email' }
+- inputText: 'e2e'
+- pressKey: Enter
+- inputText: 'e2e-password-1234'
+- pressKey: Enter
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 4000
+          optional: true
+      - tapOn: { point: '32%,63%' }
+- extendedWaitUntil:
+    visible: { id: 'screen-connected' }
+    timeout: 20000
+- tapOn: { id: 'btn-go-library' }
+- extendedWaitUntil:
+    visible: { id: 'grid-card-.*' }
+    timeout: 10000
+- assertNotVisible: { id: 'library-offline-banner' }
+- takeScreenshot: server-down-03-new-server
+- runScript: { file: scripts/proxy.js, env: { DC: 'reset' } }

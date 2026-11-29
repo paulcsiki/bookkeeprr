@@ -10,6 +10,7 @@ import { withWriteLock } from '@/server/db/write-lock';
 import { getMediaRoot } from '@/server/content-type/paths';
 import { recordAuditEvent } from '@/server/audit/record';
 import { auditActor, auditContext } from '@/server/audit/request';
+import { avatarUrlFor } from '@/lib/avatar-url';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,18 +28,21 @@ function sniffMimeType(buf: Buffer): { ext: string; mime: string } | null {
   // WebP: RIFF....WEBP (bytes 0-3 = RIFF, bytes 8-11 = WEBP)
   if (
     buf.length >= 12 &&
-    buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
-    buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
+    buf[0] === 0x52 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x46 &&
+    buf[8] === 0x57 &&
+    buf[9] === 0x45 &&
+    buf[10] === 0x42 &&
+    buf[11] === 0x50
   ) {
     return { ext: 'webp', mime: 'image/webp' };
   }
   return null;
 }
 
-async function tryResizeSharp(
-  data: Buffer,
-  destPath: string,
-): Promise<boolean> {
+async function tryResizeSharp(data: Buffer, destPath: string): Promise<boolean> {
   try {
     // Dynamic require so sharp remains an optional dependency. The
     // turbopackIgnore hint stops the Turbopack tracer from emitting
@@ -126,10 +130,11 @@ export async function POST(req: Request): Promise<NextResponse> {
   }
 
   const relativePath = `avatars/${fileName}`;
+  const updatedAt = new Date();
   await withWriteLock(() =>
     getDb()
       .update(users)
-      .set({ avatarPath: relativePath, updatedAt: new Date() })
+      .set({ avatarPath: relativePath, avatarUpdatedAt: updatedAt, updatedAt })
       .where(eq(users.id, auth.userId)),
   );
 
@@ -141,7 +146,11 @@ export async function POST(req: Request): Promise<NextResponse> {
   });
 
   return NextResponse.json({
-    avatarUrl: `/api/auth/me/avatar/${auth.userId}`,
+    avatarUrl: avatarUrlFor({
+      id: auth.userId,
+      avatarPath: relativePath,
+      avatarUpdatedAt: updatedAt,
+    }),
   });
 }
 
@@ -159,14 +168,16 @@ export async function DELETE(req: Request): Promise<NextResponse> {
     const mediaRoot = await getMediaRoot();
     const fullPath = join(mediaRoot, user.avatarPath);
     if (existsSync(fullPath)) {
-      await unlink(fullPath).catch(() => { /* lenient */ });
+      await unlink(fullPath).catch(() => {
+        /* lenient */
+      });
     }
   }
 
   await withWriteLock(() =>
     getDb()
       .update(users)
-      .set({ avatarPath: null, updatedAt: new Date() })
+      .set({ avatarPath: null, avatarUpdatedAt: null, updatedAt: new Date() })
       .where(eq(users.id, auth.userId)),
   );
 

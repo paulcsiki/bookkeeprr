@@ -12,10 +12,20 @@ env:
 - runFlow: { file: ../onboarding/connected.yaml }
 - tapOn: { id: 'btn-go-library' }
 - assertVisible: { id: 'screen-library-grid' }
-- assertVisible: { id: 'tab-activity' }
-- tapOn: { id: 'tab-activity' }
+# Activity is not a tab: it is the Activity button in the Home header.
+- tapOn:
+    id: 'tab-home'
+    repeat: 2
+- extendedWaitUntil:
+    visible: { id: 'home-activity-button' }
+    timeout: 10000
+- tapOn: { id: 'home-activity-button' }
 - assertVisible: { id: 'screen-activity' }
 - assertVisible: { id: 'tab-history' }
 - tapOn: { id: 'tab-history' }
 - assertVisible: { id: 'history-row-8' }
-- assertVisible: 'SUPERSEDED · REPLACED BY A BETTER RELEASE'
+# The row is one accessible element, so iOS exposes its accessibilityLabel
+# ("<title>, superseded, replaced by a better release") rather than the inner
+# note text; Android shows the note "A better release was imported instead".
+# Match either, case-insensitive.
+- assertVisible: '(?i).*(replaced by a better release|better release was imported instead).*'

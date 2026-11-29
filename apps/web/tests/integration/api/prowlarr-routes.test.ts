@@ -15,21 +15,41 @@ import {
 } from '@/server/openapi/schemas/indexers';
 
 let h: SeedHandle;
-beforeEach(async () => { h = await seedDb(); });
-afterEach(() => { h.cleanup(); vi.restoreAllMocks(); });
+beforeEach(async () => {
+  h = await seedDb();
+});
+afterEach(() => {
+  h.cleanup();
+  vi.restoreAllMocks();
+});
 
 async function cookie(): Promise<string> {
-  const a = await insertUser({ username: 'admin', passwordHash: await hashPassword('hunter22'), role: 'admin', mustChangePassword: false });
+  const a = await insertUser({
+    username: 'admin',
+    passwordHash: await hashPassword('hunter22'),
+    role: 'admin',
+    mustChangePassword: false,
+  });
   const s = await createSession({ userId: a.id, userAgent: null, ipAddress: null });
   return `bookkeeprr_session=${s.token}`;
 }
 function req(body: unknown, c: string): Request {
-  return new Request('http://t', { method: 'POST', headers: { cookie: c, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  return new Request('http://t', {
+    method: 'POST',
+    headers: { cookie: c, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
 }
 
 describe('prowlarr routes', () => {
   it('test: 401 for non-admin', async () => {
-    const res = await TEST(new Request('http://t', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }));
+    const res = await TEST(
+      new Request('http://t', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      }),
+    );
     expect(res.status).toBe(401);
     await expectShape(MessageResponse, res, 'POST /api/indexers/prowlarr/test');
   });
@@ -42,7 +62,9 @@ describe('prowlarr routes', () => {
   });
 
   it('sync: persists connection + returns summary', async () => {
-    vi.spyOn(prowlarr, 'listProwlarrIndexers').mockResolvedValue([{ id: 1, name: 'B', enable: true, categories: [7020] }]);
+    vi.spyOn(prowlarr, 'listProwlarrIndexers').mockResolvedValue([
+      { id: 1, name: 'B', enable: true, categories: [7020] },
+    ]);
     const res = await SYNC(req({ url: 'http://prowlarr:9696', apiKey: 'KEY' }, await cookie()));
     expect(res.status).toBe(200);
     await expectShape(ProwlarrSyncResponse, res, 'POST /api/indexers/prowlarr/sync');

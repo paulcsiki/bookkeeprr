@@ -10,10 +10,7 @@ import { GET as GetReleases } from '@/app/api/updates/releases/route';
 import { PATCH as PatchUpdates } from '@/app/api/settings/updates/route';
 import { PATCH as PatchDeployment } from '@/app/api/settings/deployment-mode/route';
 import * as ghClient from '@/server/integrations/github/client';
-import {
-  updatesStateSetting,
-  updatesConfigSetting,
-} from '@/server/db/settings/updates';
+import { updatesStateSetting, updatesConfigSetting } from '@/server/db/settings/updates';
 import { getUser } from '@/server/db/users';
 import { deploymentModeOverrideSetting } from '@/server/db/settings/deployment';
 import { insertUser } from '@/server/db/users';

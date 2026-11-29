@@ -1,9 +1,12 @@
-# Release calendar — Home header icon → month grid → day detail.
-# Mocked-flow style: fixtures (src/lib/e2e-fetch-mock.ts) pin releases to the
-# 3rd / 15th / 22nd of the CURRENT month, so the grid the app opens to always
-# has seeded days. The 15th carries two releases (volumeIds 9101 + 9102).
-# See library-list.yaml — runFlow's connected.yaml does its own
-# launchApp clearState. Double-launching crashes Android and flakes iOS.
+# Release calendar (phone redesign): Home header icon -> month -> busy day ->
+# Upcoming -> empty month + jump -> Subscribe sheet, with a screenshot of each.
+# Mocked-flow style: fixtures (tests/mocks/fixtures.ts) pin releases to the
+# 3rd / 9th / 15th / 22nd of the CURRENT month (the 9th is the busy day,
+# 9104-9107; the 15th has 9101 + 9102), leave next month empty and put 9108 on
+# the 6th of the month after. Maestro id selectors are regexes, so the
+# year-month in the day ids doesn't need computing.
+# See library-list.yaml: runFlow's connected.yaml does its own launchApp
+# clearState. Double-launching crashes Android and flakes iOS.
 appId: com.bookkeeprr.app
 env:
   EXPO_PUBLIC_MOBILE_E2E: '1'
@@ -12,30 +15,122 @@ env:
 - runFlow: { file: ../onboarding/connected.yaml }
 - tapOn: { id: 'btn-go-library' }
 - assertVisible: { id: 'screen-library-grid' }
-# Go to the Home tab. iOS Maestro on the tab bar's Pressable is flaky —
-# tapping twice gives navigation a second chance (the second tap is a no-op
-# if Home is already focused). Same workaround as discover-search.yaml.
+# iOS Maestro on the tab bar's Pressable is flaky: tap twice (a no-op once
+# Home is focused). Same workaround as discover-search.yaml.
 - tapOn:
     id: 'tab-home'
     repeat: 2
 - extendedWaitUntil:
     visible: { id: 'screen-home' }
     timeout: 10000
-# Open the calendar from the dashboard header icon.
+# Open the calendar from the Upcoming releases card's "Calendar" link (the
+# dashboard fixture in tests/mocks/dashboard-fixtures.ts renders the card).
+- scrollUntilVisible:
+    element: { id: 'home-calendar' }
+    timeout: 20000
+# `home-calendar` is the right-aligned "Calendar" link, and scrollUntilVisible stops as
+# soon as it is on screen, which can still be under the floating bottom bar's round
+# search button: the tap then opened Search (CI pipeline 2032). Lift it clear of the bar
+# with a short swipe inside the list (not a point on the bar, no centring).
+- swipe: { start: '50%,62%', end: '50%,42%', duration: 400 }
+- waitForAnimationToEnd: { timeout: 3000 }
 - tapOn: { id: 'home-calendar' }
 - extendedWaitUntil:
-    visible: { id: 'screen-calendar' }
-    timeout: 10000
+    visible: { id: 'cal-stats' }
+    timeout: 15000
+- assertVisible: { id: 'push-bar' }
+- assertVisible: { id: 'cal-subscribe' }
 - assertVisible: { id: 'cal-prev' }
 - assertVisible: { id: 'cal-next' }
-# Tap the 15th of the current month. The fixture pins its releases relative to
-# "now", so the year-month varies per run — Maestro id selectors are regexes,
-# which is far more reliable than evaluating inline JS for the testID.
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: cal-01-month
+
+# Busy day: four releases of four types in mixed states.
+- tapOn:
+    id: 'cal-day-[0-9]{4}-[0-9]{2}-09'
+- extendedWaitUntil:
+    visible: { id: 'cal-release-9104' }
+    timeout: 10000
+- scrollUntilVisible:
+    element: { id: 'cal-release-9107' }
+    direction: DOWN
+    timeout: 10000
+- assertVisible: { id: 'cal-status-9105' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: cal-02-busy-day
+- scrollUntilVisible:
+    element: { id: 'cal-view' }
+    direction: UP
+    timeout: 10000
+
+# Upcoming (agenda) view: grouped by day from today on.
+- tapOn: { id: 'cal-view-agenda' }
+- extendedWaitUntil:
+    visible: { id: 'cal-agenda-[0-9]{4}-[0-9]{2}-[0-9]{2}' }
+    timeout: 10000
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: cal-03-upcoming
+- tapOn: { id: 'cal-view-month' }
+
+# Next month is empty: the card offers a jump to the next release.
+- tapOn: { id: 'cal-next' }
+- extendedWaitUntil:
+    visible: { id: 'cal-empty-month' }
+    timeout: 10000
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: cal-04-empty-month
+# The card sits low on the screen, partly under the floating tab bar (a tap
+# there lands on a tab): scroll to the end so it clears the bar.
+- scroll
+- waitForAnimationToEnd: { timeout: 3000 }
+- tapOn: { id: 'cal-jump' }
+- extendedWaitUntil:
+    visible: { id: 'cal-release-9108' }
+    timeout: 10000
+
+# Subscribe (iCal) sheet.
+- tapOn: { id: 'cal-subscribe' }
+- extendedWaitUntil:
+    visible: { id: 'cal-subscribe-url' }
+    timeout: 10000
+- assertVisible: { id: 'cal-subscribe-add' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: cal-05-subscribe
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'sheet-close' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- extendedWaitUntil:
+    notVisible: { id: 'cal-subscribe-url' }
+    timeout: 10000
+
+# Back to this month; tapping a release opens the series in the Library tab
+# (Saga, series 4, exists in the mock library).
+- scrollUntilVisible:
+    element: { id: 'cal-today' }
+    direction: UP
+    timeout: 10000
+- tapOn: { id: 'cal-today' }
 - tapOn:
     id: 'cal-day-[0-9]{4}-[0-9]{2}-15'
-# Phone pushes the day screen; assert one of the two seeded release rows.
 - extendedWaitUntil:
-    visible: { id: 'screen-calendar-day' }
+    visible: { id: 'cal-release-9102' }
     timeout: 10000
-- assertVisible: { id: 'cal-release-9101' }
-- assertVisible: { id: 'cal-release-9102' }
+# 9101 (Spice and Wolf) is at its "Future only" start (preFloor): never Missing,
+# but Not grabbed (past) or Not a target (upcoming), depending on today's date.
+# The 15th lists only 9101 and 9102 (monitored all: Missing or Will grab).
+- assertVisible: { id: 'cal-status-9101' }
+- assertVisible: '.*(Not grabbed|Not a target).*'
+- takeScreenshot: cal-06-pre-floor
+- scroll
+- waitForAnimationToEnd: { timeout: 3000 }
+- tapOn: { id: 'cal-release-9102' }
+- extendedWaitUntil:
+    visible: { id: 'screen-series-overview' }
+    timeout: 15000

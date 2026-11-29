@@ -96,7 +96,8 @@ describe('auto-grab: one-at-a-time per target guard', () => {
     // Mark release1 as already downloading.
     await insertDownload({
       releaseId: release1Id,
-      qbtHash: 'hash-r1',
+      client: 'qbittorrent',
+      clientRef: 'hash-r1',
       status: 'downloading',
     });
 
@@ -116,7 +117,8 @@ describe('auto-grab: one-at-a-time per target guard', () => {
     // Mark release1 as failed (stalled-5m).
     await insertDownload({
       releaseId: release1Id,
-      qbtHash: 'hash-r1-failed',
+      client: 'qbittorrent',
+      clientRef: 'hash-r1-failed',
       status: 'failed',
     });
 
@@ -136,7 +138,8 @@ describe('auto-grab: one-at-a-time per target guard', () => {
 
     await insertDownload({
       releaseId: release1Id,
-      qbtHash: 'hash-r1-queued',
+      client: 'qbittorrent',
+      clientRef: 'hash-r1-queued',
       status: 'queued',
     });
 
@@ -154,7 +157,8 @@ describe('auto-grab: one-at-a-time per target guard', () => {
 
     await insertDownload({
       releaseId: release1Id,
-      qbtHash: 'hash-r1-completed',
+      client: 'qbittorrent',
+      clientRef: 'hash-r1-completed',
       status: 'completed',
     });
 
@@ -173,7 +177,8 @@ describe('auto-grab: one-at-a-time per target guard', () => {
 
     await insertDownload({
       releaseId: release1Id,
-      qbtHash: 'hash-r1',
+      client: 'qbittorrent',
+      clientRef: 'hash-r1',
       status: 'downloading',
     });
 
@@ -185,5 +190,77 @@ describe('auto-grab: one-at-a-time per target guard', () => {
     expect(result.succeeded).toBe(1);
     // Verify it grabbed release2 not release1.
     expect(grabReleaseMock).toHaveBeenCalledWith(release2Id);
+  });
+
+  it('an imported batch does not block a volume it did not deliver', async () => {
+    const seriesId = await makeSeries(3);
+    const guid = `oaat-batch-${Math.random().toString(36).slice(2)}`;
+    const batchId = await insertRelease({
+      seriesId,
+      indexerId: h.indexerId,
+      indexerGuid: guid,
+      title: 'Vol 1-3 [Group]',
+      link: `magnet:?xt=urn:btih:${guid}`,
+      targetKind: 'batch',
+      targetLow: 1,
+      targetHigh: 3,
+      sizeBytes: 300_000_000,
+      seeders: 5,
+      publishedAt: new Date(),
+      score: 90,
+    });
+    await insertDownload({
+      releaseId: batchId,
+      client: 'qbittorrent',
+      clientRef: 'hash-batch-imported',
+      status: 'imported',
+    });
+    // The pack lacked vol 2 (and nothing else is owned either): a single
+    // release for it is still grabbable.
+    const vol2 = await makeRelease(seriesId, 2, 80);
+
+    const series = (await getSeries(seriesId))!;
+    await runAutoGrabForSeries(series);
+
+    expect(grabReleaseMock).toHaveBeenCalledWith(vol2);
+    expect(grabReleaseMock).not.toHaveBeenCalledWith(batchId);
+  });
+
+  it('an imported single-volume release still blocks its own volume', async () => {
+    const seriesId = await makeSeries(1);
+    const release1Id = await makeRelease(seriesId, 1, 80);
+    await makeRelease(seriesId, 1, 50);
+    await insertDownload({
+      releaseId: release1Id,
+      client: 'qbittorrent',
+      clientRef: 'hash-r1-imported',
+      status: 'imported',
+    });
+
+    const series = (await getSeries(seriesId))!;
+    await runAutoGrabForSeries(series);
+
+    expect(grabReleaseMock).not.toHaveBeenCalled();
+  });
+
+  it('serializes concurrent auto-grab cycles for one series (no double grab)', async () => {
+    const seriesId = await makeSeries(1);
+    await makeRelease(seriesId, 1, 80);
+    await makeRelease(seriesId, 1, 50);
+    grabReleaseMock.mockImplementation((async (releaseId: number) => {
+      await new Promise((r) => setTimeout(r, 30));
+      const downloadId = await insertDownload({
+        releaseId,
+        client: 'qbittorrent',
+        clientRef: `h-${releaseId}`,
+        status: 'queued',
+      });
+      return { ok: true as const, result: { downloadId, qbtHash: `h-${releaseId}` } };
+    }) as never);
+
+    const series = (await getSeries(seriesId))!;
+    await Promise.all([runAutoGrabForSeries(series), runAutoGrabForSeries(series)]);
+
+    expect(grabReleaseMock).toHaveBeenCalledTimes(1);
   });
 });

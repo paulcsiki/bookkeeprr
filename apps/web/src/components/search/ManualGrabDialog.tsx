@@ -78,9 +78,10 @@ export function ManualGrabDialog({ seriesId, open, onOpenChange }: Props): React
     },
     onSuccess: () => {
       toast.success('Added to downloads');
-      // Reflect the new download in the Releases tab and Activity views.
+      // Reflect the new download in the Releases tab, Activity and the live tiles.
       void qc.invalidateQueries({ queryKey: ['downloads'] });
       void qc.invalidateQueries({ queryKey: ['series-releases', seriesId] });
+      void qc.invalidateQueries({ queryKey: ['series-acquisition', seriesId] });
       reset();
       onOpenChange(false);
     },
@@ -108,8 +109,8 @@ export function ManualGrabDialog({ seriesId, open, onOpenChange }: Props): React
         <DialogHeader>
           <DialogTitle>Add download manually</DialogTitle>
           <DialogDescription>
-            Paste a magnet link or upload a .torrent file. It downloads and imports into this
-            series through the normal pipeline.
+            Paste a magnet link or upload a .torrent file. It downloads and imports into this series
+            through the normal pipeline.
           </DialogDescription>
         </DialogHeader>
 

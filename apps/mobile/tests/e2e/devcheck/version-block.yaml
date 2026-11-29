@@ -1,0 +1,70 @@
+appId: com.bookkeeprr.app
+# Device check, real server behind the fault proxy, run by hand (setup as in
+# server-down-recovery.yaml; BK_PROXY_URL is the proxy as the device sees it).
+#
+#   1. The server says this app is too old (min_supported 99.0.0): after
+#      sign-in the app shows the "Update required" block with the server's
+#      real minimum version, and Check again stays blocked.
+#   2. The server stops requiring it: Check again lets the app in.
+#   3. Required again on the next launch: Switch server leaves the block and
+#      reaches onboarding, with no force-quit.
+---
+- runScript: { file: scripts/proxy.js, env: { DC: 'reset' } }
+- runScript: { file: scripts/proxy.js, env: { DC: 'set?mode=minver' } }
+- launchApp: { clearState: true }
+- tapOn: { id: 'btn-get-started' }
+- tapOn: { id: 'input-server-url' }
+- inputText: '${BK_PROXY_URL}'
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: { id: 'screen-sign-in' }
+    timeout: 20000
+- tapOn: { id: 'input-email' }
+- inputText: 'e2e'
+- pressKey: Enter
+- inputText: 'e2e-password-1234'
+- pressKey: Enter
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 4000
+          optional: true
+      - tapOn: { point: '32%,63%' }
+
+# ── 1. Blocked, with the real minimum. ──
+- extendedWaitUntil:
+    visible: { id: 'btn-version-check-again' }
+    timeout: 20000
+- assertVisible: 'Update required'
+- assertVisible: { id: 'version-gate-min-supported', text: '99.0.0' }
+- tapOn: { id: 'btn-version-check-again' }
+- extendedWaitUntil:
+    visible: 'Server still requires a newer app version.'
+    timeout: 15000
+- takeScreenshot: version-block-01-blocked
+
+# ── 2. Lifted: Check again lets the app in. ──
+- runScript: { file: scripts/proxy.js, env: { DC: 'set?mode=pass' } }
+- tapOn: { id: 'btn-version-check-again' }
+- extendedWaitUntil:
+    notVisible: { id: 'btn-version-check-again' }
+    timeout: 15000
+- takeScreenshot: version-block-02-lifted
+
+# ── 3. Blocked again at launch: Switch server reaches onboarding. ──
+- runScript: { file: scripts/proxy.js, env: { DC: 'set?mode=minver' } }
+- stopApp
+- launchApp: { clearState: false }
+- extendedWaitUntil:
+    visible: { id: 'btn-version-switch-server' }
+    timeout: 20000
+- tapOn: { id: 'btn-version-switch-server' }
+- extendedWaitUntil:
+    visible: { id: 'screen-.*(welcome|sign-in|server-url).*' }
+    timeout: 20000
+- assertNotVisible: { id: 'btn-version-check-again' }
+- takeScreenshot: version-block-03-switched
+- runScript: { file: scripts/proxy.js, env: { DC: 'reset' } }

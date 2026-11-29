@@ -17,10 +17,7 @@ export async function GET(req: NextRequest, ctx: Ctx): Promise<Response> {
   const { fileId } = await ctx.params;
   const r = await resolveLibraryFilePath(Number(fileId));
   if (!r.ok) {
-    return NextResponse.json(
-      { error: r.error },
-      { status: r.error === 'forbidden' ? 403 : 404 },
-    );
+    return NextResponse.json({ error: r.error }, { status: r.error === 'forbidden' ? 403 : 404 });
   }
 
   return serveFileRange(req, r.path, 'application/pdf');

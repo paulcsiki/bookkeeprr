@@ -1,0 +1,175 @@
+appId: com.bookkeeprr.app
+# Real-server Downloads on this phone: the empty state, a real download of the
+# seeded comic issue from its series, the grouped list, expand, sort, the
+# settings list, then removal with Undo (iOS: Select + floating bar, then a full
+# swipe; Android: long-press selection bar) and back to empty. Screenshots for
+# the design check land in the flow's artifacts.
+#
+# Seed (fresh e2e DB, apps/web/scripts/e2e-seed-readables.ts): series 2 'Seed
+# Comic' with one issue on disk (volume id 2). The downloaded group's testID is
+# `download-group-s-2` (series id 2).
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+
+# --- Empty ---
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'row-downloads' }
+    centerElement: true
+- tapOn: { id: 'row-downloads' }
+- extendedWaitUntil:
+    visible: { id: 'downloads-empty' }
+    timeout: 15000
+- assertVisible: { id: 'btn-browse-library' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: dl-01-empty
+- tapOn: { id: 'back-button' }
+
+# --- Download the comic issue from its series ---
+- tapOn: { id: 'tab-library' }
+- scrollUntilVisible:
+    element: { id: 'grid-card-2' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-2' }
+- extendedWaitUntil:
+    visible: { id: 'btn-volumes' }
+    timeout: 15000
+- tapOn: { id: 'btn-volumes' }
+- scrollUntilVisible:
+    element: { id: 'vol-2' }
+    centerElement: true
+- tapOn: { id: 'vol-2' }
+- extendedWaitUntil:
+    visible: { id: 'volume-action-download' }
+    timeout: 10000
+- tapOn: { id: 'volume-action-download' }
+- extendedWaitUntil:
+    notVisible: { id: 'volume-action-download' }
+    timeout: 10000
+
+# --- The grouped list ---
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'row-downloads' }
+    centerElement: true
+- tapOn: { id: 'row-downloads' }
+- extendedWaitUntil:
+    visible: { id: 'download-group-s-2' }
+    timeout: 20000
+- assertVisible: { id: 'downloads-storage' }
+- tapOn: { id: 'download-group-toggle-s-2' }
+# Finished copy: the row offers Open.
+- extendedWaitUntil:
+    visible: { id: 'download-unit-open-.*' }
+    timeout: 90000
+- assertVisible: { text: 'On this (iPhone|phone).*' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: dl-02-list-expanded
+
+- tapOn: { id: 'downloads-sort' }
+# iOS folds a Pressable's text into its label ("Sort: Largest first").
+- assertVisible: { text: '.*Largest first.*' }
+- scrollUntilVisible:
+    element: { id: 'toggle-auto-remove' }
+    centerElement: true
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: dl-03-settings
+- tapOn: { id: 'toggle-auto-remove' }
+- scrollUntilVisible:
+    element: { id: 'download-group-s-2' }
+    direction: UP
+    centerElement: true
+# Let the scroll settle: a touch during a fling only stops the scroll.
+- waitForAnimationToEnd: { timeout: 5000 }
+
+# --- Remove with Undo, then remove for good ---
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'downloads-more' }
+      - extendedWaitUntil:
+          visible: { id: 'downloads-action-select' }
+          timeout: 10000
+      - waitForAnimationToEnd: { timeout: 5000 }
+      - takeScreenshot: dl-04-more
+      - tapOn: { id: 'downloads-action-select' }
+      - extendedWaitUntil:
+          visible: { id: 'downloads-select-bar' }
+          timeout: 10000
+      - tapOn: { id: 'download-group-toggle-s-2' }
+      - waitForAnimationToEnd: { timeout: 5000 }
+      - takeScreenshot: dl-05-selecting
+      - tapOn: { id: 'downloads-select-remove' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - longPressOn: { id: 'download-group-toggle-s-2' }
+      - extendedWaitUntil:
+          visible: { id: 'selection-bar' }
+          timeout: 10000
+      - waitForAnimationToEnd: { timeout: 5000 }
+      - takeScreenshot: dl-05-selecting
+      - tapOn: { id: 'downloads-selection-remove' }
+- extendedWaitUntil:
+    visible: { id: 'downloads-confirm-remove' }
+    timeout: 10000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: dl-06-confirm
+- tapOn: { id: 'downloads-confirm-remove' }
+- extendedWaitUntil:
+    visible: { id: 'toast-action' }
+    timeout: 10000
+- takeScreenshot: dl-07-undo
+- tapOn: { id: 'toast-action' }
+- extendedWaitUntil:
+    visible: { id: 'download-group-s-2' }
+    timeout: 10000
+
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      # Swipe left reveals "Remove all"; a full swipe commits, and Maestro's
+      # swipe from the row centre usually stops at the reveal, so tap the
+      # revealed action when it is showing (that commits too).
+      - swipe:
+          from: { id: 'download-group-swipe-s-2' }
+          direction: LEFT
+          duration: 400
+      - waitForAnimationToEnd: { timeout: 3000 }
+      - takeScreenshot: dl-08-swipe
+      - tapOn:
+          id: 'download-group-swipe-s-2-action'
+          optional: true
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - longPressOn: { id: 'download-group-toggle-s-2' }
+      - tapOn: { id: 'downloads-selection-remove' }
+      - tapOn: { id: 'downloads-confirm-remove' }
+- extendedWaitUntil:
+    visible: { id: 'downloads-empty' }
+    timeout: 15000
+# The deletion runs once the Undo window closes; the list stays empty.
+- extendedWaitUntil:
+    notVisible: { id: 'toast-action' }
+    timeout: 25000
+- assertVisible: { id: 'downloads-empty' }
+- takeScreenshot: dl-09-empty-again

@@ -1,6 +1,8 @@
 export {
   QbittorrentError,
   testConnection,
+  getAppVersion,
+  listTorrentsByHashes,
   addTorrent,
   listTorrentsInCategory,
   getTorrentFiles,

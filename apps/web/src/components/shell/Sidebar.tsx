@@ -6,6 +6,11 @@ import { Home, BookOpen, Calendar, Compass, Activity, Settings, FileCode2 } from
 import { cn } from '@/lib/utils';
 import { Logo } from '@/components/Logo';
 import { VersionPill } from '@/components/VersionPill';
+import { useReadingStats } from '@/components/reader/hooks/useReadingStats';
+import { ActivityNavBadge } from './ActivityNavBadge';
+import { SidebarWeekCard } from './SidebarWeekCard';
+import { useDownloadCounts } from './useDownloadCounts';
+import { SIDEBAR_WEEK_REFRESH_MS, useSidebarGoals } from './useSidebarGoals';
 
 const items = [
   { href: '/dashboard', label: 'Dashboard', icon: Home },
@@ -18,6 +23,9 @@ const items = [
 
 export function Sidebar(): React.JSX.Element {
   const pathname = usePathname();
+  const counts = useDownloadCounts();
+  const stats = useReadingStats({ refetchInterval: SIDEBAR_WEEK_REFRESH_MS });
+  const goals = useSidebarGoals();
   return (
     <aside className="flex h-screen w-56 flex-col border-r border-border bg-card">
       <div className="px-2 py-4">
@@ -47,10 +55,18 @@ export function Sidebar(): React.JSX.Element {
             >
               <Icon className="h-4 w-4" />
               <span className="flex-1">{item.label}</span>
+              {item.href === '/activity' && counts.data && (
+                <ActivityNavBadge counts={counts.data} />
+              )}
             </Link>
           );
         })}
       </nav>
+      <SidebarWeekCard
+        stats={stats.data}
+        goals={goals.data}
+        booksThisYear={goals.data?.yearBooksDone}
+      />
       <div className="border-t border-border px-2 py-3 mt-auto space-y-1">
         <a
           href="/docs/api"

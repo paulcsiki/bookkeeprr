@@ -1,0 +1,61 @@
+appId: com.bookkeeprr.app
+# Harness real-server flow: the admin's future-monitoring banner and an
+# in-progress download, on seeded data.
+#   - Series 10 'Seed Future' (monitoring future, volume 1 owned, volumes 2-3
+#     missing): the Volumes tab shows "Only new volumes are watched. 2 earlier
+#     volumes are not monitored." with "Monitor all" on its own row, and the
+#     two missing volumes carry the bell-off mark.
+#   - Series 7 'Seed Manga': volume 3 (id 8) has a seeded download at 40%
+#     (no torrent client: the row is not touched), so its tile shows a bar.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- scrollUntilVisible:
+    element: { id: 'grid-card-10' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-10' }
+- extendedWaitUntil:
+    visible: { id: 'btn-volumes' }
+    timeout: 15000
+- tapOn: { id: 'btn-volumes' }
+- extendedWaitUntil:
+    visible: { id: 'future-banner' }
+    timeout: 15000
+- assertVisible: 'Only new volumes are watched. 2 earlier volumes are not monitored.'
+- assertVisible: { id: 'btn-monitor-all' }
+- takeScreenshot: future-banner-01-admin
+- scrollUntilVisible:
+    element: { id: 'unit-bell-off-12' }
+    centerElement: true
+- assertVisible: { id: 'unit-bell-off-11' }
+
+# In-progress download on another series.
+- tapOn: { id: 'back-button' }
+- extendedWaitUntil:
+    visible: { id: 'screen-library-grid' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'grid-card-7' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-7' }
+- extendedWaitUntil:
+    visible: { id: 'btn-volumes' }
+    timeout: 15000
+# On a short window the Volumes button can sit under the floating tab bar.
+- scrollUntilVisible:
+    element: { id: 'btn-volumes' }
+    centerElement: true
+- tapOn: { id: 'btn-volumes' }
+- scrollUntilVisible:
+    element: { id: 'vol-8' }
+    centerElement: true
+- assertVisible: { id: 'unit-bar-8' }
+- takeScreenshot: future-banner-02-downloading

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { routeFiles } from '@/server/importer/routing';
 import type { ReleaseRow } from '@/server/db/schema';
-import type { QbtFile } from '@/server/integrations/qbittorrent';
+import type { PayloadFile } from '@/server/download-clients/types';
 
 function fakeRelease(over: Partial<ReleaseRow> = {}): ReleaseRow {
   return {
@@ -28,11 +28,12 @@ function fakeRelease(over: Partial<ReleaseRow> = {}): ReleaseRow {
     grabAttempts: 0,
     rejectedAt: null,
     rejectionReason: null,
+    stallCount: 0,
     ...over,
   };
 }
 
-const f = (name: string, size = 1000): QbtFile => ({ name, size, progress: 1 });
+const f = (name: string, size = 1000): PayloadFile => ({ name, size });
 
 describe('routeFiles — ebook formats', () => {
   it('accepts .epub as single-volume', () => {

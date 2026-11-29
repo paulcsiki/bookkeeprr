@@ -1,0 +1,95 @@
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+# Device check, phone only (fetch mock): the Add a download (magnet) and Delete
+# series sheets have a text field. With the keyboard up, in portrait and in
+# landscape, the field and the submit button must stay above the keyboard
+# (Android does not resize an edge-to-edge Modal; the sheet lifts itself).
+# Look at the lss-* screenshots.
+- runFlow: { file: ../onboarding/connected.yaml }
+- tapOn: { id: 'btn-go-library' }
+- extendedWaitUntil:
+    visible: { id: 'group-row-1' }
+    timeout: 10000
+- scrollUntilVisible:
+    element: { id: 'grid-card-1' }
+    centerElement: true
+- tapOn: { id: 'grid-card-1' }
+- assertVisible: { id: 'screen-series-overview' }
+# --- Magnet sheet, portrait ---
+- tapOn: { id: 'btn-series-more' }
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'more-magnet' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn: { id: 'menu-magnet' }
+- extendedWaitUntil:
+    visible: { id: 'input-magnet' }
+    timeout: 10000
+- tapOn: { id: 'input-magnet' }
+- inputText: 'magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a'
+- waitForAnimationToEnd
+- takeScreenshot: lss-01-magnet-portrait
+- assertVisible: { id: 'manual-grab-submit' }
+# --- Same sheet, landscape, keyboard still up ---
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd
+- tapOn: { id: 'input-magnet' }
+- waitForAnimationToEnd
+- takeScreenshot: lss-02-magnet-landscape
+- assertVisible: { id: 'manual-grab-submit' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+      - back
+# iOS has no back button. Orientation-proof dismissal: rotate back to portrait,
+# then tap the sheet's own X (the kit SheetHeader's `sheet-close`) by id. The scrim
+# tap did not close it (Maestro taps the scrim's centre, which is under the panel).
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - setOrientation: PORTRAIT
+      - waitForAnimationToEnd: { timeout: 5000 }
+      - extendedWaitUntil: { visible: { id: 'sheet-close' }, timeout: 8000 }
+      - tapOn: { id: 'sheet-close' }
+      - extendedWaitUntil: { notVisible: { id: 'manual-grab-submit' }, timeout: 8000 }
+      - waitForAnimationToEnd: { timeout: 3000 }
+- setOrientation: PORTRAIT
+- waitForAnimationToEnd
+# --- Delete series sheet ---
+- tapOn: { id: 'btn-series-more' }
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'more-delete' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn: { id: 'menu-delete' }
+- extendedWaitUntil:
+    visible: { id: 'delete-confirm-input' }
+    timeout: 10000
+- tapOn: { id: 'delete-confirm-input' }
+- inputText: 'Vin'
+- waitForAnimationToEnd
+- takeScreenshot: lss-03-delete-portrait
+- assertVisible: { id: 'delete-confirm' }
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd
+- tapOn: { id: 'delete-confirm-input' }
+- waitForAnimationToEnd
+- takeScreenshot: lss-04-delete-landscape
+- assertVisible: { id: 'delete-confirm' }
+- setOrientation: PORTRAIT

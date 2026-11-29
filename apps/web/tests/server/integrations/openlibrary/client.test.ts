@@ -240,7 +240,10 @@ describe('getWorkEdition', () => {
       ok: true,
       status: 200,
       text: async () =>
-        body([{ isbn_13: ['9798998881152'] }, { isbn_13: ['9786077476719'], number_of_pages: 328 }]),
+        body([
+          { isbn_13: ['9798998881152'] },
+          { isbn_13: ['9786077476719'], number_of_pages: 328 },
+        ]),
     }));
     const ed = await getWorkEdition('OL27448W');
     expect(ed).toEqual({ isbn: '9798998881152', pages: 328 });

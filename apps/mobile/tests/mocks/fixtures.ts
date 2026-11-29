@@ -1,7 +1,6 @@
 import type {
   SeriesSummary,
   SeriesDetail,
-  SearchResult,
   Download,
   AuditEvent,
   UserRow,
@@ -23,6 +22,10 @@ export const fixtureSeries: SeriesSummary[] = [
     downloaded: 22,
     readState: 'reading',
     health: 'missing',
+    // A release landed this week (NEW chip + pulsing ring on the card).
+    newestReleaseAt: new Date().toISOString(),
+    newestLabel: 'Vol 23',
+    lastFileAt: new Date().toISOString(),
     groupId: null,
     groupPath: '',
   },
@@ -71,6 +74,9 @@ export const fixtureSeries: SeriesSummary[] = [
     downloaded: 9,
     readState: 'finished',
     health: 'complete',
+    // New and not monitored: narrow grids show the ring without the NEW chip.
+    newestReleaseAt: new Date().toISOString(),
+    newestLabel: null,
     groupId: null,
     groupPath: '',
   },
@@ -93,6 +99,7 @@ export const fixtureSeries: SeriesSummary[] = [
     monitored: true,
     volumes: 17,
     downloaded: 12,
+    health: 'downloading',
     groupId: null,
     groupPath: '',
   },
@@ -104,6 +111,7 @@ export const fixtureSeries: SeriesSummary[] = [
     monitored: true,
     volumes: 38,
     downloaded: 30,
+    health: 'error',
     groupId: null,
     groupPath: '',
   },
@@ -152,63 +160,6 @@ export const fixtureSeries: SeriesSummary[] = [
     groupPath: '',
   },
 ];
-
-export const fixtureSearchResults: Record<string, SearchResult[]> = {
-  vinland: [
-    {
-      sourceId: 'anilist:30002',
-      contentType: 'manga',
-      title: 'Vinland Saga',
-      author: 'Makoto Yukimura',
-      year: 2005,
-      coverUrl: null,
-      summary: 'A young Viking seeks revenge.',
-      inLibrary: true,
-    },
-    {
-      sourceId: 'anilist:30003',
-      contentType: 'novel',
-      title: 'Vinland Saga · Light Novel',
-      author: 'Shigeru Nishiyama',
-      year: 2008,
-      coverUrl: null,
-      summary: 'Side stories.',
-      inLibrary: false,
-    },
-    {
-      sourceId: 'audnex:b074',
-      contentType: 'audio',
-      title: 'Vinland Saga · Audio Drama',
-      author: 'Audible Original',
-      year: 2022,
-      coverUrl: null,
-      summary: 'Audio adaptation.',
-      inLibrary: false,
-    },
-    {
-      sourceId: 'olib:ww789',
-      contentType: 'ebook',
-      title: 'Vinland: The Definitive Edn',
-      author: 'OpenLibrary 2019',
-      year: 2019,
-      coverUrl: null,
-      summary: null,
-      inLibrary: false,
-    },
-  ],
-  berserk: [
-    {
-      sourceId: 'anilist:30007',
-      contentType: 'manga',
-      title: 'Berserk',
-      author: 'Kentaro Miura',
-      year: 1990,
-      coverUrl: null,
-      summary: 'Guts vs the world.',
-      inLibrary: true,
-    },
-  ],
-};
 
 export const fixtureReleases = [
   {
@@ -283,6 +234,34 @@ export const fixtureReleases = [
   },
 ];
 
+/**
+ * `POST /api/search/interactive` results (the server's `{ results, errors }`
+ * shape) built from `fixtureReleases`: accepted rows match, the rest carry a
+ * matcher reason.
+ */
+export function fixtureLiveResults() {
+  return fixtureReleases.map((r, i) => ({
+    item: {
+      guid: `live-${r.releaseId}`,
+      title: r.title,
+      link: 'magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a',
+      seeders: r.seeders,
+      leechers: r.leechers,
+      sizeBytes: r.sizeBytes,
+      publishedAt: r.publishedAt,
+      indexerId: 1,
+      indexerName: r.indexer,
+      indexerKind: 'torznab',
+    },
+    parsed: { targetKind: 'volume', targetLow: 23 + (i % 3), targetHigh: 23 + (i % 3) },
+    matchResult: r.accepted
+      ? { matches: true, score: 95 - i * 6 }
+      : { matches: false, reason: 'language' },
+    ownership: 'none',
+    releaseId: r.releaseId,
+  }));
+}
+
 export const fixtureDownloads: Download[] = [
   {
     id: 1,
@@ -292,8 +271,16 @@ export const fixtureDownloads: Download[] = [
     completedAt: null,
     importedAt: null,
     error: null,
-    release: { id: 9, title: 'Vinland.Saga.v28.cbz', indexerGuid: 'g-9' },
-    series: { id: 1, title: 'Vinland Saga' },
+    client: 'qbittorrent',
+    clientRef: 'a1',
+    paused: false,
+    progress: 0.64,
+    downloadSpeed: 3_250_000,
+    eta: 19,
+    seeds: 120,
+    sizeBytes: 162_000_000,
+    release: { id: 9, title: 'Vinland.Saga.v28.cbz', indexerGuid: 'g-9', indexerName: 'Nyaa' },
+    series: { id: 1, title: 'Vinland Saga', contentType: 'manga' },
   },
   {
     id: 2,
@@ -303,8 +290,16 @@ export const fixtureDownloads: Download[] = [
     completedAt: null,
     importedAt: null,
     error: null,
-    release: { id: 14, title: 'Saga.067.cbr', indexerGuid: 'g-14' },
-    series: { id: 4, title: 'Saga' },
+    client: 'qbittorrent',
+    clientRef: 'b2',
+    paused: true,
+    progress: 0.08,
+    downloadSpeed: 0,
+    eta: null,
+    seeds: 6,
+    sizeBytes: 64_000_000,
+    release: { id: 14, title: 'Saga.067.cbr', indexerGuid: 'g-14', indexerName: 'AnimeBytes' },
+    series: { id: 4, title: 'Saga', contentType: 'comic' },
   },
   {
     id: 3,
@@ -347,8 +342,9 @@ export const fixtureDownloads: Download[] = [
     completedAt: null,
     importedAt: null,
     error: 'NYAA · CONNECTION RESET',
-    release: { id: 13, title: 'Berserk.v42.cbz', indexerGuid: 'g-13' },
-    series: { id: 2, title: 'Berserk' },
+    errorKind: 'other',
+    release: { id: 13, title: 'Berserk.v42.cbz', indexerGuid: 'g-13', indexerName: 'Nyaa' },
+    series: { id: 2, title: 'Berserk', contentType: 'manga' },
   },
   {
     id: 7,
@@ -374,6 +370,135 @@ export const fixtureDownloads: Download[] = [
     error: null,
     release: { id: 26, title: 'Vinland.Saga.v27.[dup].cbz', indexerGuid: 'g-26' },
     series: { id: 1, title: 'Vinland Saga' },
+  },
+  // Stalling: downloading, no seeders and no data.
+  {
+    id: 9,
+    qbtHash: 'i9',
+    client: 'qbittorrent',
+    clientRef: 'i9',
+    status: 'downloading',
+    addedAt: '2026-05-26T08:20:00Z',
+    completedAt: null,
+    importedAt: null,
+    error: null,
+    paused: false,
+    progress: 0.41,
+    downloadSpeed: 0,
+    eta: null,
+    seeds: 0,
+    sizeBytes: 641_000_000,
+    release: {
+      id: 30,
+      title: 'Project Hail Mary (Unabridged) [M4B]',
+      indexerGuid: 'g-30',
+      indexerName: 'MAM',
+    },
+    series: { id: 6, title: 'Project Hail Mary', contentType: 'audio' },
+  },
+  // A Suwayomi chapter being imported (cannot be paused or removed).
+  {
+    id: 10,
+    qbtHash: '77:1980',
+    client: 'suwayomi',
+    clientRef: '77:1980',
+    suwayomiSourceName: 'MangaDex (EN)',
+    status: 'importing',
+    addedAt: '2026-05-26T08:10:00Z',
+    completedAt: '2026-05-26T08:12:00Z',
+    importedAt: null,
+    error: null,
+    progress: 1,
+    release: {
+      id: 31,
+      title: 'Chainsaw Man - Chapter 198',
+      indexerGuid: 'g-31',
+      indexerName: 'Suwayomi',
+    },
+    series: { id: 7, title: 'Chainsaw Man', contentType: 'manga' },
+  },
+  // Two more failure kinds for the Blocked groups.
+  {
+    id: 11,
+    qbtHash: 'k11',
+    client: 'qbittorrent',
+    clientRef: 'k11',
+    status: 'failed',
+    addedAt: '2026-05-26T03:00:00Z',
+    completedAt: '2026-05-26T03:30:00Z',
+    importedAt: null,
+    error: 'stalled-5m',
+    errorKind: 'stalled',
+    release: {
+      id: 32,
+      title: 'Mistborn - The Final Empire [EPUB]',
+      indexerGuid: 'g-32',
+      indexerName: 'TorrentLeech',
+    },
+    series: { id: 9, title: 'Mistborn', contentType: 'ebook' },
+  },
+  {
+    id: 12,
+    qbtHash: 'l12',
+    client: 'qbittorrent',
+    clientRef: 'l12',
+    status: 'failed',
+    addedAt: '2026-05-26T02:00:00Z',
+    completedAt: '2026-05-26T02:20:00Z',
+    importedAt: null,
+    error: 'health check rejected release: empty-epub - Terciel and Elinor.epub (empty-epub)',
+    errorKind: 'health_rejected',
+    release: {
+      id: 33,
+      title: 'Terciel and Elinor by Garth Nix EPUB',
+      indexerGuid: 'g-33',
+      indexerName: 'TorrentLeech',
+    },
+    series: { id: 10, title: 'Terciel and Elinor', contentType: 'ebook' },
+  },
+];
+
+/** Recent tasks for the Activity Tasks view (`GET /api/jobs`). */
+export const fixtureJobs = [
+  {
+    id: 41,
+    kind: 'library_rename_all',
+    status: 'running',
+    scheduledFor: '2026-05-26T08:30:00Z',
+    startedAt: '2026-05-26T08:30:00Z',
+    finishedAt: null,
+    error: null,
+    attempt: 1,
+  },
+  {
+    id: 40,
+    kind: 'series_release_search',
+    status: 'pending',
+    scheduledFor: '2026-05-26T08:34:00Z',
+    startedAt: null,
+    finishedAt: null,
+    error: null,
+    attempt: 0,
+  },
+  {
+    id: 39,
+    kind: 'library_health_scan',
+    status: 'completed',
+    scheduledFor: '2026-05-26T06:00:00Z',
+    startedAt: '2026-05-26T06:00:00Z',
+    finishedAt: '2026-05-26T06:02:00Z',
+    error: null,
+    attempt: 1,
+  },
+  {
+    id: 38,
+    kind: 'prowlarr_sync',
+    status: 'failed',
+    scheduledFor: '2026-05-25T21:00:00Z',
+    startedAt: '2026-05-25T21:00:00Z',
+    finishedAt: '2026-05-25T21:00:05Z',
+    error: 'ECONNREFUSED 10.0.0.14:9696',
+    attempt: 3,
   },
 ];
 
@@ -486,7 +611,6 @@ export const fixtureUsers: UserRow[] = [
   },
 ];
 
-
 export const fixtureAuthModes: AuthModeSummary[] = [
   { kind: 'local', enabled: true, summary: 'Username + password' },
   { kind: 'oidc', enabled: true, summary: 'Authentik · authentik.example.com' },
@@ -513,8 +637,7 @@ export function fixtureDetail(id: number): SeriesDetail | undefined {
       libraryFileId: i < s.downloaded ? 1000 + i : null,
       // First volume read, second in progress, rest unread — exercises the
       // per-volume read indicators.
-      read:
-        i === 0 ? ('finished' as const) : i === 1 ? ('reading' as const) : ('unread' as const),
+      read: i === 0 ? ('finished' as const) : i === 1 ? ('reading' as const) : ('unread' as const),
     })),
   };
 }
@@ -655,6 +778,13 @@ export interface FixtureCalendarEntry {
   author: string | null;
   publisher: string | null;
   monitoring: 'none' | 'all' | 'future' | 'missing';
+  futureFloor?: number | null;
+  preFloor?: boolean | null;
+  onDisk: boolean;
+  download: {
+    status: 'queued' | 'downloading' | 'completed' | 'importing';
+    progress: number | null;
+  } | null;
 }
 
 function currentMonthYmd(day: number): string {
@@ -665,10 +795,11 @@ function currentMonthYmd(day: number): string {
 }
 
 /**
- * Calendar entries pinned to fixed days (3rd / 15th / 22nd) of the CURRENT
- * month, so the month grid the app opens to always has seeded releases. The
- * Maestro calendar flow taps the 15th (two releases — 9101 + 9102); keep
- * those days/ids stable.
+ * Calendar entries pinned to fixed days (3rd / 9th / 15th / 22nd) of the
+ * CURRENT month, plus one on the 6th of next month, so the month grid the app
+ * opens to always has seeded releases. The 15th has two releases (9101 +
+ * 9102); the 9th is the busy day (9104-9107, four types, mixed states). The
+ * Maestro calendar flow relies on these days/ids; keep them stable.
  */
 export function fixtureCalendarEntries(): FixtureCalendarEntry[] {
   return [
@@ -684,6 +815,8 @@ export function fixtureCalendarEntries(): FixtureCalendarEntry[] {
       author: 'Makoto Yukimura',
       publisher: 'Kodansha',
       monitoring: 'all',
+      onDisk: true,
+      download: null,
     },
     {
       date: currentMonthYmd(15),
@@ -697,6 +830,11 @@ export function fixtureCalendarEntries(): FixtureCalendarEntry[] {
       author: 'Isuna Hasekura',
       publisher: 'Yen Press',
       monitoring: 'future',
+      // At the "Future only" start: not a grab target (Not grabbed / Not a target).
+      futureFloor: 24,
+      preFloor: true,
+      onDisk: false,
+      download: null,
     },
     {
       date: currentMonthYmd(15),
@@ -710,6 +848,8 @@ export function fixtureCalendarEntries(): FixtureCalendarEntry[] {
       author: 'Brian K. Vaughan',
       publisher: 'Image Comics',
       monitoring: 'all',
+      onDisk: false,
+      download: null,
     },
     {
       date: currentMonthYmd(22),
@@ -723,8 +863,106 @@ export function fixtureCalendarEntries(): FixtureCalendarEntry[] {
       author: 'Frank Herbert',
       publisher: null,
       monitoring: 'none',
+      onDisk: false,
+      download: null,
+    },
+    // Busy day: the 9th carries four releases of four types in mixed states.
+    {
+      date: currentMonthYmd(9),
+      volumeId: 9104,
+      volumeNumber: 19,
+      volumeTitle: null,
+      seriesId: 12,
+      seriesTitle: 'Chainsaw Man',
+      contentType: 'manga',
+      coverUrl: null,
+      author: 'Tatsuki Fujimoto',
+      publisher: 'Shueisha',
+      monitoring: 'all',
+      onDisk: false,
+      download: { status: 'downloading', progress: 0.42 },
+    },
+    {
+      date: currentMonthYmd(9),
+      volumeId: 9105,
+      volumeNumber: 58,
+      volumeTitle: null,
+      seriesId: 13,
+      seriesTitle: 'Monstress',
+      contentType: 'comic',
+      coverUrl: null,
+      author: 'Marjorie Liu',
+      publisher: 'Image Comics',
+      monitoring: 'all',
+      onDisk: true,
+      download: null,
+    },
+    {
+      date: currentMonthYmd(9),
+      volumeId: 9106,
+      volumeNumber: 3,
+      volumeTitle: 'The Well of Ascension',
+      seriesId: 14,
+      seriesTitle: 'Mistborn',
+      contentType: 'ebook',
+      coverUrl: null,
+      author: 'Brandon Sanderson',
+      publisher: 'Tor',
+      monitoring: 'all',
+      onDisk: false,
+      download: null,
+    },
+    {
+      date: currentMonthYmd(9),
+      volumeId: 9107,
+      volumeNumber: 22,
+      volumeTitle: null,
+      seriesId: 15,
+      seriesTitle: 'Re:Zero',
+      contentType: 'light_novel',
+      coverUrl: null,
+      author: 'Tappei Nagatsuki',
+      publisher: 'Yen Press',
+      monitoring: 'none',
+      onDisk: false,
+      download: null,
+    },
+    // Two months out (next month stays empty): the empty-month "Next up" target.
+    {
+      date: monthsAheadYmd(2, 6),
+      volumeId: 9108,
+      volumeNumber: 14,
+      volumeTitle: null,
+      seriesId: 16,
+      seriesTitle: 'Witch Hat Atelier',
+      contentType: 'manga',
+      coverUrl: null,
+      author: 'Kamome Shirahama',
+      publisher: 'Kodansha',
+      monitoring: 'all',
+      onDisk: false,
+      download: null,
     },
   ];
+}
+
+/** YYYY-MM-DD of `day`, `months` after the current UTC month. */
+function monthsAheadYmd(months: number, day: number): string {
+  const now = new Date();
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + months, day));
+  return d.toISOString().slice(0, 10);
+}
+
+/** GET /api/calendar/feed fixture (the mock's feed link; `rotate` bumps the token). */
+let feedVersion = 1;
+export function fixtureCalendarFeed(rotate = false) {
+  if (rotate) feedVersion += 1;
+  const token = `fixture-feed-token-${feedVersion}`;
+  return {
+    token,
+    url: `https://srv/api/calendar/feed.ics?token=${token}`,
+    webcalUrl: `webcal://srv/api/calendar/feed.ics?token=${token}`,
+  };
 }
 
 // ── Matcher replay history ────────────────────────────────────────────────────
@@ -841,6 +1079,21 @@ export const fixtureReplayDiffs: ReplayDiffRow[] = [
  * short forms at parse time). Keyed off `fixtureUsers`; unknown ids → null so
  * handlers can 404.
  */
+/** A deterministic busy-reader year of daily minutes ending today (UTC). */
+function fixtureHeatmap(): { date: string; value: number }[] {
+  const today = Date.parse(new Date().toISOString().slice(0, 10) + 'T00:00:00Z');
+  const out: { date: string; value: number }[] = [];
+  for (let i = 0; i < 365; i++) {
+    const v = Math.sin(i * 0.37) + Math.cos(i * 0.11) + (i < 60 ? 0.9 : 0);
+    if (v < 0.2) continue;
+    out.push({
+      date: new Date(today - i * 86_400_000).toISOString().slice(0, 10),
+      value: Math.round(v * 30),
+    });
+  }
+  return out;
+}
+
 export function fixtureUserProfile(userId: number): Record<string, unknown> | null {
   const u = fixtureUsers.find((x) => x.id === userId);
   if (!u) return null;
@@ -853,6 +1106,8 @@ export function fixtureUserProfile(userId: number): Record<string, unknown> | nu
       isAdmin: u.role === 'admin',
       avatarUrl: null,
       avatarSeed: name,
+      // The server only sends the email on your own profile.
+      email: u.id === 1 ? u.email : null,
       joinedLabel: 'Jan 2026',
       favType: 'manga',
     },
@@ -921,13 +1176,37 @@ export function fixtureUserProfile(userId: number): Record<string, unknown> | nu
         volumeTitle: null,
         createdAt: '2026-06-06T18:30:00.000Z',
       },
+      {
+        id: 4,
+        kind: 'grabbed',
+        seriesId: 1,
+        volumeId: null,
+        seriesTitle: 'Vinland Saga',
+        coverUrl: null,
+        contentType: 'manga',
+        volumeNumber: 4,
+        volumeTitle: null,
+        createdAt: '2026-06-05T12:00:00.000Z',
+      },
+      {
+        id: 5,
+        kind: 'imported',
+        seriesId: 4,
+        volumeId: null,
+        seriesTitle: 'The Sandman',
+        coverUrl: null,
+        contentType: 'comic',
+        volumeNumber: null,
+        volumeTitle: null,
+        createdAt: '2026-06-04T08:00:00.000Z',
+      },
     ],
     format: {
       byType: { manga: 3200, audiobook: 1450, ebook: 750 },
       totalMinutes: 5400,
     },
     trend: [30, 60, 45, 80, 20, 55, 70, 90, 40, 65, 75, 120],
-    heatmap: [],
+    heatmap: fixtureHeatmap(),
     activeDays: 122,
     finished: [
       {

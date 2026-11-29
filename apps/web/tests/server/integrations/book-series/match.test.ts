@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeSeriesName, stripVolumeSuffix, nameMatch } from '@/server/integrations/book-series/match';
+import {
+  normalizeSeriesName,
+  stripVolumeSuffix,
+  nameMatch,
+} from '@/server/integrations/book-series/match';
 
 describe('normalizeSeriesName', () => {
   it('lowercases and collapses non-alphanumeric', () => {

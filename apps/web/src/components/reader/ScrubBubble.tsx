@@ -1,57 +1,42 @@
 'use client';
 
-import { cn } from '@/lib/utils';
+import type { ReactNode } from 'react';
 
-export type ScrubPreview = {
-  kind: 'text' | 'comics' | 'audio';
-  chapterLabel: string;
-  chapterTitle: string;
-  location: string;
-  hue?: number;
-};
-
+/**
+ * The preview shown above the progress rail while hovering or dragging: an
+ * optional per-type thumbnail (a comic page, a cover) beside the target
+ * location in mono and a short context line (the chapter). Rendered inside the
+ * rail's bubble frame, so it only lays out content; colours come from the
+ * `--reader-*` palette.
+ */
 export function ScrubBubble({
-  preview,
-  leftPercent,
-  className,
+  location,
+  context,
+  thumb,
 }: {
-  preview: ScrubPreview;
-  leftPercent: number;
-  className?: string;
+  /** Mono "where": `Page 34`, `41%`, `1:02:10`. */
+  location: string;
+  /** Short context line, usually the chapter title. */
+  context?: string;
+  /** Optional thumbnail node (a 2:3 page image). */
+  thumb?: ReactNode;
 }): React.JSX.Element {
   return (
-    <div
-      className={cn('pointer-events-none absolute z-50 -translate-x-1/2', className)}
-      style={{ left: `${leftPercent}%`, bottom: 'calc(100% + 14px)' }}
-    >
-      <div
-        className="relative flex w-[180px] flex-col gap-1.5 rounded-xl border border-border p-3 shadow-xl"
-        style={{ background: 'var(--reader-chrome-2, var(--color-popover))' }}
-      >
-        {/* Per-kind thumbnail */}
-        <div
-          className="aspect-[3/2] w-full rounded border border-border"
-          style={{
-            background:
-              preview.kind === 'comics'
-                ? `linear-gradient(160deg, hsl(${preview.hue ?? 220} 42% 28%), hsl(${preview.hue ?? 220} 35% 14%))`
-                : preview.kind === 'audio'
-                  ? 'color-mix(in oklab, var(--color-primary) 30%, transparent)'
-                  : 'var(--color-muted)',
-          }}
-        />
-        <div className="font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
-          {preview.chapterLabel}
+    <div className={thumb ? 'flex w-[180px] items-center gap-3' : 'w-[200px]'}>
+      {thumb ? (
+        <div className="relative aspect-[2/3] w-[56px] shrink-0 overflow-hidden rounded bg-[var(--reader-page)]">
+          {thumb}
         </div>
-        <div className="truncate text-[11.5px] font-medium">{preview.chapterTitle}</div>
-        <div className="font-mono text-[10px]" style={{ color: 'var(--reader-accent, var(--color-primary))' }}>
-          {preview.location}
+      ) : null}
+      <div className="min-w-0 text-left">
+        <div className="font-mono text-[12px] font-semibold text-[var(--reader-ink)]">
+          {location}
         </div>
-        {/* 45° pointer */}
-        <div
-          className="absolute left-1/2 top-full h-2 w-2 -translate-x-1/2 -translate-y-1 rotate-45 border-b border-r border-border"
-          style={{ background: 'var(--reader-chrome-2, var(--color-popover))' }}
-        />
+        {context ? (
+          <div className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-[var(--reader-ink-soft)]">
+            {context}
+          </div>
+        ) : null}
       </div>
     </div>
   );

@@ -29,7 +29,14 @@ const TYPE_VAR: Record<ContentType, string> = {
 
 function HomeIcon(): React.JSX.Element {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <path d="M3 11l9-8 9 8M5 10v10h14V10" />
     </svg>
   );
@@ -37,7 +44,14 @@ function HomeIcon(): React.JSX.Element {
 
 function CogIcon(): React.JSX.Element {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <circle cx="12" cy="12" r="3" />
       <path d="M19 12a7 7 0 1 1-7-7" />
     </svg>
@@ -46,7 +60,14 @@ function CogIcon(): React.JSX.Element {
 
 function ChevronIcon(): React.JSX.Element {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <path d="m9 6 6 6-6 6" />
     </svg>
   );
@@ -59,7 +80,7 @@ function resolveIcon(icon: BreadcrumbItem['icon']): React.ReactNode {
 }
 
 /**
- * Breadcrumb trail — see §14 in `docs/design/bookkeeprr-design-system.html`.
+ * Breadcrumb trail.
  *
  * Items render left-to-right with chevron separators. The last item is the
  * current page — bold, unlinked, never truncated. When `collapsedFrom` is
@@ -79,7 +100,9 @@ export function Breadcrumbs({
   onExpand,
   className,
 }: BreadcrumbsProps): React.JSX.Element {
-  const displayItems: Array<{ item: BreadcrumbItem; isCollapsed?: false } | { item: null; isCollapsed: true }> = [];
+  const displayItems: Array<
+    { item: BreadcrumbItem; isCollapsed?: false } | { item: null; isCollapsed: true }
+  > = [];
   if (collapsedFrom && items.length > collapsedFrom + 1) {
     displayItems.push({ item: items[0]! });
     displayItems.push({ item: null, isCollapsed: true });
@@ -99,8 +122,16 @@ export function Breadcrumbs({
         const isLast = idx === displayItems.length - 1;
         if (entry.isCollapsed) {
           return (
-            <span key={`gap-${idx}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
-              <button type="button" className="collapse" onClick={onExpand} aria-label="Expand hidden crumbs">
+            <span
+              key={`gap-${idx}`}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}
+            >
+              <button
+                type="button"
+                className="collapse"
+                onClick={onExpand}
+                aria-label="Expand hidden crumbs"
+              >
                 …
               </button>
               {!isLast && (

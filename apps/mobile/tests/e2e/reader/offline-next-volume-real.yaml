@@ -1,0 +1,153 @@
+appId: com.bookkeeprr.app
+# Manga pages turn right to left: the next page is a tap on the LEFT edge.
+# Harness-only (Android): finish volume 1 and read volume 2 offline, then
+# reconnect so the queued progress replays.
+#
+#   1. Download both owned volumes of 'Seed Manga' (series 7: volume ids 6, 7,
+#      files 6, 7, 3-page CBZ each) with "Everything on disk".
+#   2. Airplane mode on, then a cold start (state kept).
+#   3. Open volume 1 from Downloads, read it to the end, then "Next volume"
+#      on the finished screen opens volume 2 (offline); turn to page 2.
+#   4. Airplane mode off: the flusher replays the queue. The harness operator
+#      checks the server afterwards (GET /api/reader/progress or the DB):
+#      file 6 finished, file 7 at page 2 of 3 and not finished.
+#
+# setAirplaneMode is Android-only. Seed: apps/web/scripts/e2e-seed-readables.ts.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+onFlowStart:
+  - runFlow:
+      when:
+        platform: Android
+      commands:
+        - setAirplaneMode: disabled
+onFlowComplete:
+  - runFlow:
+      when:
+        platform: Android
+      commands:
+        - setAirplaneMode: disabled
+---
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - runFlow: { file: ../onboarding/connected-real-server.yaml }
+      - tapOn:
+          id: 'btn-update-dismiss'
+          optional: true
+
+      # ── 1. Download both volumes. ──
+      - scrollUntilVisible:
+          element: { id: 'grid-card-7' }
+          centerElement: true
+          timeout: 20000
+      - tapOn: { id: 'grid-card-7' }
+      - extendedWaitUntil:
+          visible: { id: 'btn-download-phone' }
+          timeout: 15000
+      - tapOn: { id: 'btn-download-phone' }
+      - extendedWaitUntil:
+          visible: { id: 'download-sheet' }
+          timeout: 10000
+      - tapOn: '.*Everything on disk.*'
+      - extendedWaitUntil:
+          notVisible: { id: 'download-sheet' }
+          timeout: 10000
+      - tapOn: { id: 'tab-settings' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-settings' }
+          timeout: 15000
+      - scrollUntilVisible:
+          element: { id: 'row-downloads' }
+          centerElement: true
+      - tapOn: { id: 'row-downloads' }
+      - extendedWaitUntil:
+          visible: { id: 'download-group-s-7' }
+          timeout: 20000
+      - tapOn: { id: 'download-group-toggle-s-7' }
+      - extendedWaitUntil:
+          visible: { id: 'download-unit-open-.*[_-]6' }
+          timeout: 90000
+      - extendedWaitUntil:
+          visible: { id: 'download-unit-open-.*[_-]7' }
+          timeout: 90000
+
+      # ── 2. Cold start offline. ──
+      - setAirplaneMode: enabled
+      - stopApp
+      - launchApp: { clearState: false, stopApp: true }
+      - tapOn:
+          id: 'btn-update-dismiss'
+          optional: true
+      - extendedWaitUntil:
+          visible: { id: 'tab-settings' }
+          timeout: 20000
+      - tapOn: { id: 'tab-settings' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-settings' }
+          timeout: 15000
+      - scrollUntilVisible:
+          element: { id: 'row-downloads' }
+          centerElement: true
+      - tapOn: { id: 'row-downloads' }
+      - extendedWaitUntil:
+          visible: { id: 'download-group-s-7' }
+          timeout: 20000
+      - tapOn: { id: 'download-group-toggle-s-7' }
+
+      # ── 3. Finish volume 1, continue into volume 2. ──
+      - tapOn: { id: 'download-unit-open-.*[_-]6' }
+      - extendedWaitUntil:
+          visible: { id: 'reader-comics' }
+          timeout: 20000
+      - extendedWaitUntil:
+          visible: 'Page . of 3'
+          timeout: 20000
+      - repeat:
+          while:
+            notVisible: { id: 'reader-finished' }
+          times: 4
+          commands:
+            - tapOn: { id: 'reader-tap-overlay', point: '10%,50%' }
+            - waitForAnimationToEnd: { timeout: 2000 }
+      - extendedWaitUntil:
+          visible: { id: 'reader-finished' }
+          timeout: 10000
+      - takeScreenshot: offline-next-01-finished-v1
+      - tapOn: { id: 'reader-finished-next' }
+      - extendedWaitUntil:
+          visible: { id: 'reader-comics' }
+          timeout: 20000
+      - extendedWaitUntil:
+          visible: 'Page . of 3'
+          timeout: 20000
+      - assertNotVisible: { id: 'reader-error' }
+      - tapOn: { id: 'reader-tap-overlay', point: '10%,50%' }
+      - extendedWaitUntil:
+          visible: 'Page 2 of 3'
+          timeout: 10000
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 4000
+          optional: true
+      - takeScreenshot: offline-next-02-v2-page2
+      - tapOn: { id: 'reader-back' }
+
+      # ── 4. Reconnect: the queue replays. ──
+      - setAirplaneMode: disabled
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 15000
+          optional: true
+      - tapOn: { id: 'tab-home' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-home' }
+          timeout: 15000
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 8000
+          optional: true
+      - takeScreenshot: offline-next-03-reconnected

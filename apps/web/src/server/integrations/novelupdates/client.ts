@@ -1,9 +1,6 @@
 import { parseSearchHits, parseSeriesPage, parseRssItems } from './parser';
 import type { NuSearchHit, NuSeriesDetail, NuChapterEntry } from './schemas';
-import {
-  flaresolverrSetting,
-  isFlaresolverrConfigured,
-} from '@/server/db/settings/flaresolverr';
+import { flaresolverrSetting, isFlaresolverrConfigured } from '@/server/db/settings/flaresolverr';
 import { solveGet, FlaresolverrError } from '@/server/integrations/flaresolverr/client';
 
 const BASE_URL = 'https://www.novelupdates.com';

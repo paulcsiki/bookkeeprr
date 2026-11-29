@@ -38,4 +38,23 @@ describe('series_release_search job', () => {
     expect(await runOnce(seriesReleaseSearchDescriptor)).toBe('ran');
     expect(spy).not.toHaveBeenCalled();
   });
+
+  it('a second run for the same series while one is running does nothing', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const spy = vi.spyOn(searchSeries, 'searchReleasesForSeries').mockImplementation(async () => {
+      await gate;
+      return { upserted: 0, errors: [], skippedNoProfile: false };
+    });
+    const first = seriesReleaseSearchDescriptor.handler({ seriesId: h.seriesId }, 1);
+    for (let i = 0; i < 50 && spy.mock.calls.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(spy).toHaveBeenCalledOnce();
+    const second = await seriesReleaseSearchDescriptor.handler({ seriesId: h.seriesId }, 2);
+    expect(second).toMatchObject({ skipped: 'already-running' });
+    expect(spy).toHaveBeenCalledOnce();
+    release();
+    await first;
+  });
 });

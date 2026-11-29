@@ -26,6 +26,10 @@ interface MockState {
   failNext: Error | null;
   /** HTTP status the resolved response reports via `.info()`. */
   status: number;
+  /** Response headers the resolved response reports via `.info()`. */
+  respHeaders: Record<string, string>;
+  /** One-shot override for the NEXT fetch's status/headers. */
+  nextResponse: { status: number; headers: Record<string, string> } | null;
   /** Registered progress callbacks (one per in-flight fetch), for `__emitProgress`.
    *  The real rnbu API hands the callback STRING counts, so we mirror that. */
   progressCbs: Array<(received: string, total: string) => void>;
@@ -39,31 +43,49 @@ interface MockState {
   fileSizes: Record<string, number>;
   /** Directories returned by `fs.ls`, keyed by directory path. */
   dirContents: Record<string, string[]>;
+  /** `fs.mv(from, to)` calls. */
+  moved: [string, string][];
 }
 
 const state: MockState = {
   calls: [],
   failNext: null,
   status: 200,
+  respHeaders: {},
+  nextResponse: null,
   progressCbs: [],
   unlinked: [],
   written: {},
   existing: new Set(),
   fileSizes: {},
   dirContents: {},
+  moved: [],
 };
 
 export function __resetBlobUtil(): void {
   state.calls = [];
   state.failNext = null;
   state.status = 200;
+  state.respHeaders = {};
+  state.nextResponse = null;
   state.progressCbs = [];
   state.unlinked = [];
   state.written = {};
   state.existing = new Set();
   state.fileSizes = {};
   state.dirContents = {};
+  state.moved = [];
   holdNext = false;
+}
+
+/** The `fs.mv(from, to)` calls since the last reset. */
+export function __getMoved(): readonly [string, string][] {
+  return state.moved;
+}
+
+/** Make the NEXT fetch answer with this status and these response headers. */
+export function __setNextResponse(r: { status: number; headers?: Record<string, string> }): void {
+  state.nextResponse = { status: r.status, headers: r.headers ?? {} };
 }
 
 /** Set the size (bytes) that `fs.stat` will return for a given path. */
@@ -127,9 +149,13 @@ function makeFetch(savePath: string | undefined) {
   return (method: string, url: string, headers: Record<string, string> = {}) => {
     state.calls.push({ method, url, headers, path: savePath });
 
+    const override = state.nextResponse;
+    state.nextResponse = null;
+    const status = override?.status ?? state.status;
+    const respHeaders = override?.headers ?? state.respHeaders;
     const result = {
       path: () => savePath ?? '',
-      info: () => ({ status: state.status }),
+      info: () => ({ status, headers: respHeaders }),
     };
 
     let rejectFetch: ((err: Error) => void) | null = null;
@@ -175,6 +201,7 @@ const ReactNativeBlobUtil = {
       state.existing.delete(path);
     }),
     exists: jest.fn(async (path: string) => state.existing.has(path)),
+    isDir: jest.fn(async (path: string) => path in state.dirContents),
     ls: jest.fn(async (dirPath: string) => state.dirContents[dirPath] ?? ([] as string[])),
     stat: jest.fn(async (path: string) => {
       const size = state.fileSizes[path] ?? 0;
@@ -186,6 +213,11 @@ const ReactNativeBlobUtil = {
     }),
     readFile: jest.fn(async (path: string, _encoding?: string) => state.written[path] ?? ''),
     mkdir: jest.fn(async () => undefined),
+    mv: jest.fn(async (from: string, to: string) => {
+      state.moved.push([from, to]);
+      state.existing.delete(from);
+      state.existing.add(to);
+    }),
   },
 };
 

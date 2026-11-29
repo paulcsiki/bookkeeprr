@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireAdmin } from '@/server/auth/require-admin';
 import { promises as fs } from 'node:fs';
 import { enqueueJob } from '@/server/db/jobs';
 import { getDb } from '@/server/db/client';
@@ -12,6 +13,11 @@ import { auditActor, auditContext } from '@/server/audit/request';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request): Promise<NextResponse> {
+  // "Import from disk" is admin-only, like /api/library/import*.
+  const auth = await requireAdmin(req);
+  if ('status' in auth)
+    return NextResponse.json({ message: auth.message }, { status: auth.status });
+
   let parsed;
   try {
     parsed = ScanStartBody.parse(await req.json());

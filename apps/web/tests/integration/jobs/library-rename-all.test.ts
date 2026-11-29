@@ -88,12 +88,8 @@ describe('library_rename_all', () => {
     expect(result.seriesChanged).toBe(1);
     expect(result.errors).toHaveLength(0);
 
-    await expect(
-      access(join(comicsDir(), 'Alpha', 'Alpha - v02.cbz')),
-    ).resolves.toBeUndefined();
-    await expect(
-      access(join(comicsDir(), 'Beta', 'Beta - v01.cbz')),
-    ).resolves.toBeUndefined();
+    await expect(access(join(comicsDir(), 'Alpha', 'Alpha - v02.cbz'))).resolves.toBeUndefined();
+    await expect(access(join(comicsDir(), 'Beta', 'Beta - v01.cbz'))).resolves.toBeUndefined();
   });
 
   it('records a per-series error without aborting the rest', async () => {
@@ -119,9 +115,7 @@ describe('library_rename_all', () => {
     expect(result.errors[0]!.message).toMatch(/disk on fire/);
 
     // The healthy series was still renamed.
-    await expect(
-      access(join(comicsDir(), 'Alpha', 'Alpha - v02.cbz')),
-    ).resolves.toBeUndefined();
+    await expect(access(join(comicsDir(), 'Alpha', 'Alpha - v02.cbz'))).resolves.toBeUndefined();
   });
 
   it('is a no-op (zero counts) on an empty library', async () => {

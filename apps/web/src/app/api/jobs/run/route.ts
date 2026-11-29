@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import type { z } from 'zod';
 import { requireAdmin } from '@/server/auth/require-admin';
 import { runUntilIdle } from '@/server/jobs/runner';
-import { enqueueJob } from '@/server/db/jobs';
+import { enqueueJob, listJobsByKind } from '@/server/db/jobs';
+import { runOutsideAgent } from '@/server/mcp/agent-context';
 import { qbtWatchDescriptor } from '@/server/jobs/kinds/qbt-watch';
 import { importDescriptor } from '@/server/jobs/kinds/import';
 import { libraryScanDescriptor } from '@/server/jobs/kinds/library-scan';
@@ -24,8 +25,14 @@ type RunnableJobKind = z.infer<typeof RunnableJobKindEnum>;
 // record in compile-time lockstep with RunnableJobKindEnum in the OpenAPI
 // schemas (the documented request-body enum).
 const RUNNABLE = {
-  qbt_watch: { descriptor: qbtWatchDescriptor as JobKindDescriptor<unknown, unknown>, selfEnqueue: true },
-  import: { descriptor: importDescriptor as JobKindDescriptor<unknown, unknown>, selfEnqueue: false },
+  qbt_watch: {
+    descriptor: qbtWatchDescriptor as JobKindDescriptor<unknown, unknown>,
+    selfEnqueue: true,
+  },
+  import: {
+    descriptor: importDescriptor as JobKindDescriptor<unknown, unknown>,
+    selfEnqueue: false,
+  },
   library_scan: {
     descriptor: libraryScanDescriptor as JobKindDescriptor<unknown, unknown>,
     selfEnqueue: false,
@@ -42,10 +49,12 @@ const RUNNABLE = {
 /**
  * POST /api/jobs/run — admin-only.
  *
- * Drains all pending jobs of the given kind through the runner. For
- * self-enqueueable kinds (qbt_watch, housekeeping) enqueues a fresh job
- * first so this works as a "run it now" trigger even when the scheduler
- * hasn't fired yet.
+ * Starts draining the pending jobs of the given kind in the background and
+ * answers at once (a long import must not hold the request open past a
+ * reverse proxy's timeout). For self-enqueueable kinds (qbt_watch,
+ * housekeeping) a fresh job is enqueued first so this works as a "run it now"
+ * trigger even when the scheduler hasn't fired yet. `ran` is the number of
+ * due jobs the drain was started for; follow their progress on the jobs list.
  */
 export async function POST(req: Request): Promise<Response> {
   const ctx = await requireAdmin(req);
@@ -66,7 +75,12 @@ export async function POST(req: Request): Promise<Response> {
   if (entry.selfEnqueue) {
     await enqueueJob(entry.descriptor.kind, {});
   }
-  const ran = await runUntilIdle(entry.descriptor);
+  const now = Date.now();
+  const ran = (await listJobsByKind(entry.descriptor.kind)).filter(
+    (j) => j.status === 'pending' && j.scheduledFor.getTime() <= now,
+  ).length;
+  // Outside any AI agent context: the work belongs to the server, not the caller.
+  void runOutsideAgent(() => runUntilIdle(entry.descriptor).catch(() => {}));
   await recordAuditEvent({
     actor: { kind: 'user', userId: ctx.user.id, username: ctx.user.username },
     action: 'job.run',

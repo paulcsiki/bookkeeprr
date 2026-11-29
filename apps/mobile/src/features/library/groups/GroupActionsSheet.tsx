@@ -1,8 +1,14 @@
-import { Modal, Pressable, Text, View } from 'react-native';
-import { Folder, FolderPlus, Pencil, Trash2, type LucideIcon } from 'lucide-react-native';
-import { useTokens } from '@/theme/ThemeProvider';
-import { fonts, text } from '@/theme/typography';
-import { BottomSheet } from '@/components/BottomSheet';
+import { useEffect, useState } from 'react';
+import { View } from 'react-native';
+import { FolderPlus, Pencil, Trash2 } from 'lucide-react-native';
+import {
+  ActionList,
+  DropMenu,
+  Sheet,
+  SheetHeader,
+  useKitPlatform,
+  type MenuItem,
+} from '@/components/kit';
 import type { GroupNode } from './lib';
 
 interface Props {
@@ -14,120 +20,44 @@ interface Props {
   onDelete: () => void;
 }
 
-// Row idiom per UserActionsSheet's ActionRow: icon + label, errFg for danger.
-function ActionRow({
-  icon: Icon,
-  label,
-  onPress,
-  tone,
-  testID,
-}: {
-  icon: LucideIcon;
-  label: string;
-  onPress: () => void;
-  tone?: 'default' | 'danger';
-  testID: string;
-}) {
-  const t = useTokens();
-  const color = tone === 'danger' ? t.errFg : t.text;
-  return (
-    <Pressable
-      testID={testID}
-      accessibilityRole="button"
-      onPress={onPress}
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14 }}
-    >
-      <Icon size={20} color={color} strokeWidth={1.75} />
-      <Text style={[text.label, { color }]}>{label}</Text>
-    </Pressable>
-  );
-}
-
 /**
- * Long-press a GroupRow (phone) or FolderCard (tablet) → this sheet.
- * Pure dispatcher: each row hands control back to the parent, which opens
- * the matching Rename / Create / Delete sheet.
+ * Group actions (long-press a group, or the group header's More button):
+ * Rename, New subgroup, then Delete group. iOS: a sheet with two action
+ * blocks (`group-action-*`); Android (M3): an anchored overflow `DropMenu`
+ * (`menu-*`). The group routes are admin-only, so callers only open this for
+ * admins.
  */
 export function GroupActionsSheet({
-  group,
+  group: target,
   visible,
   onClose,
   onRename,
   onNewSubgroup,
   onDelete,
 }: Props) {
-  const t = useTokens();
-  if (group === null) return null;
+  const android = useKitPlatform() === 'android';
+  const [last, setLast] = useState<GroupNode | null>(target);
+  useEffect(() => {
+    if (target) setLast(target);
+  }, [target]);
+  const group = target ?? last;
+
+  const main: MenuItem[] = [
+    { icon: Pencil, label: 'Rename', id: 'rename', onPress: onRename },
+    { icon: FolderPlus, label: 'New subgroup', id: 'subgroup', onPress: onNewSubgroup },
+  ];
+  const danger: MenuItem[] = [
+    { icon: Trash2, label: 'Delete group', id: 'delete', danger: true, onPress: onDelete },
+  ];
+
+  if (android) return <DropMenu open={visible} onClose={onClose} groups={[main, danger]} />;
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <BottomSheet testID="group-actions-sheet" onDismiss={onClose}>
-        <View style={{ paddingHorizontal: 18, paddingTop: 4, paddingBottom: 8 }}>
-          {/* Header: folder tile (GroupRow idiom, fan-less) + name + mono path. */}
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 12,
-              paddingBottom: 10,
-            }}
-          >
-            <View
-              style={{
-                width: 46,
-                height: 46,
-                borderRadius: 12,
-                flexShrink: 0,
-                backgroundColor: t.surfaceMuted,
-                borderWidth: 1,
-                borderColor: t.border,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Folder size={19} color={t.textMuted} strokeWidth={1.7} />
-            </View>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text
-                numberOfLines={1}
-                style={{
-                  fontFamily: fonts.display.semibold,
-                  fontSize: 17,
-                  letterSpacing: -0.34, // -0.02em × 17px
-                  color: t.text,
-                }}
-              >
-                {group.name}
-              </Text>
-              <Text
-                numberOfLines={1}
-                style={{
-                  fontFamily: fonts.mono.regular,
-                  fontSize: 10,
-                  letterSpacing: 0.5, // 0.05em × 10px
-                  color: t.textMuted,
-                  marginTop: 2,
-                }}
-              >
-                {group.path.toUpperCase()}
-              </Text>
-            </View>
-          </View>
-          <ActionRow icon={Pencil} label="Rename" testID="group-action-rename" onPress={onRename} />
-          <ActionRow
-            icon={FolderPlus}
-            label="New subgroup"
-            testID="group-action-subgroup"
-            onPress={onNewSubgroup}
-          />
-          <ActionRow
-            icon={Trash2}
-            label="Delete…"
-            tone="danger"
-            testID="group-action-delete"
-            onPress={onDelete}
-          />
-        </View>
-      </BottomSheet>
-    </Modal>
+    <Sheet open={visible} onClose={onClose} label="Group actions" testID="group-actions-sheet">
+      <SheetHeader title={group?.name ?? 'Group'} onClose={onClose} />
+      <View style={{ paddingHorizontal: 20, paddingBottom: 8, gap: 10 }}>
+        <ActionList testID="group-action" items={main} />
+        <ActionList testID="group-action" items={danger} />
+      </View>
+    </Sheet>
   );
 }

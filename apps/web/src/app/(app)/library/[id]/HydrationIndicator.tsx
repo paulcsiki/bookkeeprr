@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api-fetch';
 
 type HydrationStatus = {
@@ -20,11 +21,7 @@ const MAX_POLLS = 150;
 // Refresh server data + invalidate query-backed tabs every Nth poll while active.
 const REFRESH_EVERY = 3; // ~6s at POLL_MS = 2000
 
-const FETCHING_META = new Set([
-  'metadata_hydrate',
-  'comicvine_hydrate',
-  'novel_updates_hydrate',
-]);
+const FETCHING_META = new Set(['metadata_hydrate', 'comicvine_hydrate', 'novel_updates_hydrate']);
 const SYNCING_CHAPTERS = new Set(['novel_updates_chapter_sync', 'mangadex_chapter_sync']);
 const FETCHING_VOLUMES = new Set(['mangadex_volume_hydrate']);
 const FETCHING_RELEASES = new Set(['series_release_search']);
@@ -84,7 +81,7 @@ export function HydrationIndicator({ seriesId }: { seriesId: number }): React.JS
   const [stopped, setStopped] = useState(false);
 
   // Refresh the server-rendered tree (covers/volumes come from server props)
-  // AND invalidate the React-Query-backed tabs (ReleasesTab → `series-releases`,
+  // AND invalidate the React-Query-backed views (Search releases → `series-releases`,
   // ChaptersTab → `series-toc`) so they re-fetch the freshly-hydrated data.
   const refreshAll = useCallback(() => {
     router.refresh();
@@ -134,12 +131,12 @@ export function HydrationIndicator({ seriesId }: { seriesId: number }): React.JS
 
   return (
     <span
-      className="inline-flex items-center gap-2 rounded-full border border-border bg-muted px-2.5 py-1"
+      className="inline-flex h-6 min-w-0 items-center gap-1.5 rounded-full bg-primary px-2.5 text-primary-foreground"
       role="status"
       aria-live="polite"
     >
-      <span className="spinner" style={{ width: 12, height: 12 }} aria-hidden="true" />
-      <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+      <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden />
+      <span className="truncate font-mono text-[11px] font-semibold uppercase tracking-[0.08em]">
         {activityLabel(kinds)}
       </span>
     </span>

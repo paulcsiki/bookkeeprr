@@ -1,0 +1,66 @@
+appId: com.bookkeeprr.app
+# Device check, real server behind the fault proxy, run by hand (setup as in
+# server-down-recovery.yaml).
+#
+# The PDF reader on a damaged file: the proxy answers /api/reader/pdf/ with
+# junk bytes, so the reader shows "Couldn't open this PDF" with Try again and
+# Back; Try again stays on the error while the file is still damaged and opens
+# the book once it is served again; Back leaves the reader.
+# Seed: 'Seed PDF' (series 4, file 3) from apps/web/scripts/e2e-seed-readables.ts.
+---
+- runScript: { file: scripts/proxy.js, env: { DC: 'reset' } }
+- runFlow:
+    file: subflows/sign-in.yaml
+    env:
+      BK_SERVER_URL: '${BK_PROXY_URL}'
+- runScript: { file: scripts/proxy.js, env: { DC: 'set?junk=/api/reader/pdf/' } }
+- scrollUntilVisible:
+    element: { id: 'grid-card-4' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-4' }
+- scrollUntilVisible:
+    element: { id: 'btn-primary-action' }
+    timeout: 15000
+    centerElement: true
+- tapOn: { id: 'btn-primary-action' }
+- extendedWaitUntil:
+    visible: { id: 'reader-pdf-error' }
+    timeout: 30000
+- assertVisible: ".*Couldn't open this PDF.*"
+- assertVisible: { id: 'reader-pdf-retry' }
+- assertVisible: { id: 'reader-pdf-back' }
+- takeScreenshot: pdf-error-01-damaged
+- tapOn: { id: 'reader-pdf-retry' }
+- extendedWaitUntil:
+    visible: { id: 'reader-pdf-error' }
+    timeout: 30000
+# Served again: Try again opens it.
+- runScript: { file: scripts/proxy.js, env: { DC: 'reset' } }
+- tapOn: { id: 'reader-pdf-retry' }
+- extendedWaitUntil:
+    notVisible: { id: 'reader-pdf-error' }
+    timeout: 30000
+- extendedWaitUntil:
+    visible: { id: 'never-present' }
+    timeout: 3000
+    optional: true
+- assertNotVisible: { id: 'reader-pdf-error' }
+- takeScreenshot: pdf-error-02-recovered
+# Damaged again: Back leaves the reader.
+- runScript: { file: scripts/proxy.js, env: { DC: 'set?junk=/api/reader/pdf/' } }
+- runFlow:
+    when:
+      notVisible: { id: 'reader-back' }
+    commands:
+      - tapOn: { point: '50%,50%' }
+- tapOn: { id: 'reader-back' }
+- tapOn: { id: 'btn-primary-action' }
+- extendedWaitUntil:
+    visible: { id: 'reader-pdf-error' }
+    timeout: 30000
+- tapOn: { id: 'reader-pdf-back' }
+- extendedWaitUntil:
+    notVisible: { id: 'reader-pdf' }
+    timeout: 10000
+- runScript: { file: scripts/proxy.js, env: { DC: 'reset' } }

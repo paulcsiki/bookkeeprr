@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { requireAdmin } from '@/server/auth/require-admin';
 import { deploymentModeOverrideSetting } from '@/server/db/settings/deployment';
 import { recordAuditEvent } from '@/server/audit/record';
-import { extractProxyIp, extractClientIp } from '@/server/auth/forward-auth/peer';
+import { extractPeerIp, extractClientIp } from '@/server/auth/forward-auth/peer';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,7 +41,7 @@ export async function PATCH(req: Request): Promise<NextResponse> {
     target: { kind: 'settings', id: 'deployment-mode' },
     metadata: { from: prev.mode, to: parsed.data.mode },
     context: {
-      peerIp: extractProxyIp(req),
+      peerIp: extractPeerIp(req),
       clientIp: extractClientIp(req),
       userAgent: req.headers.get('user-agent'),
     },

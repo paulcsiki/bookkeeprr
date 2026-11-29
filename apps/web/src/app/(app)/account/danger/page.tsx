@@ -1,10 +1,6 @@
-import { AccountSection } from '../components/AccountSection';
-import { DangerZone } from '../components/DangerZone';
+import { redirect } from 'next/navigation';
 
-export default function AccountDangerPage(): React.JSX.Element {
-  return (
-    <AccountSection title="Danger zone" desc="Irreversible actions for your account.">
-      <DangerZone />
-    </AccountSection>
-  );
+/** Delete account moved to Profile and Sign out everywhere to Devices. */
+export default function AccountDangerPage(): never {
+  redirect('/account/profile#delete-account');
 }

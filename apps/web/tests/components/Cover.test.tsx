@@ -14,6 +14,17 @@ describe('Cover', () => {
     expect(screen.queryByRole('img')).toBeNull();
   });
 
+  it('icon fallback: centred image-off icon + title, no tinted type label', () => {
+    render(<Cover contentType="manga" title="Chainsaw Man" fallback="icon" />);
+    const fb = screen.getByTestId('cover-fallback-icon');
+    expect(fb.className).toContain('place-items-center');
+    expect(fb.querySelector('svg')).not.toBeNull();
+    // Title is present (shown once the container is wide enough).
+    expect(screen.getByText('Chainsaw Man').className).toContain('@[90px]:block');
+    expect(screen.queryByText('Manga')).toBeNull();
+    expect(document.querySelector('.cv-fb')).toBeNull();
+  });
+
   it('uses the per-type label (light_novel -> Novel)', () => {
     render(<Cover contentType="light_novel" title="Mushoku Tensei" />);
     expect(screen.getByText('Novel')).toBeTruthy();

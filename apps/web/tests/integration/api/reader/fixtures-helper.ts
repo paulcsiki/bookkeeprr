@@ -65,7 +65,11 @@ export async function seedReaderFixtures(h: SeedHandle): Promise<ReaderFixtures>
     author: 'Comic Author',
     coverUrl: 'https://example.com/comic.jpg',
   });
-  const comicsVolId = await insertVolume({ seriesId: comicsSeriesId, number: 1, title: 'Volume One' });
+  const comicsVolId = await insertVolume({
+    seriesId: comicsSeriesId,
+    number: 1,
+    title: 'Volume One',
+  });
   const cbzFileId = await insertLibraryFile({
     seriesId: comicsSeriesId,
     volumeId: comicsVolId,
@@ -118,7 +122,11 @@ export async function seedReaderFixtures(h: SeedHandle): Promise<ReaderFixtures>
     author: 'Audio Author',
     narrator: 'A Narrator',
   });
-  const audioVolumeId = await insertVolume({ seriesId: audioSeriesId, number: 1, title: 'Audio Vol' });
+  const audioVolumeId = await insertVolume({
+    seriesId: audioSeriesId,
+    number: 1,
+    title: 'Audio Vol',
+  });
   const audioFileId = await insertLibraryFile({
     seriesId: audioSeriesId,
     volumeId: audioVolumeId,

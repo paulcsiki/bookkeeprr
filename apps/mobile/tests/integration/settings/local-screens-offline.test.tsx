@@ -19,8 +19,11 @@ jest.mock('@react-navigation/native', () => {
 jest.mock('@/auth/token-store', () => ({
   tokenStore: {
     load: jest.fn().mockResolvedValue({
-      serverUrl: 'https://srv', token: 't', refreshToken: 'r',
-      expiresAt: '2099-01-01T00:00:00Z', certFingerprint: null,
+      serverUrl: 'https://srv',
+      token: 't',
+      refreshToken: 'r',
+      expiresAt: '2099-01-01T00:00:00Z',
+      certFingerprint: null,
     }),
     save: jest.fn(),
     clear: jest.fn(),
@@ -28,8 +31,8 @@ jest.mock('@/auth/token-store', () => ({
 }));
 
 // Downloads: a ready disk scan (so the footer/section renders) + the AsyncStorage settings.
-const mockSetWifi = jest.fn();
-const mockSetAuto = jest.fn();
+const mockSetWifi = jest.fn().mockResolvedValue(undefined);
+const mockSetAuto = jest.fn().mockResolvedValue(undefined);
 jest.mock('@/features/reader/lib/useOfflineDownloads', () => ({
   useOfflineDownloads: () => ({
     items: [
@@ -47,7 +50,16 @@ jest.mock('@/features/reader/lib/useOfflineDownloads', () => ({
         downloadedAt: 1,
         resolved: true,
         broken: false,
-        volumes: [],
+        seriesId: null,
+        volumes: [
+          {
+            readableKey: 'page_file_1',
+            title: 'Vol. 1',
+            bytes: 2048,
+            broken: false,
+            downloadedAt: 1,
+          },
+        ],
       },
     ],
     isLoading: false,
@@ -58,9 +70,10 @@ jest.mock('@/features/reader/lib/useOfflineDownloads', () => ({
 }));
 jest.mock('@/features/reader/lib/offline-settings', () => ({
   useOfflineSettings: () => ({
-    settings: { autoDownloadNext: false, wifiOnly: true },
+    settings: { autoDownloadNext: false, wifiOnly: true, autoRemoveFinished: false },
     setAutoDownloadNext: mockSetAuto,
     setWifiOnly: mockSetWifi,
+    setAutoRemoveFinished: jest.fn().mockResolvedValue(undefined),
   }),
 }));
 
@@ -81,7 +94,7 @@ describe('local settings screens stay usable offline', () => {
   it('offline: Downloads renders fully, no offline state, and the toggles are usable', async () => {
     setOffline();
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
+    await render(
       <ThemeProvider>
         <AuthProvider>
           <QueryClientProvider client={qc}>
@@ -94,32 +107,32 @@ describe('local settings screens stay usable offline', () => {
     // No server offline state on a local screen.
     expect(screen.queryByTestId('settings-offline-state')).toBeNull();
     // The labeled section is present.
-    expect(screen.getByText('OFFLINE & DOWNLOADS')).toBeTruthy();
+    expect(screen.getByText('How downloads work')).toBeTruthy();
     // Toggles persist offline (call the AsyncStorage-backed setter). The Toggle is a
     // Pressable that flips on tap, so we drive it with press, not valueChange.
     await act(async () => {
-      fireEvent.press(screen.getByTestId('toggle-wifi-only'));
+      await fireEvent.press(screen.getByTestId('toggle-wifi-only'));
     });
     expect(mockSetWifi).toHaveBeenCalled();
     await act(async () => {
-      fireEvent.press(screen.getByTestId('toggle-auto-next'));
+      await fireEvent.press(screen.getByTestId('toggle-auto-next'));
     });
     expect(mockSetAuto).toHaveBeenCalled();
   });
 
   it('offline: Appearance renders fully, no offline state, and the theme controls are interactive', async () => {
     setOffline();
-    render(
+    await render(
       <ThemeProvider>
         <Appearance />
       </ThemeProvider>,
     );
     await waitFor(() => expect(screen.getByTestId('screen-appearance')).toBeTruthy());
     expect(screen.queryByTestId('settings-offline-state')).toBeNull();
-    // The ThemeSwitcher swatches/scheme controls respond offline.
+    // The mode and accent controls respond offline.
     expect(screen.getByTestId('swatch-sakura')).toBeTruthy();
     await act(async () => {
-      fireEvent.press(screen.getByTestId('swatch-sakura'));
+      await fireEvent.press(screen.getByTestId('swatch-sakura'));
     });
     await waitFor(() => {
       expect(screen.getByTestId('swatch-sakura').props.accessibilityState?.selected).toBe(true);
@@ -128,14 +141,20 @@ describe('local settings screens stay usable offline', () => {
 
   it('offline: Version history renders fully with no offline state', async () => {
     setOffline();
-    render(
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await render(
       <ThemeProvider>
-        <VersionHistory />
+        <AuthProvider>
+          <QueryClientProvider client={qc}>
+            <VersionHistory />
+          </QueryClientProvider>
+        </AuthProvider>
       </ThemeProvider>,
     );
     await waitFor(() => expect(screen.getByTestId('screen-version-history')).toBeTruthy());
     expect(screen.queryByTestId('settings-offline-state')).toBeNull();
     // The bundled changelog (no network) still renders its current release.
     expect(screen.getByText('Current')).toBeTruthy();
+    expect(screen.getByTestId('about-server-version')).toBeTruthy();
   });
 });

@@ -7,6 +7,14 @@ env:
 # Android and flakes iOS (see discover-search.yaml).
 - runFlow: { file: ../onboarding/connected.yaml }
 - tapOn: { id: 'btn-go-library' }
-- assertVisible: { id: 'grid-card-1' }
+# Wait for the mock library to load (the groups strip renders with it) before
+# scrolling: a scroll started on the still-empty screen overshoots and the
+# card is then tapped off-screen.
+- extendedWaitUntil:
+    visible: { id: 'group-row-1' }
+    timeout: 10000
+- scrollUntilVisible:
+    element: { id: 'grid-card-1' }
+    centerElement: true
 - tapOn: { id: 'grid-card-1' }
 - assertVisible: { id: 'screen-series-overview' }

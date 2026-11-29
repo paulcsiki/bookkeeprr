@@ -102,7 +102,12 @@ describe('login TOTP challenge (web)', () => {
     const { challengeToken } = (await loginRes.json()) as { challengeToken: string };
 
     // Generate the current TOTP code
-    const totp = new TOTP({ secret: Secret.fromBase32(secret), algorithm: 'SHA1', digits: 6, period: 30 });
+    const totp = new TOTP({
+      secret: Secret.fromBase32(secret),
+      algorithm: 'SHA1',
+      digits: 6,
+      period: 30,
+    });
     const code = totp.generate();
 
     const totpRes = await loginTotp(
@@ -211,7 +216,12 @@ describe('mobile TOTP challenge', () => {
     );
     const { challengeToken } = (await loginRes.json()) as { challengeToken: string };
 
-    const totp = new TOTP({ secret: Secret.fromBase32(secret), algorithm: 'SHA1', digits: 6, period: 30 });
+    const totp = new TOTP({
+      secret: Secret.fromBase32(secret),
+      algorithm: 'SHA1',
+      digits: 6,
+      period: 30,
+    });
     const code = totp.generate();
 
     const res = await mobileLoginTotp(
@@ -260,5 +270,32 @@ describe('mobile TOTP challenge', () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { token: string };
     expect(typeof body.token).toBe('string');
+  });
+
+  it('hands a temporary-password user a changeToken instead of a token', async () => {
+    const user = await makeLocalUser('judy');
+    const { secret } = await setupAndEnableTotp(user.id);
+    const { updateUser } = await import('@/server/db/users');
+    await updateUser(user.id, { mustChangePassword: true });
+
+    const loginRes = await login(
+      jsonReq('http://localhost/api/auth/login', { username: 'judy', password: PASSWORD }),
+    );
+    const { challengeToken } = (await loginRes.json()) as { challengeToken: string };
+    const code = new TOTP({
+      secret: Secret.fromBase32(secret),
+      algorithm: 'SHA1',
+      digits: 6,
+      period: 30,
+    }).generate();
+
+    const res = await mobileLoginTotp(
+      jsonReq('http://localhost/api/mobile/auth/login/totp', { challengeToken, code }),
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.mustChangePassword).toBe(true);
+    expect(typeof body.changeToken).toBe('string');
+    expect(body.token).toBeUndefined();
   });
 });

@@ -78,7 +78,7 @@ export function RenameDialog({ seriesId, open, onOpenChange }: Props): React.JSX
       return r.json() as Promise<ApplyResult>;
     },
     onSuccess: (result) => {
-      toast.success(`Renamed ${result.renamed} file${result.renamed === 1 ? '' : '(s)'}`);
+      toast.success(`Renamed ${result.renamed} file${result.renamed === 1 ? '' : 's'}`);
       if (result.errors.length > 0) {
         toast.warning(
           `${result.errors.length} file${result.errors.length === 1 ? '' : 's'} could not be renamed`,

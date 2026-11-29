@@ -103,8 +103,9 @@ test.describe('Dashboard + Profile', () => {
     // The "Stats range" control (a radiogroup with aria-label).
     await expect(page.getByRole('radiogroup', { name: 'Stats range' })).toBeVisible();
 
-    // Widget chrome: Continue-reading + Recently-added section headers.
-    await expect(page.getByText(/Continue reading/i).first()).toBeVisible();
+    // Widget chrome: Continue reading (its empty-state header, or the populated
+    // "Up next" hero) + the Recently-added header.
+    await expect(page.getByText(/Continue reading|Up next/i).first()).toBeVisible();
     await expect(page.getByText(/Recently added/i).first()).toBeVisible();
   });
 
@@ -119,7 +120,10 @@ test.describe('Dashboard + Profile', () => {
     await page.waitForURL((url) => url.pathname === '/dashboard' && url.search === '?range=month', {
       timeout: 15_000,
     });
-    await expect(page.getByRole('radio', { name: 'Month' })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByRole('radio', { name: 'Month' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
 
     // Switching back to Week clears the param (week is the default → ?range removed).
     await group.getByRole('radio', { name: 'Week' }).click();
@@ -137,7 +141,10 @@ test.describe('Dashboard + Profile', () => {
     await expect(page.getByText(/Recently added/i).first()).toBeVisible();
 
     // Open the Customize drawer and toggle "Recently added" off.
-    await page.getByRole('button', { name: /Customize/i }).first().click();
+    await page
+      .getByRole('button', { name: /Customize/i })
+      .first()
+      .click();
     const drawer = page.getByRole('dialog');
     await expect(drawer.getByText(/Customize dashboard/i).first()).toBeVisible();
 
@@ -168,7 +175,10 @@ test.describe('Dashboard + Profile', () => {
     await expect(page.getByText(/Recently added/i)).toHaveCount(0);
 
     // Restore via the drawer's "Reset to default" so later assertions are unaffected.
-    await page.getByRole('button', { name: /Customize/i }).first().click();
+    await page
+      .getByRole('button', { name: /Customize/i })
+      .first()
+      .click();
     const drawer2 = page.getByRole('dialog');
     await drawer2.getByRole('button', { name: 'Reset to default' }).click();
     await drawer2.getByRole('button', { name: 'Done' }).click();
@@ -226,7 +236,9 @@ test.describe('Dashboard + Profile', () => {
     await page.waitForURL((url) => url.pathname === `/profile/${adminUserId}`);
 
     // The dossier header carries the member name as the page h1.
-    await expect(page.getByRole('heading', { level: 1 })).toContainText(new RegExp(ADMIN.username, 'i'));
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(
+      new RegExp(ADMIN.username, 'i'),
+    );
 
     // The 4-stat strip — assert a couple of StatTile labels are present.
     await expect(page.getByText(/Total time/i).first()).toBeVisible();
@@ -236,14 +248,16 @@ test.describe('Dashboard + Profile', () => {
     await expect(page.getByRole('link', { name: /Dashboard/i }).first()).toBeVisible();
   });
 
-  test('profile page renders the not-found UI for an unknown user id', async ({ page }) => {
+  test("another member's or an unknown profile id opens your own profile", async ({ page }) => {
     await signIn(page, ADMIN.username, ADMIN.password);
+    // Profiles are private: any id but your own redirects to yours.
     await page.goto('/profile/999999');
-    // The page calls notFound() for an unknown id. On a force-dynamic route Next
-    // streams the shell first, so the HTTP status is 200 even though the default
-    // 404 UI renders — assert the visible not-found content (cf. 34-not-found).
-    const body = await page.locator('body').textContent();
-    expect(body?.toLowerCase()).toMatch(/404|not found|could not be found/i);
+    await page.waitForURL((url) => url.pathname === `/profile/${adminUserId}`);
+    // The API answers 404 for any id but your own.
+    const other = await page.request.get('/api/profile/999999');
+    expect(other.status()).toBe(404);
+    const own = await page.request.get(`/api/profile/${adminUserId}`);
+    expect(own.ok()).toBe(true);
   });
 
   test('reader goals API round-trips a PUT then GET', async ({ page }) => {
@@ -256,7 +270,10 @@ test.describe('Dashboard + Profile', () => {
 
     const get = await page.request.get('/api/reader/goals');
     expect(get.ok()).toBe(true);
-    const goals = (await get.json()) as { yearlyBooks: number | null; weeklyMinutes: number | null };
+    const goals = (await get.json()) as {
+      yearlyBooks: number | null;
+      weeklyMinutes: number | null;
+    };
     expect(goals.yearlyBooks).toBe(24);
     expect(goals.weeklyMinutes).toBe(150);
   });

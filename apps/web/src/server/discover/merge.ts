@@ -6,14 +6,16 @@ import type { DiscoverResult } from '@/app/api/discover/search/route';
  * titles ("  The Vinland Saga!! " vs "the vinland saga") compare equal.
  */
 export function normalizeTitle(s: string): string {
-  return s
-    .toLowerCase()
-    .trim()
-    .replace(/\s+/g, ' ')
-    // Strip leading/trailing punctuation (Unicode-aware), preserving inner text.
-    .replace(/^[\s\p{P}]+/u, '')
-    .replace(/[\s\p{P}]+$/u, '')
-    .trim();
+  return (
+    s
+      .toLowerCase()
+      .trim()
+      .replace(/\s+/g, ' ')
+      // Strip leading/trailing punctuation (Unicode-aware), preserving inner text.
+      .replace(/^[\s\p{P}]+/u, '')
+      .replace(/[\s\p{P}]+$/u, '')
+      .trim()
+  );
 }
 
 /** Count of populated (non-null/undefined/empty) scalar fields on a row. */
@@ -33,10 +35,7 @@ function richness(r: DiscoverResult): number {
 }
 
 /** Shallow-merges the `sources` maps, preferring the winner's values. */
-function mergeSources(
-  winner: DiscoverResult,
-  loser: DiscoverResult,
-): DiscoverResult['sources'] {
+function mergeSources(winner: DiscoverResult, loser: DiscoverResult): DiscoverResult['sources'] {
   if (!winner.sources && !loser.sources) return undefined;
   return { ...loser.sources, ...winner.sources };
 }
@@ -69,4 +68,19 @@ export function dedupeResults(rows: DiscoverResult[]): DiscoverResult[] {
   }
 
   return out;
+}
+
+/**
+ * Keeps at most `perType` rows of each content type, preserving order. Used by
+ * the all-types search so a content type with many hits (manga from several
+ * providers) cannot crowd the others (ebooks, audiobooks) out of the response.
+ */
+export function capPerContentType(rows: DiscoverResult[], perType: number): DiscoverResult[] {
+  const counts = new Map<string, number>();
+  return rows.filter((r) => {
+    const n = counts.get(r.contentType) ?? 0;
+    if (n >= perType) return false;
+    counts.set(r.contentType, n + 1);
+    return true;
+  });
 }

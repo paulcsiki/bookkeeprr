@@ -146,7 +146,7 @@ describe('deleteSeries purges cached covers', () => {
     expect(existsSync(volFile)).toBe(false);
   });
 
-  it('deleteVolume purges that volume\'s cached cover (Readarr book-delete path)', async () => {
+  it("deleteVolume purges that volume's cached cover (Readarr book-delete path)", async () => {
     const cacheDir = join(tmp, 'cache-vol');
     mkdirSync(cacheDir, { recursive: true });
     await imageCacheSetting.set({ enabled: true, dir: cacheDir });

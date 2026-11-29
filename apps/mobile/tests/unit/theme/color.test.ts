@@ -5,6 +5,7 @@ describe('color resolution (RN cannot render oklch)', () => {
     expect(toRgbString('oklch(0.66 0.2 24)')).toBe('rgb(244, 81, 82)'); // err
     expect(toRgbString('oklch(0.8 0.16 75)')).toBe('rgb(249, 173, 38)'); // comic (alt fmt)
     expect(toRgbString('oklch(0.72 0.17 18)')).toBe('rgb(253, 113, 124)'); // manga
+    expect(toRgbString('oklch(0.25 0.06 78)')).toBe('rgb(49, 29, 0)'); // warn foreground
   });
 
   it('toRgbString passes through colors RN already understands', () => {

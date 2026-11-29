@@ -1,9 +1,18 @@
 import { test, expect } from '@playwright/test';
 import { composeDownUp } from './fixtures/compose';
+import { CADDY_URL } from './helpers/ports';
+
+// Only the Caddy container (fixed address in docker-compose.e2e.yml) is a
+// trusted proxy. The Playwright runner reaches bookkeeprr's published port
+// from a different address, like a client bypassing the proxy would.
+const CADDY_ONLY = ['172.31.250.10/32'];
 import { createFirstAdmin, signIn } from './helpers/auth';
 
 test.describe.configure({ timeout: 180_000 });
 test.beforeAll(async ({ browser }) => {
+  // A hook gets the 60s project timeout, not the describe's: restarting the
+  // whole compose stack plus the health wait can take longer than that.
+  test.setTimeout(180_000);
   composeDownUp();
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
@@ -17,7 +26,7 @@ test.describe('Forward-auth end-to-end', () => {
     const r = await page.request.patch('/api/auth/forward-auth/config', {
       data: {
         enabled: false, // can't flip enabled=true without satisfying the validate gate
-        trustedProxies: ['172.16.0.0/12', '10.0.0.0/8'],
+        trustedProxies: CADDY_ONLY,
         userHeader: 'Remote-User',
         emailHeader: 'Remote-Email',
         groupsHeader: 'Remote-Groups',
@@ -33,7 +42,7 @@ test.describe('Forward-auth end-to-end', () => {
     // Hit Caddy directly; the request should be proxied through with the injected
     // identity headers. We can't see them from bookkeeprr's side without a
     // dedicated /api/whoami route, so this test just proves the proxy chain works.
-    const r = await request.get('http://localhost:18081/api/health');
+    const r = await request.get(`${CADDY_URL}/api/health`);
     expect(r.ok()).toBe(true);
   });
 
@@ -45,7 +54,7 @@ test.describe('Forward-auth end-to-end', () => {
     const r1 = await adminPage.request.patch('/api/auth/forward-auth/config', {
       data: {
         enabled: false,
-        trustedProxies: ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'],
+        trustedProxies: CADDY_ONLY,
         userHeader: 'Remote-User',
         emailHeader: 'Remote-Email',
         groupsHeader: 'Remote-Groups',
@@ -64,15 +73,12 @@ test.describe('Forward-auth end-to-end', () => {
     // 3) Flip enabled=true THROUGH Caddy — Caddy is in the trustedProxies range
     //    and injects Remote-User: alice. The session cookie keeps admin gated.
     const enableCtx = await browser.newContext();
-    const enableResp = await enableCtx.request.patch(
-      'http://localhost:18081/api/auth/forward-auth/config',
-      {
-        headers: {
-          cookie: `${sessionCookie!.name}=${sessionCookie!.value}`,
-        },
-        data: { enabled: true },
+    const enableResp = await enableCtx.request.patch(`${CADDY_URL}/api/auth/forward-auth/config`, {
+      headers: {
+        cookie: `${sessionCookie!.name}=${sessionCookie!.value}`,
       },
-    );
+      data: { enabled: true },
+    });
     if (!enableResp.ok()) {
       throw new Error(
         `enable through Caddy returned ${enableResp.status()}: ${await enableResp.text()}`,
@@ -89,11 +95,11 @@ test.describe('Forward-auth end-to-end', () => {
     //    a single request.)
     const aliceCtx = await browser.newContext();
     const alicePage = await aliceCtx.newPage();
-    await alicePage.goto('http://localhost:18081/library');
+    await alicePage.goto(`${CADDY_URL}/library`);
     // Forward-auth landed her on /library, not redirected to /login.
     expect(alicePage.url()).toContain('/library');
     // Cookie now in jar — list users to verify role/authSource.
-    const users = await aliceCtx.request.get('http://localhost:18081/api/users');
+    const users = await aliceCtx.request.get(`${CADDY_URL}/api/users`);
     if (!users.ok()) {
       throw new Error(`users through Caddy returned ${users.status()}: ${await users.text()}`);
     }
@@ -105,5 +111,19 @@ test.describe('Forward-auth end-to-end', () => {
     expect(alice?.role).toBe('admin');
     expect(alice?.authSource).toBe('forward_auth');
     await aliceCtx.close();
+  });
+
+  test('a client bypassing the proxy cannot forge identity headers', async ({ request }) => {
+    // Straight to bookkeeprr's published port with X-Forwarded-For claiming
+    // to be the trusted proxy: the TCP peer is the runner, so no sign-in.
+    const r = await request.get('/api/users', {
+      headers: {
+        'X-Forwarded-For': '172.31.250.10',
+        'X-Bookkeeprr-Peer': '172.31.250.10',
+        'Remote-User': 'mallory',
+        'Remote-Groups': 'bookkeeprr-admins',
+      },
+    });
+    expect(r.status()).toBe(401);
   });
 });

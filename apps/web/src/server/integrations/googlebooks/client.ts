@@ -73,7 +73,10 @@ export type GoogleBooksLookup = {
   coverUrl: string | null;
 };
 
-export async function lookupByIsbn(isbn: string, apiKey?: string | null): Promise<GoogleBooksLookup | null> {
+export async function lookupByIsbn(
+  isbn: string,
+  apiKey?: string | null,
+): Promise<GoogleBooksLookup | null> {
   const key = apiKey ? `&key=${encodeURIComponent(apiKey)}` : '';
   const url = `${BASE}/volumes?q=isbn:${encodeURIComponent(isbn)}&maxResults=1${key}`;
 
@@ -142,7 +145,10 @@ const SEARCH_TIMEOUT_MS = 5_000;
  * likely to 429 from the cluster). Throws `GoogleBooksError` on network or API
  * errors — callers should treat this source as best-effort.
  */
-export async function searchVolumes(q: string, apiKey?: string | null): Promise<GoogleBooksSearchHit[]> {
+export async function searchVolumes(
+  q: string,
+  apiKey?: string | null,
+): Promise<GoogleBooksSearchHit[]> {
   const key = apiKey ? `&key=${encodeURIComponent(apiKey)}` : '';
   const url = `${BASE}/volumes?q=${encodeURIComponent(q)}&printType=books&maxResults=20${key}`;
 
@@ -182,7 +188,7 @@ export async function searchVolumes(q: string, apiKey?: string | null): Promise<
     title: item.volumeInfo.title ?? '',
     author: item.volumeInfo.authors?.[0] ?? null,
     year: item.volumeInfo.publishedDate
-      ? (parseInt(item.volumeInfo.publishedDate.slice(0, 4), 10) || null)
+      ? parseInt(item.volumeInfo.publishedDate.slice(0, 4), 10) || null
       : null,
     isbn: pickIsbn(item.volumeInfo.industryIdentifiers),
     coverUrl:
@@ -199,7 +205,9 @@ export async function searchVolumes(q: string, apiKey?: string | null): Promise<
  * larger imageLinks keys, else strip the thumbnail's `zoom`/`edge=curl` params
  * so the content endpoint returns a full-size cover.
  */
-export function bestCoverUrl(imageLinks: Record<string, string | undefined> | undefined): string | null {
+export function bestCoverUrl(
+  imageLinks: Record<string, string | undefined> | undefined,
+): string | null {
   if (!imageLinks) return null;
   const ordered =
     imageLinks.extraLarge ??
@@ -343,6 +351,8 @@ export type GoogleBooksVolumeLookup = {
   pageCount: number | null;
   coverUrl: string | null;
   publishedYear: number | null;
+  /** The raw published date (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`). */
+  publishedDate?: string | null;
 };
 
 /**
@@ -390,8 +400,9 @@ export async function getVolume(
     pageCount: item.volumeInfo.pageCount ?? null,
     coverUrl: bestCoverUrl(item.volumeInfo.imageLinks),
     publishedYear: item.volumeInfo.publishedDate
-      ? (parseInt(item.volumeInfo.publishedDate.slice(0, 4), 10) || null)
+      ? parseInt(item.volumeInfo.publishedDate.slice(0, 4), 10) || null
       : null,
+    publishedDate: item.volumeInfo.publishedDate ?? null,
   };
 
   cache.set(url, { value: result, expiresAt: Date.now() + TTL_MS });

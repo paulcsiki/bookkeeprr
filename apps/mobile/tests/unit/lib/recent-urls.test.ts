@@ -1,5 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { loadRecentUrls, addRecentUrl, clearRecentUrls } from '@/lib/recent-urls';
+import {
+  loadRecentUrls,
+  addRecentUrl,
+  clearRecentUrls,
+  loadRecentServers,
+  rememberServer,
+} from '@/lib/recent-urls';
 
 beforeEach(async () => {
   await AsyncStorage.clear();
@@ -60,5 +66,31 @@ describe('recent-urls', () => {
     expect(urls[0]).toBe('https://a.example.com');
     expect(urls[1]).toBe('https://b.example.com');
     expect(urls).toHaveLength(2);
+  });
+});
+
+describe('recent servers', () => {
+  it('remembers the account and time, most recent first, deduplicated', async () => {
+    await rememberServer('https://a.example.com', 'paul@example.com', 1000);
+    await rememberServer('https://b.example.com', undefined, 2000);
+    await rememberServer('https://A.example.com', 'mira@example.com', 3000);
+    const list = await loadRecentServers();
+    expect(list).toEqual([
+      { url: 'https://A.example.com', user: 'mira@example.com', at: 3000 },
+      { url: 'https://b.example.com', at: 2000 },
+    ]);
+    // The plain URL list stays in step.
+    expect(await loadRecentUrls()).toEqual(['https://A.example.com', 'https://b.example.com']);
+  });
+
+  it('folds in URLs saved before accounts were recorded', async () => {
+    await addRecentUrl('https://old.example.com');
+    expect(await loadRecentServers()).toEqual([{ url: 'https://old.example.com' }]);
+  });
+
+  it('clear removes the recent servers too', async () => {
+    await rememberServer('https://a.example.com', 'p@e.com', 1);
+    await clearRecentUrls();
+    expect(await loadRecentServers()).toEqual([]);
   });
 });

@@ -1,6 +1,5 @@
 import { z } from 'zod';
-import { listTorrentsInCategory } from '@/server/integrations/qbittorrent';
-import { qbtConnectionSetting, isQbtConfigured } from '@/server/db/settings/qbt';
+import { getTorrentClient, type TorrentInfo } from '@/server/torrent-clients';
 import { listDownloads, insertDownload } from '@/server/db/downloads';
 import { listAllSeries } from '@/server/db/series';
 import { upsertReleaseByGuid } from '@/server/db/releases';
@@ -12,16 +11,17 @@ import { CONTENT_TYPES, type ContentType } from '@/server/content-type';
 import { getQbtCategory } from '@/server/content-type/paths';
 import { runUntilIdle } from '@/server/jobs/runner';
 import { importDescriptor } from './import';
-import { mapQbtState } from './qbt-watch';
 import { logger } from '@/server/logger';
 import type { SeriesRow } from '@/server/db/schema';
 import type { JobKindDescriptor } from '../types';
 import { DEFAULT_RETRY_POLICY, DEFAULT_TIMEOUT_MS } from '../types';
+import { runOutsideAgent } from '@/server/mcp/agent-context';
+import { ignoredClientRefs, pruneIgnoredClientRefs } from '@/server/downloads/adopt-ignore';
 
 /** Fire just-enqueued imports immediately; skipped under Vitest for determinism. */
 function kickImport(): void {
   if (process.env.VITEST) return;
-  void runUntilIdle(importDescriptor).catch(() => {});
+  void runOutsideAgent(() => runUntilIdle(importDescriptor).catch(() => {}));
 }
 
 const Payload = z.object({}).passthrough();
@@ -29,7 +29,7 @@ const Payload = z.object({}).passthrough();
 type Result = { scanned: number; adopted: number; unmatched: number; skipped?: string };
 
 /**
- * Adopt torrents the user added to qBittorrent by hand (Radarr/Sonarr style):
+ * Adopt torrents the user added to the active torrent client by hand (Radarr/Sonarr style):
  * scan each bookkeeprr content-type category for torrents we don't already track,
  * match the torrent name to a single series of that content type by title, and
  * create a release (under the Manual sentinel indexer) + download row. qbt-watch
@@ -44,12 +44,22 @@ export const qbtAdoptDescriptor: JobKindDescriptor<Record<string, unknown>, Resu
     const log = logger().child({ component: 'qbt_adopt' });
     Payload.parse(rawPayload);
 
-    const cfg = await qbtConnectionSetting.get();
-    if (!isQbtConfigured(cfg)) {
+    const torrentClient = await getTorrentClient();
+    if (!torrentClient) {
       return { scanned: 0, adopted: 0, unmatched: 0, skipped: 'not-configured' };
     }
 
-    const known = new Set((await listDownloads()).map((d) => d.qbtHash.toLowerCase()));
+    // Torrent-only by design: only the active torrent client's refs can collide with a hash.
+    const known = new Set(
+      (await listDownloads())
+        .filter((d) => d.client === torrentClient.kind)
+        .map((d) => d.clientRef.toLowerCase()),
+    );
+    // Torrents whose rows the user cleared while they stayed in the client.
+    const ignored = await ignoredClientRefs(torrentClient.kind);
+    for (const ref of ignored) known.add(ref);
+    const present = new Set<string>();
+    let listedAll = true;
     const byType = new Map<ContentType, SeriesRow[]>();
     for (const s of await listAllSeries()) {
       const arr = byType.get(s.contentType) ?? [];
@@ -65,15 +75,22 @@ export const qbtAdoptDescriptor: JobKindDescriptor<Record<string, unknown>, Resu
 
     for (const ct of CONTENT_TYPES) {
       const seriesForType = byType.get(ct) ?? [];
-      if (seriesForType.length === 0) continue; // nothing to match against
+      // Listed even without series, so cleared torrents there are not forgotten.
+      if (seriesForType.length === 0 && ignored.size === 0) continue;
       const category = await getQbtCategory(ct);
-      let torrents: Awaited<ReturnType<typeof listTorrentsInCategory>>;
+      let torrents: TorrentInfo[];
       try {
-        torrents = await listTorrentsInCategory(cfg, category);
+        torrents = await torrentClient.listByCategory(category);
       } catch (err) {
-        log.warn({ err: (err as Error).message, category }, 'qbt list failed; skipping category');
+        listedAll = false;
+        log.warn(
+          { err: (err as Error).message, category },
+          'torrent list failed; skipping category',
+        );
         continue;
       }
+      for (const t of torrents) present.add(t.hash.toLowerCase());
+      if (seriesForType.length === 0) continue; // nothing to match against
 
       for (const t of torrents) {
         if (known.has(t.hash.toLowerCase())) continue; // already tracked
@@ -85,29 +102,32 @@ export const qbtAdoptDescriptor: JobKindDescriptor<Record<string, unknown>, Resu
           continue; // no match, or ambiguous — don't guess
         }
         const series = candidates[0]!;
-        const parsed = refineForSeries(parsedBase, {
-          granularity: series.granularity,
-          totalVolumes: series.totalVolumes,
-        });
+        const parsed = refineForSeries(parsedBase, series);
         manualId ??= await getOrCreateManualIndexer();
         const releaseId = await upsertReleaseByGuid({
           indexerId: manualId,
           indexerGuid: t.hash,
           seriesId: series.id,
           title: t.name,
-          link: '', // already in qBit — nothing to re-fetch
+          link: '', // already in the client — nothing to re-fetch
           targetKind: parsed.targetKind,
           targetLow: parsed.targetLow,
           targetHigh: parsed.targetHigh,
           groupName: parsed.group,
           language: parsed.language,
-          sizeBytes: t.size,
+          sizeBytes: t.sizeBytes,
           seeders: 0,
           leechers: 0,
           publishedAt: new Date(),
         });
-        const status = mapQbtState(t.state, t.progress);
-        const downloadId = await insertDownload({ releaseId, qbtHash: t.hash, status });
+        const status =
+          t.status === 'completed' || t.status === 'failed' ? t.status : ('downloading' as const);
+        const downloadId = await insertDownload({
+          releaseId,
+          client: torrentClient.kind,
+          clientRef: t.hash,
+          status,
+        });
         known.add(t.hash.toLowerCase());
         adopted++;
         log.info(
@@ -120,6 +140,10 @@ export const qbtAdoptDescriptor: JobKindDescriptor<Record<string, unknown>, Resu
         }
       }
     }
+
+    // Forget cleared torrents the client no longer holds (only when every
+    // category listed, so a transient error never drops an entry).
+    if (listedAll && ignored.size > 0) await pruneIgnoredClientRefs(torrentClient.kind, present);
 
     if (importsEnqueued > 0) kickImport();
     return { scanned, adopted, unmatched };

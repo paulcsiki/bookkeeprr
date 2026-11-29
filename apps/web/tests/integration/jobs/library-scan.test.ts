@@ -131,6 +131,30 @@ describe('library_scan', () => {
     expect(r2.confidence).toBe(0.5);
   });
 
+  it('skips files already tracked in the library and drops their stale pending rows', async () => {
+    const { getDb } = await import('@/server/db/client');
+    const { libraryFiles } = await import('@/server/db/schema');
+    mkdirSync(join(root, 'A'));
+    const tracked = join(root, 'A', 'A v01.cbz');
+    const fresh = join(root, 'A', 'A v02.cbz');
+    writeFileSync(tracked, '');
+    writeFileSync(fresh, '');
+    mockAniHit(1, 'A');
+
+    // A pending row from an earlier scan, then the file got imported.
+    await enqueueJob('library_scan', { rootPath: root });
+    await runOnce(libraryScanDescriptor);
+    expect(await getScanMatchByPath(tracked)).not.toBeNull();
+    await getDb()
+      .insert(libraryFiles)
+      .values({ seriesId: h.seriesId, volumeId: h.volumeId, path: tracked, sizeBytes: 0 });
+
+    await enqueueJob('library_scan', { rootPath: root });
+    await runOnce(libraryScanDescriptor);
+    expect(await getScanMatchByPath(tracked)).toBeNull();
+    expect(await getScanMatchByPath(fresh)).not.toBeNull();
+  });
+
   it('updates pending rows in place with fresh parse on rescan', async () => {
     mkdirSync(join(root, 'A'));
     const p1 = join(root, 'A', 'A v01.cbz');

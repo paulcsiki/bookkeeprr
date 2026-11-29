@@ -1,11 +1,12 @@
-// Pure, offline naming preview — a faithful port of the web NamingForm's
-// `previewFor` (apps/web/src/app/(app)/settings/naming/NamingForm.tsx). It maps
-// a naming key to the engine's template "kind", validates, then renders against
-// the exact same fixture context the web uses (the "Chainsaw Man v14 c142"
-// release) so the live preview matches the server byte-for-byte.
+// Pure, offline naming preview - a port of the web NamingForm's `previewFor`
+// (apps/web/src/app/(app)/settings/naming/NamingForm.tsx). It maps a naming key
+// to the engine's template "kind", validates, then renders against the shared
+// per-content-type sample (`namingSampleFor`, e.g. Chainsaw Man .cbz for manga,
+// Project Hail Mary .m4b for audiobooks) so it matches the web preview.
 import {
   render,
   validateTemplate,
+  namingSampleFor,
   type NamingContext,
   type NamingKey,
   type TemplateContentType,
@@ -22,40 +23,31 @@ const CONTENT_TYPE: Record<NamingKey, TemplateContentType> = {
   batch: 'batch',
 };
 
-// The fixture context — copied verbatim from the web form. The per-key `target`
-// is narrowed below so each kind only renders the token it's allowed to use.
-const FIXTURE: NamingContext = {
-  series: { english: 'Chainsaw Man', romaji: 'Chainsaw Man', anilistId: 105778, year: 2018 },
-  release: { group: 'LH', language: 'en' },
-  target: { volume: 14, chapter: '142', chapterRange: '001-012' },
-  source: { ext: 'cbz' },
-};
+// Each kind only renders the one target token it is allowed to use.
+function narrowTarget(key: NamingKey, t: NamingContext['target']): NamingContext['target'] {
+  if (key === 'volume') return t.volume === undefined ? {} : { volume: t.volume };
+  if (key === 'chapter') return t.chapter === undefined ? {} : { chapter: t.chapter };
+  if (key === 'batch') return t.chapterRange === undefined ? {} : { chapterRange: t.chapterRange };
+  return {};
+}
 
-export type PreviewResult =
-  | { ok: true; preview: string }
-  | { ok: false; error: string };
+export type PreviewResult = { ok: true; preview: string } | { ok: false; error: string };
 
-// `contentType` (the media type the user is editing) is accepted for parity
-// with the web form and future per-type fixtures, but the engine kind is driven
-// by the naming key — matching the web behavior exactly.
+// `opts.ungrouped` renders the sample as a series at the library root (empty
+// `{group_path}`), like the web form's ungrouped line.
 export function previewFor(
   key: NamingKey,
   template: string,
-  _contentType: ContentType,
+  contentType: ContentType,
+  opts: { ungrouped?: boolean } = {},
 ): PreviewResult {
   const v = validateTemplate(template, CONTENT_TYPE[key]);
   if (!v.ok) return { ok: false, error: v.error };
   try {
+    const sample = namingSampleFor(contentType, opts);
     const ctx: NamingContext = {
-      ...FIXTURE,
-      target:
-        key === 'volume'
-          ? { volume: 14 }
-          : key === 'chapter'
-            ? { chapter: '142' }
-            : key === 'batch'
-              ? { chapterRange: '001-012' }
-              : {},
+      ...sample,
+      target: narrowTarget(key, sample.target),
     };
     return { ok: true, preview: render(template, ctx) };
   } catch (e) {

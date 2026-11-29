@@ -61,7 +61,7 @@ export async function pdfPageCount(path: string): Promise<number> {
 }
 
 /** A flattened PDF outline entry: a section title and the 1-based page it targets. */
-export type PdfOutlineEntry = { title: string; page: number };
+export type PdfOutlineEntry = { title: string; page: number; depth: number };
 
 /** A pdf.js outline node (the subset we read). */
 interface OutlineNode {
@@ -122,16 +122,16 @@ export async function pdfOutline(path: string): Promise<PdfOutlineEntry[]> {
     if (!outline || outline.length === 0) return [];
 
     const entries: PdfOutlineEntry[] = [];
-    const walk = async (nodes: OutlineNode[]): Promise<void> => {
+    const walk = async (nodes: OutlineNode[], depth: number): Promise<void> => {
       for (const node of nodes) {
         const page = await resolveOutlinePage(doc!, node.dest);
         if (page !== null && typeof node.title === 'string' && node.title.length > 0) {
-          entries.push({ title: node.title, page });
+          entries.push({ title: node.title, page, depth });
         }
-        if (node.items && node.items.length > 0) await walk(node.items);
+        if (node.items && node.items.length > 0) await walk(node.items, depth + 1);
       }
     };
-    await walk(outline);
+    await walk(outline, 0);
     return entries;
   } catch {
     // Any failure (unreadable file, parse error, unsupported PDF) → no TOC.

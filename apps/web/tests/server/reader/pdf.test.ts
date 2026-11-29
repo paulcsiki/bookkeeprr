@@ -15,8 +15,8 @@ describe('pdfOutline', () => {
   it('extracts outline entries with 1-based page numbers', async () => {
     const outline = await pdfOutline(PDF_OUTLINE);
     expect(outline).toEqual([
-      { title: 'Chapter One', page: 1 },
-      { title: 'Chapter Two', page: 2 },
+      { title: 'Chapter One', page: 1, depth: 0 },
+      { title: 'Chapter Two', page: 2, depth: 0 },
     ]);
   });
 

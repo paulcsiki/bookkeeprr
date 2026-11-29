@@ -1,0 +1,87 @@
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+# Device check, phone only (fetch mock), run by hand on a phone-size device:
+#
+#   scripts/mobile-e2e-android.sh --local --flows devcheck/landscape-phone-pages
+#   scripts/mobile-e2e-mac.sh --platform ios --flows devcheck/landscape-phone-pages
+#
+# A phone turned to landscape: Library and Discover grids fill by width, the
+# compact title bar is gone, the chip row hides on scroll down and returns on
+# scroll up, the tab bar is slim, and a sheet with a field keeps its button
+# reachable above the keyboard. Look at the lpp-* screenshots.
+- runFlow: { file: ../onboarding/connected.yaml }
+- setOrientation: LANDSCAPE_LEFT
+- tapOn: { id: 'btn-go-library' }
+- extendedWaitUntil:
+    visible: { id: 'screen-library-grid' }
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: lpp-01-library
+- assertVisible: { id: 'tab-library' }
+- assertNotVisible: { id: 'compact-title-bar' }
+# Scroll down: the pinned chip row hides; scroll up: it returns.
+- scroll
+- scroll
+- waitForAnimationToEnd
+- takeScreenshot: lpp-02-library-scrolled-down
+# A short pull back up (not to the top) brings the chip row back.
+- swipe: { start: '50%, 35%', end: '50%, 55%', duration: 300 }
+- waitForAnimationToEnd
+- takeScreenshot: lpp-03-library-scrolled-up
+# Keyboard sheet: the Create button stays reachable with the keyboard up.
+- swipe: { direction: DOWN, duration: 200 }
+- swipe: { direction: DOWN, duration: 200 }
+- waitForAnimationToEnd
+- tapOn: { id: 'library-more' }
+- tapOn: { id: '(library-action|menu)-new-group' }
+- extendedWaitUntil:
+    visible: { id: 'create-group-input' }
+    timeout: 5000
+- tapOn: { id: 'create-group-input' }
+- inputText: 'Backlog'
+- waitForAnimationToEnd
+- takeScreenshot: lpp-04-keyboard-sheet
+- assertVisible: { id: 'create-group-confirm' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+# Create closes the sheet (the group is made in the mock). iOS: Return already
+# submitted it.
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn: { id: 'create-group-confirm' }
+- assertNotVisible: { id: 'create-group-confirm' }
+# Discover: shelves and the See all grid.
+- tapOn:
+    id: 'tab-discover'
+    repeat: 2
+- extendedWaitUntil:
+    visible: { id: 'discover-row-trending' }
+    timeout: 15000
+- waitForAnimationToEnd
+- takeScreenshot: lpp-05-discover
+- tapOn: { id: 'see-all-trending' }
+- waitForAnimationToEnd
+- takeScreenshot: lpp-06-discover-see-all
+- back
+# Series page.
+- tapOn: { id: 'tab-library' }
+- scrollUntilVisible:
+    element: { id: 'grid-card-[0-9]+' }
+- tapOn: { id: 'grid-card-[0-9]+' }
+- waitForAnimationToEnd
+- takeScreenshot: lpp-07-series
+- assertVisible: { id: 'tab-library' }
+- setOrientation: PORTRAIT

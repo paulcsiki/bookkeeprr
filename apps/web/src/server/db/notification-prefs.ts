@@ -46,6 +46,10 @@ export type UpdateNotificationPrefsPatch = Partial<{
   eventFailure: boolean;
   eventUpdateAvailable: boolean;
   channel: 'email' | 'push' | 'webhook';
+  pushGrabSuccess: boolean;
+  pushImportSuccess: boolean;
+  pushFailure: boolean;
+  pushUpdateAvailable: boolean;
 }>;
 
 export async function updateNotificationPrefs(

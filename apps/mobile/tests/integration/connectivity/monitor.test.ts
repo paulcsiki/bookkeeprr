@@ -7,11 +7,14 @@ const { __emitNetInfo } = require('@react-native-community/netinfo') as {
   __emitNetInfo: (s: { isConnected?: boolean; isInternetReachable?: boolean }) => void;
 };
 import {
+  REPROBE_DELAYS_MS,
   startConnectivityMonitor,
   stopConnectivityMonitor,
 } from '@/state/connectivityMonitor';
-import { useConnectivity } from '@/state/connectivityStore';
+import { requestServerRecheck, useConnectivity } from '@/state/connectivityStore';
 import { useToasts } from '@/state/toastStore';
+import { resetSessionState } from '@/state/sessionReset';
+import { QueryClient } from '@tanstack/react-query';
 
 // Harness notes (this repo's RNTL 14 + React 19 setup):
 //  - Fake timers are scoped per test in try/finally so a leftover debounce
@@ -258,4 +261,175 @@ it('no serverUrl → ping is skipped (no fetch)', async () => {
   } finally {
     jest.useRealTimers();
   }
+});
+
+describe('recovery while the device stays online', () => {
+  const healthCalls = () =>
+    (fetch as unknown as jest.Mock).mock.calls.filter((c) =>
+      String(c[0]).endsWith('/api/health'),
+    ).length;
+
+  it('server marked unreachable: re-probes on a backoff (ignoring the throttle) and comes back online', async () => {
+    jest.useFakeTimers();
+    try {
+      // Ping time = now, so the 75 s throttle alone would block any ping.
+      useConnectivity.setState({ lastPingAt: 1_000_000 });
+      (fetch as unknown as jest.Mock).mockRejectedValue(new TypeError('Network request failed'));
+      startConnectivityMonitor({ now: () => 1_000_000, getServerUrl: () => SERVER });
+      await act(async () => {
+        useConnectivity.getState().noteServerReachable(false);
+      });
+      expect(healthCalls()).toBe(0);
+      // First re-probe after 5 s: still down.
+      await act(async () => {
+        jest.advanceTimersByTime(REPROBE_DELAYS_MS[0]);
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(healthCalls()).toBe(1);
+      expect(useConnectivity.getState().serverReachable).toBe(false);
+      // Server back: the next (15 s) re-probe flips it online.
+      (fetch as unknown as jest.Mock).mockResolvedValue(new Response(null, { status: 200 }));
+      await act(async () => {
+        jest.advanceTimersByTime(REPROBE_DELAYS_MS[1]);
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(healthCalls()).toBe(2);
+      expect(useConnectivity.getState().serverReachable).toBe(true);
+      // Recovered: no more re-probes are scheduled.
+      await act(async () => {
+        jest.advanceTimersByTime(120_000);
+      });
+      expect(healthCalls()).toBe(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('device offline: no re-probe runs (NetInfo brings it back)', async () => {
+    jest.useFakeTimers();
+    try {
+      startConnectivityMonitor({ now: () => 1_000_000, getServerUrl: () => SERVER });
+      await act(async () => {
+        useConnectivity.setState({ deviceOnline: false, serverReachable: false });
+      });
+      const before = healthCalls();
+      await act(async () => {
+        jest.advanceTimersByTime(120_000);
+      });
+      expect(healthCalls()).toBe(before);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('requestServerRecheck pings at once, ignoring the throttle', async () => {
+    useConnectivity.setState({ lastPingAt: 1_000_000, serverReachable: false });
+    startConnectivityMonitor({ now: () => 1_000_000, getServerUrl: () => SERVER });
+    const before = healthCalls();
+    await act(async () => {
+      requestServerRecheck();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(healthCalls()).toBe(before + 1);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(useConnectivity.getState().serverReachable).toBe(true);
+  });
+});
+
+describe('session change and background (MP2-1, MP2-2)', () => {
+  const healthCalls = () =>
+    (fetch as unknown as jest.Mock).mock.calls.filter((c) =>
+      String(c[0]).endsWith('/api/health'),
+    ).length;
+
+  it('sign-in after a stuck session: reachability resets and the new server is probed at once', async () => {
+    jest.useFakeTimers();
+    try {
+      let serverUrl: string | null = SERVER;
+      useConnectivity.setState({ lastPingAt: 1_000_000 });
+      startConnectivityMonitor({ now: () => 1_000_000, getServerUrl: () => serverUrl });
+      await act(async () => {
+        useConnectivity.getState().noteServerReachable(false);
+      });
+      // Sign out: no server, and the old session's "unreachable" is gone.
+      serverUrl = null;
+      await act(async () => {
+        resetSessionState(new QueryClient());
+        await Promise.resolve();
+      });
+      expect(useConnectivity.getState().serverReachable).toBeNull();
+      // Signed out: nothing to probe, and nothing loops.
+      await act(async () => {
+        jest.advanceTimersByTime(600_000);
+      });
+      expect(healthCalls()).toBe(0);
+      // Sign in to another server: probed at once, not after the 60 s backoff.
+      serverUrl = 'https://other.test';
+      await act(async () => {
+        resetSessionState(new QueryClient());
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const calls = (fetch as unknown as jest.Mock).mock.calls.map((c) => String(c[0]));
+      expect(calls).toContain('https://other.test/api/health');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('no server URL while stuck: the re-probe stops instead of looping', async () => {
+    jest.useFakeTimers();
+    try {
+      const getServerUrl = jest.fn(() => null);
+      startConnectivityMonitor({ now: () => 1_000_000, getServerUrl });
+      await act(async () => {
+        useConnectivity.getState().noteServerReachable(false);
+      });
+      for (let i = 0; i < 6; i++) {
+        await act(async () => {
+          jest.advanceTimersByTime(60_000);
+        });
+        await act(async () => {
+          await Promise.resolve();
+        });
+      }
+      expect(getServerUrl.mock.calls.length).toBeLessThanOrEqual(1);
+      expect(useConnectivity.getState().serverReachable).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('backgrounded: the re-probe pauses; foregrounding probes at once', async () => {
+    jest.useFakeTimers();
+    try {
+      (fetch as unknown as jest.Mock).mockRejectedValue(new TypeError('Network request failed'));
+      useConnectivity.setState({ lastPingAt: 1_000_000 });
+      startConnectivityMonitor({ now: () => 1_000_000, getServerUrl: () => SERVER });
+      await act(async () => {
+        useConnectivity.getState().noteServerReachable(false);
+      });
+      await act(async () => {
+        appStateCb?.('background');
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(600_000);
+      });
+      expect(healthCalls()).toBe(0);
+      await act(async () => {
+        appStateCb?.('active');
+        await Promise.resolve();
+      });
+      expect(healthCalls()).toBe(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

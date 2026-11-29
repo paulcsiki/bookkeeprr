@@ -1,0 +1,68 @@
+appId: com.bookkeeprr.app
+# Tablet audiobook mini player on a REAL tablet-size device (harness --tablet)
+# against the seeded real server: it floats over the Library pages and is hidden
+# in the Reader (series 6 is the audiobook, series 2 the comic). Split from
+# nav-state-real to stay inside the harness's per-flow watchdog.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+
+# --- the mini player is hidden in the Reader ---
+- tapOn: { id: 'tab-library' }
+- scrollUntilVisible:
+    element: { id: 'grid-card-6' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-6' }
+- extendedWaitUntil:
+    visible: { id: 'screen-series-overview' }
+    timeout: 15000
+- tapOn: { id: 'btn-primary-action' }
+- extendedWaitUntil:
+    visible: { id: 'reader-audio-chapters' }
+    timeout: 20000
+- tapOn: { id: 'reader-back' }
+- extendedWaitUntil:
+    visible: { id: 'mini-player' }
+    timeout: 10000
+- takeScreenshot: nav-state-mini-player
+# The mini player stays over the Library pages ...
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil:
+    visible: { id: 'screen-library-grid' }
+    timeout: 15000
+- assertVisible: { id: 'mini-player' }
+# Tapping the active tab again scrolls the grid back to the top.
+- tapOn: { id: 'tab-library' }
+# ... and gives way to a Reader opened on top of it.
+- scrollUntilVisible:
+    element: { id: 'grid-card-2' }
+    visibilityPercentage: 50
+    timeout: 20000
+- tapOn: { id: 'grid-card-2' }
+- extendedWaitUntil:
+    visible: { id: 'screen-series-overview' }
+    timeout: 15000
+- tapOn: { id: 'btn-volumes' }
+- scrollUntilVisible:
+    element: { id: 'vol-2' }
+    timeout: 10000
+    centerElement: true
+- tapOn: { id: 'vol-2' }
+- extendedWaitUntil:
+    visible: { id: 'ctx-read|volume-action-read' }
+    timeout: 10000
+- tapOn: { id: 'ctx-read|volume-action-read' }
+- extendedWaitUntil:
+    visible: { id: 'reader-comics' }
+    timeout: 20000
+- assertNotVisible: { id: 'mini-player' }
+- takeScreenshot: nav-state-reader-no-mini

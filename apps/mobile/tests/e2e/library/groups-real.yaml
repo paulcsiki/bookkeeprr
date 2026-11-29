@@ -9,7 +9,8 @@ appId: com.bookkeeprr.app
 #   1. apps/web running with BOOKKEEPRR_E2E_LOGIN_BYPASS=1, the seeded user
 #      (apps/web/scripts/e2e-seed-user.ts), and the seeded readables + group
 #      (apps/web/scripts/e2e-seed-readables.ts) — on a fresh e2e DB:
-#      'Seed Group' = group 1, its member 'Seed Grouped' = series 3.
+#      'Seed Group' = group 1, its member 'Seed Grouped' = series 3, which
+#      seedBookSeries also links into book series 1.
 #   2. The server reachable from the device at $BOOKKEEPRR_E2E_SERVER_URL.
 #   3. Metro bundling with EXPO_PUBLIC_MOBILE_E2E=1 + _REAL_SERVER=1 +
 #      _AUTOAUTH=1 (same bundle as connected-real-server.yaml).
@@ -33,12 +34,14 @@ env:
 - tapOn: { id: 'group-row-1' }
 - assertVisible: { id: 'group-back-chip' }
 
-# The member series ('Seed Grouped' → series 3 on a fresh e2e DB) is inside.
+# The member series ('Seed Grouped' = series 3 on a fresh e2e DB) is inside.
+# It is also a member of the seeded 'Seed Book Series', so the group view
+# collapses it into book-series-row-1 rather than a grid card (the seed's
+# book series links series 1 and 3).
 - extendedWaitUntil:
-    visible: { id: 'grid-card-3' }
+    visible: { id: 'book-series-row-1' }
     timeout: 15000
 
-# Back to the root: the group row is visible again.
 - tapOn: { id: 'group-back-chip' }
 - extendedWaitUntil:
     visible: { id: 'group-row-1' }

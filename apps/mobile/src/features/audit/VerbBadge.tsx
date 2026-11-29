@@ -1,26 +1,14 @@
-import { View, Text } from 'react-native';
-import { useTokens } from '@/theme/ThemeProvider';
-import { text } from '@/theme/typography';
+import { Badge, type BadgeTone } from '@/components/kit';
 import type { AuditVerb } from '@/api/schemas';
 
-interface Props {
-  verb: AuditVerb;
-}
+const TONE: Record<AuditVerb, BadgeTone> = {
+  create: 'ok',
+  update: 'info',
+  delete: 'err',
+  login: 'primary',
+};
 
-export function VerbBadge({ verb }: Props) {
-  const t = useTokens();
-  const color =
-    verb === 'create' ? t.ok : verb === 'update' ? t.info : verb === 'delete' ? t.err : t.primary;
-  return (
-    <View
-      style={{
-        paddingHorizontal: 6,
-        paddingVertical: 2,
-        borderRadius: 4,
-        backgroundColor: t.surfaceMuted,
-      }}
-    >
-      <Text style={[text.monoSm, { color }]}>{verb.toUpperCase()}</Text>
-    </View>
-  );
+/** The event's verb as a solid badge: create ok, update info, delete err, sign-in primary. */
+export function VerbBadge({ verb }: { verb: AuditVerb }) {
+  return <Badge tone={TONE[verb]}>{verb.toUpperCase()}</Badge>;
 }

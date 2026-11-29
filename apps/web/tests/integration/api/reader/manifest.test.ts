@@ -5,6 +5,10 @@ import { upsertProgress } from '@/server/db/reading-progress';
 import { buildReadableKey } from '@bookkeeprr/types';
 import { buildManifest } from '@/server/reader/manifest';
 import { seedReaderFixtures, type ReaderFixtures } from './fixtures-helper';
+import { copyFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { insertVolume } from '@/server/db/volumes';
+import { insertLibraryFile, getLibraryFile } from '@/server/db/library-files';
 
 let h: SeedHandle;
 let fx: ReaderFixtures;
@@ -31,6 +35,57 @@ afterEach(() => {
 });
 
 describe('buildManifest', () => {
+  it('carries upNext: the next owned volume of the series', async () => {
+    const first = await getLibraryFile(fx.cbzFileId);
+    const vol2 = await insertVolume({ seriesId: fx.comicsSeriesId, number: 2, title: null });
+    const p2 = join(fx.mediaRoot, 'comics', 'Test Comic', 'Test Comic - v02.cbz');
+    copyFileSync(first!.path, p2);
+    const file2 = await insertLibraryFile({
+      seriesId: fx.comicsSeriesId,
+      volumeId: vol2,
+      path: p2,
+      sizeBytes: 600,
+    });
+
+    const m = await buildManifest({ fileId: fx.cbzFileId }, userId);
+    if ('error' in m) throw new Error('unexpected error: ' + m.error);
+    expect(m.upNext).toEqual({
+      volumeId: vol2,
+      title: 'Vol. 2',
+      reader: 'comics',
+      fileId: file2,
+      coverUrl: 'https://example.com/comic.jpg',
+    });
+
+    // The last volume has nothing after it.
+    const last = await buildManifest({ fileId: file2 }, userId);
+    if ('error' in last) throw new Error('unexpected error: ' + last.error);
+    expect(last.upNext).toBeUndefined();
+  });
+
+  it("upNext carries the next volume's own cover, routed through /api/img", async () => {
+    const first = await getLibraryFile(fx.cbzFileId);
+    const cover = 'https://uploads.mangadex.org/covers/abc/v2.jpg';
+    const vol2 = await insertVolume({
+      seriesId: fx.comicsSeriesId,
+      number: 2,
+      title: null,
+      metadataJson: JSON.stringify({ coverUrl: cover }),
+    });
+    const p2 = join(fx.mediaRoot, 'comics', 'Test Comic', 'Test Comic - v02.cbz');
+    copyFileSync(first!.path, p2);
+    await insertLibraryFile({
+      seriesId: fx.comicsSeriesId,
+      volumeId: vol2,
+      path: p2,
+      sizeBytes: 600,
+    });
+
+    const m = await buildManifest({ fileId: fx.cbzFileId }, userId);
+    if ('error' in m) throw new Error('unexpected error: ' + m.error);
+    expect(m.upNext?.coverUrl).toBe(`/api/img?u=${encodeURIComponent(cover)}`);
+  });
+
   it('builds a comics manifest from a cbz file', async () => {
     const m = await buildManifest({ fileId: fx.cbzFileId }, userId);
     if ('error' in m) throw new Error('unexpected error: ' + m.error);

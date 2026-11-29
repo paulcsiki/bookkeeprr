@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, ne, not } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, isNull, ne, not, sql } from 'drizzle-orm';
 import { getDb } from './client';
 import { readingProgress, series, volumes, type ReadingProgressRow } from './schema';
 import { withWriteLock } from './write-lock';
@@ -29,6 +29,16 @@ export type UpsertProgressInput = {
   deviceId?: string | null;
   /** Human-readable device label, e.g. "Chrome on macOS". Nullable. */
   deviceName?: string | null;
+  /**
+   * When a replayed write was made (already clamped to now by the caller).
+   * A replay made before the stored row's last save is skipped
+   * (`written: false`), so it never overwrites newer progress. Only used for
+   * that check: `updatedAt` always records server time. Omitted = live write,
+   * always applied.
+   */
+  clientUpdatedAt?: Date;
+  /** Writing the "up next" placeholder (queue-next.ts) rather than real reading. */
+  upNextPlaceholder?: boolean;
 };
 
 export type ContinueReadingRow = ReadingProgressRow & {
@@ -38,14 +48,40 @@ export type ContinueReadingRow = ReadingProgressRow & {
   volumeTitle: string | null;
 };
 
-export async function upsertProgress(input: UpsertProgressInput): Promise<void> {
-  await withWriteLock(async () => {
+export async function upsertProgress(input: UpsertProgressInput): Promise<{ written: boolean }> {
+  return withWriteLock(async () => {
+    if (input.clientUpdatedAt !== undefined) {
+      const [latest] = await getDb()
+        .select({
+          updatedAt: readingProgress.updatedAt,
+          upNextPlaceholder: readingProgress.upNextPlaceholder,
+        })
+        .from(readingProgress)
+        .where(
+          and(
+            eq(readingProgress.userId, input.userId),
+            eq(readingProgress.readableKey, input.readableKey),
+          ),
+        )
+        .orderBy(desc(readingProgress.updatedAt))
+        .limit(1);
+      // The untouched up-next placeholder holds no reading: never stale against it.
+      if (
+        latest &&
+        !latest.upNextPlaceholder &&
+        latest.updatedAt.getTime() > input.clientUpdatedAt.getTime()
+      ) {
+        return { written: false };
+      }
+    }
     const finished = input.position >= 0.999;
     const locatorJson = JSON.stringify(input.locator ?? null);
     const volumeId = input.volumeId ?? null;
     const libraryFileId = input.libraryFileId ?? null;
     const deviceId = input.deviceId ?? null;
     const deviceName = input.deviceName ?? null;
+    // Server time, never the client's stamp: a skewed phone clock then only
+    // affects whether its offline replays apply, never live reading.
     const now = new Date();
 
     const values = {
@@ -60,6 +96,7 @@ export async function upsertProgress(input: UpsertProgressInput): Promise<void> 
       finished,
       deviceId,
       deviceName,
+      upNextPlaceholder: input.upNextPlaceholder === true,
       createdAt: now,
       updatedAt: now,
     };
@@ -76,11 +113,23 @@ export async function upsertProgress(input: UpsertProgressInput): Promise<void> 
       // card: "resume — last read on <device>").
       deviceId,
       deviceName,
+      upNextPlaceholder: input.upNextPlaceholder === true,
       updatedAt: now,
     };
 
     // One shared row per (user, readable): every device writes the same row,
     // last-write-wins. Targets the (userId, readableKey) unique index.
+    if (input.upNextPlaceholder === true) {
+      // The up-next placeholder only ever fills an empty slot: insert-or-
+      // nothing in one statement, so it can never clobber a real row that
+      // appeared after queue-next checked.
+      const inserted = await getDb()
+        .insert(readingProgress)
+        .values(values)
+        .onConflictDoNothing({ target: [readingProgress.userId, readingProgress.readableKey] })
+        .returning({ id: readingProgress.id });
+      return { written: inserted.length > 0 };
+    }
     await getDb()
       .insert(readingProgress)
       .values(values)
@@ -88,6 +137,7 @@ export async function upsertProgress(input: UpsertProgressInput): Promise<void> 
         target: [readingProgress.userId, readingProgress.readableKey],
         set: updateSet,
       });
+    return { written: true };
   });
 }
 
@@ -116,7 +166,30 @@ export async function getProgress(
 export async function listContinueReading(
   userId: number,
   limit: number,
+  opts: { inProgressOnly?: boolean } = {},
 ): Promise<ContinueReadingRow[]> {
+  // inProgressOnly pushes the "still being read" test into SQL, at the
+  // readable level so it matches the cross-device collapse below: a readable
+  // qualifies when no device finished it and its furthest position is in
+  // (0, 0.999). The row fetch is then bounded to limit * 4 (a readable can
+  // have one row per device) instead of scanning the user's whole history.
+  const where = opts.inProgressOnly
+    ? and(
+        eq(readingProgress.userId, userId),
+        inArray(
+          readingProgress.readableKey,
+          getDb()
+            .select({ key: readingProgress.readableKey })
+            .from(readingProgress)
+            .where(eq(readingProgress.userId, userId))
+            .groupBy(readingProgress.readableKey)
+            .having(
+              sql`max(${readingProgress.finished}) = 0 and max(${readingProgress.position}) > 0 and max(${readingProgress.position}) < 0.999`,
+            ),
+        ),
+      )
+    : eq(readingProgress.userId, userId);
+
   // Progress is tracked per device (deviceId-keyed rows, for cross-device
   // handoff), so a single readable can have several rows. Fetch them all
   // (newest first) and COLLAPSE to one entry per readableKey — otherwise a book
@@ -137,8 +210,9 @@ export async function listContinueReading(
     .from(readingProgress)
     .leftJoin(series, eq(readingProgress.seriesId, series.id))
     .leftJoin(volumes, eq(readingProgress.volumeId, volumes.id))
-    .where(eq(readingProgress.userId, userId))
-    .orderBy(desc(readingProgress.updatedAt));
+    .where(where)
+    .orderBy(desc(readingProgress.updatedAt))
+    .limit(opts.inProgressOnly ? limit * 4 : -1);
 
   type Row = (typeof rows)[number];
   const byKey = new Map<string, { base: Row; position: number; finished: boolean }>();
@@ -343,8 +417,21 @@ export async function deleteProgress(userId: number, readableKey: string): Promi
   await withWriteLock(() =>
     getDb()
       .delete(readingProgress)
-      .where(
-        and(eq(readingProgress.userId, userId), eq(readingProgress.readableKey, readableKey)),
-      ),
+      .where(and(eq(readingProgress.userId, userId), eq(readingProgress.readableKey, readableKey))),
   );
+}
+
+/** Count this user's books marked finished whose progress row was updated at or after `since`. */
+export async function countFinishedSince(userId: number, since: Date): Promise<number> {
+  const [row] = await getDb()
+    .select({ n: count() })
+    .from(readingProgress)
+    .where(
+      and(
+        eq(readingProgress.userId, userId),
+        eq(readingProgress.finished, true),
+        gte(readingProgress.updatedAt, since),
+      ),
+    );
+  return row?.n ?? 0;
 }

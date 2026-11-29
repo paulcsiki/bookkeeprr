@@ -47,14 +47,36 @@ const CONFIG = {
     notifyOnIntegrations: true,
     showChangelogOnFirstLaunch: true,
   },
-  deploymentMode: 'auto',
-  buildInfo: { version: '1.2.3', commit: 'abc', builtAt: 't', runtime: 'node' },
+  deploymentMode: 'docker',
+  buildInfo: {
+    version: '1.2.3',
+    commit: 'abc',
+    builtAt: 't',
+    channel: 'stable',
+    runtime: 'node',
+    uptime: 60,
+  },
+  state: {
+    latestVersion: null,
+    latestReleaseUrl: null,
+    latestReleaseBody: null,
+    latestPublishedAt: null,
+    fetchedAt: null,
+    fetchError: null,
+  },
   updateAvailable: false,
 };
 
 const INDEXERS = {
   indexers: [
-    { id: 1, name: 'Nyaa', kind: 'torznab', baseUrl: 'https://nyaa', enabled: true, lastRssAt: null },
+    {
+      id: 1,
+      name: 'Nyaa',
+      kind: 'torznab',
+      baseUrl: 'https://nyaa',
+      enabled: true,
+      lastRssAt: null,
+    },
   ],
 };
 
@@ -73,7 +95,7 @@ beforeEach(() => {
 describe('Updates', () => {
   it('offline + no data: shows the offline state, not the Loading… spinner', async () => {
     setOffline();
-    render(
+    await render(
       <ThemeProvider>
         <Updates />
       </ThemeProvider>,
@@ -85,7 +107,7 @@ describe('Updates', () => {
   it('offline + cached data: form renders but Check is disabled and gated', async () => {
     setOffline();
     mockUpdatesQ.mockReturnValue({ data: CONFIG, isLoading: false, isError: false });
-    render(
+    await render(
       <ThemeProvider>
         <Updates />
       </ThemeProvider>,
@@ -97,19 +119,19 @@ describe('Updates', () => {
     // Disabled (the button is greyed) AND gated (the handler no-ops): a disabled
     // Pressable swallows the press, so the mutation never fires either way.
     expect(check.props.accessibilityState?.disabled).toBe(true);
-    fireEvent.press(check);
+    await fireEvent.press(check);
     expect(mockCheckMutate).not.toHaveBeenCalled();
   });
 
   it('online + data: Check fires the mutation (no regression)', async () => {
     mockUpdatesQ.mockReturnValue({ data: CONFIG, isLoading: false, isError: false });
-    render(
+    await render(
       <ThemeProvider>
         <Updates />
       </ThemeProvider>,
     );
     await waitFor(() => expect(screen.getByTestId('updates-check-now')).toBeTruthy());
-    fireEvent.press(screen.getByTestId('updates-check-now'));
+    await fireEvent.press(screen.getByTestId('updates-check-now'));
     expect(mockCheckMutate).toHaveBeenCalledTimes(1);
   });
 });
@@ -117,7 +139,7 @@ describe('Updates', () => {
 describe('Indexers', () => {
   it('offline + no data: shows the offline state, not the Loading… spinner', async () => {
     setOffline();
-    render(
+    await render(
       <ThemeProvider>
         <Indexers />
       </ThemeProvider>,
@@ -129,27 +151,27 @@ describe('Indexers', () => {
   it('offline + cached data: rows render but the enable toggle is gated', async () => {
     setOffline();
     mockIndexersQ.mockReturnValue({ data: INDEXERS, isLoading: false, isError: false });
-    render(
+    await render(
       <ThemeProvider>
         <Indexers />
       </ThemeProvider>,
     );
     await waitFor(() => expect(screen.getByTestId('indexer-enabled-1')).toBeTruthy());
     expect(screen.queryByTestId('settings-offline-state')).toBeNull();
-    fireEvent(screen.getByTestId('indexer-enabled-1'), 'press');
+    expect(screen.getByTestId('indexer-enabled-1').props.accessibilityState.disabled).toBe(true);
+    await fireEvent(screen.getByTestId('indexer-enabled-1'), 'press');
     expect(mockIndexerUpdateMutate).not.toHaveBeenCalled();
-    expect(useToasts.getState().toasts.at(-1)?.message).toBe('Unavailable offline');
   });
 
   it('online + data: toggling an indexer fires the mutation (no regression)', async () => {
     mockIndexersQ.mockReturnValue({ data: INDEXERS, isLoading: false, isError: false });
-    render(
+    await render(
       <ThemeProvider>
         <Indexers />
       </ThemeProvider>,
     );
     await waitFor(() => expect(screen.getByTestId('indexer-enabled-1')).toBeTruthy());
-    fireEvent(screen.getByTestId('indexer-enabled-1'), 'press');
+    await fireEvent(screen.getByTestId('indexer-enabled-1'), 'press');
     expect(mockIndexerUpdateMutate).toHaveBeenCalledTimes(1);
   });
 });

@@ -16,8 +16,22 @@ export function useAddSeries() {
       const client = createApiClient(state.creds, { onAuthFail: () => signOut() });
       return client.post('/api/series', body);
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['library'] });
+    onSuccess: (_res, body) => {
+      // An add that joined a collection changes that collection's page too.
+      if (body.bookSeriesId != null) void qc.invalidateQueries({ queryKey: ['book-series'] });
+      // The library gained a series; Discover tiles and search hits carry
+      // `inLib`, the groups tree counts series, the dashboard totals change.
+      for (const key of [
+        'library',
+        'library-groups',
+        'discover-browse',
+        'discover-category',
+        'discover-search',
+        'dashboard',
+        'calendar',
+      ]) {
+        void qc.invalidateQueries({ queryKey: [key] });
+      }
     },
   });
 }

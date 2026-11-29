@@ -3,6 +3,7 @@ import { getDb } from './client';
 import { indexers, type IndexerRow } from './schema';
 import { withWriteLock } from './write-lock';
 import { seededIndexerKindsSetting } from './settings/seeded-indexers';
+import { suwayomiSetting, isSuwayomiConfigured } from './settings/suwayomi';
 import type {
   IndexerKind,
   IndexerConfig,
@@ -93,6 +94,8 @@ function safePollInterval(x: unknown): number {
   return x;
 }
 
+const SUWAYOMI_CONTENT_TYPES: ContentType[] = ['manga', 'comic'];
+
 export function parseIndexerConfig(raw: string, kind: IndexerKind): IndexerConfig {
   let parsed: unknown;
   try {
@@ -167,10 +170,23 @@ export function parseIndexerConfig(raw: string, kind: IndexerKind): IndexerConfi
     return cfg;
   }
 
+  if (kind === 'suwayomi') {
+    // Everything but the poll interval is fixed: the row is managed by the
+    // Suwayomi settings and is never searched by query.
+    return {
+      kind: 'suwayomi',
+      queryTemplate: '',
+      contentTypes: SUWAYOMI_CONTENT_TYPES.slice(),
+      categoryByContentType: {},
+      pollIntervalSeconds: safePollInterval(obj.pollIntervalSeconds),
+    };
+  }
+
   if (kind === 'manual') {
     return {
       kind: 'manual',
-      queryTemplate: typeof obj.queryTemplate === 'string' ? obj.queryTemplate : DEFAULT_QUERY_TEMPLATE,
+      queryTemplate:
+        typeof obj.queryTemplate === 'string' ? obj.queryTemplate : DEFAULT_QUERY_TEMPLATE,
       contentTypes: safeContentTypes(obj.contentTypes),
       categoryByContentType: safeCategoriesTorznab(obj.categoryByContentType),
       pollIntervalSeconds: safePollInterval(obj.pollIntervalSeconds),
@@ -238,6 +254,56 @@ async function ensureIndexer(
     if (!row) throw new Error(`ensureIndexer(${kind}): insert returned no row`);
     return row.id;
   });
+}
+
+/**
+ * Sync the singleton "Suwayomi" indexer row with the Suwayomi settings: created
+ * on first call, enabled while Suwayomi is configured (enabled + base URL) and
+ * disabled otherwise. Never deleted (the indexers API refuses). Returns its id.
+ * The row only carries chapter releases for linked series; it is never used for
+ * free-text search (see isSearchExcludedIndexer).
+ */
+export async function ensureSuwayomiIndexer(): Promise<number> {
+  const configured = isSuwayomiConfigured(await suwayomiSetting.get());
+  const id = await ensureIndexer('suwayomi', {
+    name: 'Suwayomi',
+    baseUrl: '',
+    enabled: configured,
+    config: {
+      kind: 'suwayomi',
+      queryTemplate: '',
+      contentTypes: SUWAYOMI_CONTENT_TYPES.slice(),
+      categoryByContentType: {},
+      pollIntervalSeconds: 900,
+    },
+  });
+  await updateIndexer(id, { enabled: configured });
+  return id;
+}
+
+/**
+ * Browser-safe view of an indexer's config: the kind's secret (filelist
+ * `passkey`, torznab `apiKey`, mam `mamId`) masked to "", plus whether one
+ * is stored so forms can say "Saved" only when it is.
+ */
+export function indexerSecretView(
+  raw: string,
+  kind: IndexerKind,
+): { configJson: string; secretStored: boolean } {
+  const cfg = parseIndexerConfig(raw, kind);
+  if (cfg.kind === 'filelist') {
+    return {
+      configJson: JSON.stringify({ ...cfg, passkey: '' }),
+      secretStored: cfg.passkey !== '',
+    };
+  }
+  if (cfg.kind === 'torznab') {
+    return { configJson: JSON.stringify({ ...cfg, apiKey: '' }), secretStored: cfg.apiKey !== '' };
+  }
+  if (cfg.kind === 'mam') {
+    return { configJson: JSON.stringify({ ...cfg, mamId: '' }), secretStored: cfg.mamId !== '' };
+  }
+  return { configJson: JSON.stringify(cfg), secretStored: false };
 }
 
 export async function seedDefaultIndexers(): Promise<{ nyaaId: number; filelistId: number }> {
@@ -325,10 +391,20 @@ export function isManualOnlyIndexer(kind: string): boolean {
   return kind === 'mam';
 }
 
-/** Enabled indexers eligible for background polling/search (excludes manual-only kinds). */
+/**
+ * Kinds that are never searched by query, by anything: the Manual sentinel
+ * (hand-added torrents) and the Suwayomi row (its releases come only from
+ * linked series, never from a free-text search across all series).
+ */
+export function isSearchExcludedIndexer(kind: string): boolean {
+  return kind === 'manual' || kind === 'suwayomi';
+}
+
+/** Enabled indexers eligible for background polling/search (excludes manual-only
+ *  and never-searched kinds). */
 export async function listAutomatedIndexers(): Promise<IndexerRow[]> {
   const rows = await listEnabledIndexers();
-  return rows.filter((r) => !isManualOnlyIndexer(r.kind));
+  return rows.filter((r) => !isManualOnlyIndexer(r.kind) && !isSearchExcludedIndexer(r.kind));
 }
 
 export async function listIndexers(): Promise<IndexerRow[]> {

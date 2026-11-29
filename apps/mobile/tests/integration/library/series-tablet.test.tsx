@@ -1,5 +1,7 @@
-import { render, screen, waitFor, fireEvent } from '@testing-library/react-native';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { StyleSheet } from 'react-native';
+import { TabBarInsetProvider } from '@/components/kit';
 import SeriesOverview from '@/screens/library/SeriesOverview';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 import { AuthProvider } from '@/auth/AuthContext';
@@ -26,6 +28,7 @@ jest.mock('@react-navigation/native', () => {
   const actual = jest.requireActual('@react-navigation/native');
   return {
     ...actual,
+    useIsFocused: () => true,
     useNavigation: () => ({ navigate: jest.fn(), goBack: mockGoBack }),
     useRoute: () => ({ params: { seriesId: '1' } }),
   };
@@ -49,6 +52,26 @@ it('renders split layout on tablet landscape', async () => {
   expect(screen.getByTestId('series-split-right')).toBeTruthy();
 });
 
+it('the identity and sections panes end clear of the audiobook mini player', async () => {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await render(
+    <ThemeProvider>
+      <AuthProvider>
+        <QueryClientProvider client={qc}>
+          <TabBarInsetProvider value={{ overlay: 98 }}>
+            <SeriesOverview />
+          </TabBarInsetProvider>
+        </QueryClientProvider>
+      </AuthProvider>
+    </ThemeProvider>,
+  );
+  await waitFor(() => expect(screen.getByTestId('series-identity-scroll')).toBeTruthy());
+  const pad = (id: string) =>
+    StyleSheet.flatten(screen.getByTestId(id).props.contentContainerStyle).paddingBottom;
+  expect(pad('series-identity-scroll')).toBe(98 + 16);
+  expect(pad('series-scroll')).toBeGreaterThanOrEqual(98 + 16);
+});
+
 it('has a back button in landscape that goes back to the library list', async () => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await render(
@@ -61,13 +84,13 @@ it('has a back button in landscape that goes back to the library list', async ()
     </ThemeProvider>,
   );
   await waitFor(() => expect(screen.getByTestId('series-split')).toBeTruthy());
-  const back = screen.getByTestId('btn-back-series');
+  const back = screen.getByTestId('back-button');
   expect(back).toBeTruthy();
-  fireEvent.press(back);
+  await fireEvent.press(back);
   expect(mockGoBack).toHaveBeenCalledTimes(1);
 });
 
-it('constrains the detail-pane hero with a left-aligned max-width on tablet', async () => {
+it('puts the hero in the left pane and the tabs in the right pane', async () => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await render(
     <ThemeProvider>
@@ -78,14 +101,10 @@ it('constrains the detail-pane hero with a left-aligned max-width on tablet', as
       </AuthProvider>
     </ThemeProvider>,
   );
-  const hero = await screen.findByTestId('series-hero');
-  expect(hero).toBeTruthy();
-  const style = Array.isArray(hero.props.style)
-    ? Object.assign({}, ...hero.props.style)
-    : hero.props.style;
-  // Capped so the poster doesn't balloon to fill the pane; left-aligned.
-  expect(style.maxWidth).toBe(340);
-  expect(style.alignSelf).toBe('flex-start');
+  const left = await screen.findByTestId('series-split-left');
+  expect(within(left).getByTestId('series-hero')).toBeTruthy();
+  const right = screen.getByTestId('series-split-right');
+  expect(within(right).getByTestId('series-tabs')).toBeTruthy();
 });
 
 it('marks read / in-progress volumes in the volume list', async () => {
@@ -99,9 +118,11 @@ it('marks read / in-progress volumes in the volume list', async () => {
       </AuthProvider>
     </ThemeProvider>,
   );
-  // Fixtures mark volume 1 finished and volume 2 in-progress. (The finished
-  // volume is marked in both the volume list and the recent-covers strip, so
-  // there can be more than one "Read" node.) Series 1 is manga → "Read".
-  await waitFor(() => expect(screen.getAllByLabelText('Read').length).toBeGreaterThan(0));
-  expect(screen.getAllByLabelText('In progress').length).toBeGreaterThan(0);
+  // Fixtures mark volume 1 finished and volume 2 in-progress; the Volumes
+  // tab badges them "Read" and "Reading". Series 1 is manga → "Read".
+  await waitFor(() => expect(screen.getByTestId('btn-volumes')).toBeTruthy());
+  await fireEvent.press(screen.getByTestId('btn-volumes'));
+  await waitFor(() => expect(screen.getByTestId('vol-1')).toBeTruthy());
+  expect(within(screen.getByTestId('vol-1')).getByText('Read')).toBeTruthy();
+  expect(within(screen.getByTestId('vol-2')).getByText('Reading')).toBeTruthy();
 });

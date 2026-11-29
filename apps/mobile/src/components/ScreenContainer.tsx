@@ -2,6 +2,7 @@ import { View, type ViewProps } from 'react-native';
 import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
 import { useTokens } from '@/theme/ThemeProvider';
 import { useLayout } from '@/responsive/useLayout';
+import { useTabBarInset } from '@/components/kit/TabBarInset';
 
 interface ScreenContainerProps extends ViewProps {
   /**
@@ -10,7 +11,7 @@ interface ScreenContainerProps extends ViewProps {
    * the bottom tab navigator, whose tab bar already owns the bottom inset —
    * applying it again here left a black dead-gap between the scroll content and
    * the tab bar that clipped the last widget. Screens WITHOUT a tab bar below
-   * them (onboarding, full-screen modals like AddSeries / InteractiveSearch)
+   * them (onboarding, full-screen modals)
    * pass `['top', 'bottom', 'left', 'right']` to restore the bottom inset.
    */
   edges?: readonly Edge[];
@@ -29,9 +30,16 @@ export function ScreenContainer({ style, children, edges, ...rest }: ScreenConta
     (layout.isTablet
       ? (['top', 'bottom', 'left', 'right'] as const)
       : (['top', 'left', 'right'] as const));
+  // iOS phone shell: the floating glass tab bar covers the bottom of the
+  // screen. Screens on this legacy container stop above it (kit `Screen`
+  // scrolls content under the glass instead). Modal screens that inset the
+  // bottom edge themselves are presented over the tab bar and skip this.
+  const shell = useTabBarInset();
+  const paddingBottom =
+    shell && shell.overlay > 0 && !resolvedEdges.includes('bottom') ? shell.overlay : 0;
   return (
     <SafeAreaView edges={resolvedEdges} style={{ flex: 1, backgroundColor: t.bg }}>
-      <View style={[{ flex: 1, paddingHorizontal }, style]} {...rest}>
+      <View style={[{ flex: 1, paddingHorizontal, paddingBottom }, style]} {...rest}>
         {children}
       </View>
     </SafeAreaView>

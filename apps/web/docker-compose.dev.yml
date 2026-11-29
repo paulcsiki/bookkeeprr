@@ -16,8 +16,10 @@ services:
     restart: unless-stopped
 
   # Local qBittorrent that SHARES the /media volume with bookkeeprr, so torrents
-  # qBit saves to /media/downloads/incomplete (the grabber's SAVE_PATH) are
-  # visible to bookkeeprr's importer at the same path.
+  # qBit saves under /media are visible to bookkeeprr's importer at the same
+  # path. bookkeeprr doesn't force a save path on new installs: set qBit's
+  # default save path to /media/downloads/incomplete in its WebUI, or set the
+  # optional Download directory in bookkeeprr to that path.
   #
   # In bookkeeprr → Settings → qBittorrent, use:
   #   host: qbittorrent   port: 8080   useHttps: off

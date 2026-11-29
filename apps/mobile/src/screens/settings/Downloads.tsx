@@ -1,791 +1,1029 @@
-import { useState, useMemo, useEffect, useRef } from 'react';
-import { View, Text, ScrollView, Pressable, ActivityIndicator } from 'react-native';
+// Settings > Downloads: "Downloads on this phone" (MagicPath "Mobile -
+// Downloads on this phone"). Offline copies grouped by series with live
+// progress, pause / resume / retry, removal (iOS swipe + Select, Android
+// long-press selection) with Undo, storage usage, network notices and the
+// download settings.
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { useQueryClient } from '@tanstack/react-query';
-import { CloudOff, ChevronRight, ChevronDown, Trash2, DownloadCloud, AlertTriangle, Clock, Pause } from 'lucide-react-native';
-import { ScreenContainer } from '@/components/ScreenContainer';
-import { Button } from '@/components/Button';
-import { Toggle } from '@/components/Toggle';
-import { SettingsSection } from '@/components/SettingsSection';
-import { Cover } from '@/components/Cover';
-import { Pill } from '@/components/Pill';
-import { StorageMeter } from '@/features/reader/StorageMeter';
-import { DownloadVolumeRow } from '@/features/reader/DownloadRow';
-import { useOfflineDownloads, KEY as OFFLINE_KEY, type OfflineItem } from '@/features/reader/lib/useOfflineDownloads';
-import { useOfflineSettings } from '@/features/reader/lib/offline-settings';
-import { timeLeft } from '@/features/reader/lib/timeLeft';
-import { safeKey } from '@/features/reader/lib/offline-download';
-import { useSeries } from '@/api/hooks/useSeries';
-import { useReaderDownloads, downloadReadable, type DownloadEntry } from '@/state/readerDownloadsStore';
-import { useOnlineGate } from '@/features/system/online';
+import type { NavigationProp } from '@react-navigation/native';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  ArrowDownUp,
+  Check,
+  CircleSlash,
+  CloudOff,
+  Library,
+  MoreHorizontal,
+  MoreVertical,
+  Pause,
+  Trash2,
+  WifiOff,
+} from 'lucide-react-native';
+import {
+  ActionList,
+  BarIconButton,
+  Banner,
+  Button,
+  ContextMenu,
+  DropMenu,
+  Eyebrow,
+  Glass,
+  PushBar,
+  SelectionBar,
+  Sheet,
+  SheetHeader,
+  TabletDialog,
+  toast,
+  useBottomClearance,
+  useDeviceName,
+  useDeviceNoun,
+  useIsTabletDevice,
+  usePopoverAnchor,
+  useKitPlatform,
+  useScrolled,
+  useSheetHandoff,
+  useTabBarInset,
+} from '@/components/kit';
 import { useAuth } from '@/auth/AuthContext';
+import { createApiClient } from '@/api/client';
+import { SeriesDetail } from '@/api/schemas';
+import { useOfflineDownloads, KEY as OFFLINE_KEY } from '@/features/reader/lib/useOfflineDownloads';
+import { useOfflineSettings } from '@/features/reader/lib/offline-settings';
+import { diskSpace } from '@/features/reader/lib/offline-download';
+import { offlineReaderParams } from '@/features/system/offlineContent';
+import { useIsOnline } from '@/features/system/online';
+import { unitLabel, volumeState } from '@/features/series/model';
+import {
+  useReaderDownloads,
+  discardDownload,
+  downloadReadable,
+  pauseAllDownloads,
+  pauseDownload,
+  resumeInterruptedDownloads,
+  retryDownload,
+  type DownloadActionResult,
+} from '@/state/readerDownloadsStore';
+import { settleDownloads } from '@/features/downloads/offlineSupport';
+import { useConnectivity } from '@/state/connectivityStore';
+import { useHideShellTabBar } from '@/state/shellTabBarStore';
+import {
+  buildDownloadGroups,
+  fmtBytes,
+  groupPickState,
+  pickedBytes,
+  pickedLabel,
+  sortGroups,
+  storageSummary,
+  volumeReadableKey,
+  withoutUnits,
+  type DownloadGroup,
+  type DownloadSort,
+  type DownloadUnit,
+} from '@/features/downloads/model';
+import { usePendingRemoval } from '@/features/downloads/usePendingRemoval';
+import { DownloadGroupCard, DownloadSettingsList, StorageCard } from '@/features/downloads/parts';
+import { OtherAccountsDownloads } from '@/features/downloads/OtherAccountsDownloads';
+import { FoldSplit } from '@/responsive/FoldSplit';
+import { useLayout } from '@/responsive/useLayout';
+import { useScrollKeep } from '@/responsive/useScrollKeep';
+import { TabletPushHeader } from '@/components/kit/tablet/TabletPushHeader';
+import { openReaderInLibrary } from '@/navigation/openSeriesInLibrary';
 import { useTokens } from '@/theme/ThemeProvider';
 import { fonts, text } from '@/theme/typography';
-import { withAlpha } from '@/theme/color';
-import type { ContentType } from '@/api/schemas';
-import type { SettingsStackParamList } from '@/navigation/types';
+import type { AppTabsParamList } from '@/navigation/types';
 
-type Sort = 'recent' | 'largest' | 'title';
+type Confirm = null | 'all' | 'picked';
 
-const TRANSPARENT = 'transparent';
+/** Width of the leading column on two-pane tablets. */
+const TABLET_ASIDE = 320;
 
-const TYPE_LABEL: Record<ContentType, string> = {
-  manga: 'Manga', comic: 'Comic', novel: 'Novel', ebook: 'eBook', audio: 'Audio',
-};
-
-/**
- * Content-type-aware noun for the "Download remaining …" button.
- * manga/comic default to "volumes"; novel/ebook → "books"; audio → "audiobooks".
- */
-export function remainingNoun(contentType: ContentType): string {
-  switch (contentType) {
-    case 'manga':
-    case 'comic':
-      return 'volumes';
-    case 'novel':
-    case 'ebook':
-      return 'books';
-    case 'audio':
-      return 'audiobooks';
-  }
-}
-
-/**
- * A single in-flight (queued/downloading/error) download entry lifted out of
- * the zustand store, enriched with its readableKey for stable React keys.
- */
-export interface ActiveDownload {
-  readableKey: string;
-  entry: DownloadEntry;
-}
-
-/**
- * Group active (non-done) downloads from the store by seriesName so they can
- * be displayed alongside completed series groups. Returns only queued,
- * downloading, and error entries — done entries are handled by the disk scan.
- */
-export function groupActiveDownloads(
-  downloads: Record<string, DownloadEntry>,
-): Map<string, ActiveDownload[]> {
-  const groups = new Map<string, ActiveDownload[]>();
-  for (const [key, entry] of Object.entries(downloads)) {
-    if (entry.state === 'done') continue;
-    const groupKey = entry.seriesName ?? entry.title ?? key;
-    const arr = groups.get(groupKey) ?? [];
-    arr.push({ readableKey: key, entry });
-    groups.set(groupKey, arr);
-  }
-  return groups;
-}
-
-function fmtSize(bytes: number): string {
-  if (bytes <= 0) return '—';
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${Math.max(1, Math.round(kb))} KB`;
-  const mb = kb / 1024;
-  if (mb < 1024) return `${mb >= 10 ? Math.round(mb) : mb.toFixed(1)} MB`;
-  const gb = mb / 1024;
-  return `${gb >= 10 ? Math.round(gb) : gb.toFixed(1)} GB`;
-}
-
-export default function Downloads({ now = Date.now }: { now?: () => number } = {}) {
+export default function Downloads() {
   const t = useTokens();
-  const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList>>();
-  const dl = useOfflineDownloads();
-  const { settings, setAutoDownloadNext, setWifiOnly } = useOfflineSettings();
+  const android = useKitPlatform() === 'android';
+  const insets = useSafeAreaInsets();
+  const shell = useTabBarInset();
+  const bottomPad = useBottomClearance(32);
+  const navigation = useNavigation();
   const qc = useQueryClient();
+  const { state: auth, signOut } = useAuth();
+  const creds = auth.status === 'authenticated' ? auth.creds : null;
+  const online = useIsOnline();
+  const onCellular = useConnectivity((s) => s.onCellular);
+  const dl = useOfflineDownloads();
+  const { settings, setWifiOnly, setAutoDownloadNext, setAutoRemoveFinished } =
+    useOfflineSettings();
+  const downloads = useReaderDownloads((s) => s.downloads);
+  const { scrolled, onScroll } = useScrolled(android ? 4 : 40);
 
-  const [sort, setSort] = useState<Sort>('largest');
-  const [selectMode, setSelectMode] = useState(false);
-  const [selected, setSelected] = useState<Record<string, boolean>>({});
-
-  // Live subscription to in-flight downloads (queued/downloading/error).
-  // Selector returns only non-done entries so re-renders are minimal — zustand
-  // calls this on every store change and only schedules a re-render when the
-  // returned value changes structurally (object identity). We re-extract
-  // non-done entries here so the selector is a pure referential check.
-  const storeDownloads = useReaderDownloads((s) => s.downloads);
-
-  // Group active downloads by series for display. Memoized so grouping only
-  // runs when the store snapshot changes.
-  const activeGroups = useMemo(
-    () => groupActiveDownloads(storeDownloads),
-    [storeDownloads],
-  );
-
-  // Track the set of keys that were already 'done' on the previous render so
-  // we only invalidate when a NEW key transitions to done (not on every
-  // progress update that happens while an older entry is already done).
-  const prevDoneRef = useRef<Set<string>>(new Set());
+  const [sort, setSort] = useState<DownloadSort>('recent');
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [menu, setMenu] = useState(false);
+  const [confirm, setConfirm] = useState<Confirm>(null);
+  const [freeBytes, setFreeBytes] = useState<number | null>(null);
+  // Bumped after removing other accounts' downloads, so free space re-reads.
+  const [freeTick, setFreeTick] = useState(0);
+  const layout = useLayout();
+  const tablet = layout.isTablet;
+  const deviceName = useDeviceName();
+  const deviceNoun = useDeviceNoun();
+  // Tablet layouts (and an unfolded foldable) use the full device name; a phone-class
+  // window uses the noun, which still says iPad / tablet on a tablet device.
+  const dev = tablet ? deviceName : deviceNoun;
+  const tabletDevice = useIsTabletDevice();
+  // Fold / unfold swaps the scroll view; the reading position carries over.
+  const scrollKeep = useScrollKeep();
+  // iOS Select on the phone layout (a folded cover screen): the floating remove
+  // bar takes the bottom edge, so the tab bar steps aside.
+  useHideShellTabBar(selecting && !android && !tablet);
+  const cell = tablet && !android ? 'cellular data' : 'mobile data';
+  const more = usePopoverAnchor();
+  // The More menu is a sheet / drop menu on a phone and a popover on a tablet, each
+  // with its own open flag: a class change (fold / unfold) closes both.
+  const closeMore = more.close;
   useEffect(() => {
-    const nowDone = new Set(
-      Object.entries(storeDownloads)
-        .filter(([, e]) => e.state === 'done')
-        .map(([k]) => k),
-    );
-    const hasNewDone = [...nowDone].some((k) => !prevDoneRef.current.has(k));
-    prevDoneRef.current = nowDone;
-    if (hasNewDone) {
-      void qc.invalidateQueries({ queryKey: OFFLINE_KEY });
-    }
-  }, [storeDownloads, qc]);
+    setMenu(false);
+    closeMore();
+  }, [tablet, closeMore]);
+  // The remove confirmation is a modal of its own: on iOS it may only present
+  // once the menu's modal has gone, or UIKit silently drops it.
+  const handoff = useSheetHandoff();
 
-  const sorted = useMemo(() => {
-    const arr = dl.items.slice();
-    if (sort === 'largest') arr.sort((a, b) => b.bytes - a.bytes);
-    else if (sort === 'title') arr.sort((a, b) => a.title.localeCompare(b.title));
-    else arr.sort((a, b) => b.lastReadAt - a.lastReadAt);
-    return arr;
-  }, [dl.items, sort]);
+  const blocked = online && settings.wifiOnly && onCellular;
 
-  const selectedKeys = Object.entries(selected).filter(([, v]) => v).map(([k]) => k);
-  const selectedBytes = sorted.filter((it) => selected[it.readableKey]).reduce((s, it) => s + it.bytes, 0);
-  // Three distinct states so the populated chrome never flashes before the
-  // empty/onboarding view: while the disk scan runs we show a spinner, then
-  // either the empty state or the list + chrome.
-  const loading = dl.isLoading;
-  const hasActive = activeGroups.size > 0;
-  // Empty only when disk has no items AND no active in-flight downloads.
-  const empty = !loading && dl.items.length === 0 && !hasActive;
-  const ready = !loading && (dl.items.length > 0 || hasActive);
+  // Refresh the disk scan when a download finishes, so it moves from the store
+  // row to its on-disk copy.
+  const doneKeys = Object.entries(downloads)
+    .filter(([, e]) => e.state === 'done')
+    .map(([k]) => k)
+    .join('|');
+  useEffect(() => {
+    if (doneKeys) void qc.invalidateQueries({ queryKey: OFFLINE_KEY });
+  }, [doneKeys, qc]);
 
-  const exitSelectMode = (): void => {
-    setSelectMode(false);
-    setSelected({});
-  };
-
-  const SortBtn = ({ id, label }: { id: Sort; label: string }) => {
-    const active = sort === id;
-    return (
-      <Pressable
-        onPress={() => setSort(id)}
-        style={{
-          height: 30,
-          paddingHorizontal: 12,
-          borderRadius: 99,
-          alignItems: 'center',
-          justifyContent: 'center',
-          borderWidth: 1,
-          borderColor: active ? t.primary : t.border,
-          backgroundColor: active ? withAlpha(t.primary, 0.12) : TRANSPARENT,
-        }}
-      >
-        <Text
-          style={{
-            fontFamily: fonts.mono.regular,
-            fontSize: 10.5,
-            letterSpacing: 0.7,
-            textTransform: 'uppercase',
-            color: active ? t.primary : t.textMuted,
-          }}
-        >
-          {label}
-        </Text>
-      </Pressable>
-    );
-  };
-
-  return (
-    <ScreenContainer testID="screen-downloads">
-      <View style={{ paddingHorizontal: 20, paddingTop: 18, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: t.border }}>
-        <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 16 }}>
-          <View style={{ flex: 1 }}>
-            <Text style={{ fontFamily: fonts.mono.regular, fontSize: 10, letterSpacing: 1.6, textTransform: 'uppercase', color: t.textMuted, marginBottom: 6 }}>
-              Offline · this device
-            </Text>
-            <Text style={{ fontFamily: fonts.display.semibold, fontSize: 27, letterSpacing: -0.6, color: t.text }}>
-              Downloads
-            </Text>
-          </View>
-          {ready ? (
-            <Pressable
-              testID="btn-select"
-              onPress={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
-              style={{
-                paddingHorizontal: 14,
-                height: 34,
-                borderRadius: 9,
-                alignItems: 'center',
-                justifyContent: 'center',
-                borderWidth: 1,
-                borderColor: selectMode ? t.primary : t.border,
-                backgroundColor: selectMode ? withAlpha(t.primary, 0.12) : t.surfaceMuted,
-              }}
-            >
-              <Text style={{ fontFamily: fonts.sans.medium, fontSize: 12.5, color: t.text }}>
-                {selectMode ? 'Done' : 'Select'}
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
-        {ready ? <StorageMeter totalBytes={dl.totalBytes} byType={dl.byType} /> : null}
-      </View>
-
-      {ready ? (
-        <View style={{ paddingHorizontal: 20, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Text style={{ fontFamily: fonts.mono.regular, fontSize: 9.5, letterSpacing: 1, textTransform: 'uppercase', color: t.textMuted, flex: 1 }}>
-            {dl.items.length} titles
-          </Text>
-          {!selectMode ? (
-            <>
-              <SortBtn id="recent" label="Recent" />
-              <SortBtn id="largest" label="Largest" />
-              <SortBtn id="title" label="A–Z" />
-            </>
-          ) : null}
-        </View>
-      ) : null}
-
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}>
-        {loading ? (
-          <View testID="downloads-loading" style={{ alignItems: 'center', paddingVertical: 60 }}>
-            <ActivityIndicator color={t.primary} />
-          </View>
-        ) : empty ? (
-          <View style={{ alignItems: 'center', paddingVertical: 60, gap: 14 }}>
-            <View
-              style={{
-                width: 64,
-                height: 64,
-                borderRadius: 18,
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: t.surfaceMuted,
-                borderWidth: 1,
-                borderColor: t.border,
-              }}
-            >
-              <CloudOff size={30} color={t.textMuted} />
-            </View>
-            <Text style={[text.displayMd, { color: t.text, textAlign: 'center' }]}>
-              No downloads on this device
-            </Text>
-            <Text style={[text.bodySm, { color: t.textMuted, textAlign: 'center', maxWidth: 320, lineHeight: 19 }]}>
-              Tap the download icon on any title to keep it here for offline reading. Everything you remove stays in your library in the cloud.
-            </Text>
-            <Button
-              testID="btn-browse-library"
-              label="Browse library"
-              onPress={() => navigation.getParent()?.navigate('Library' as never)}
-            />
-          </View>
-        ) : (
-          <>
-            {/* Active (queued/downloading/error) entries — grouped by series,
-                shown at the top so in-progress work is immediately visible. */}
-            {hasActive && !selectMode ? (
-              <ActiveDownloadsSection groups={activeGroups} />
-            ) : null}
-
-            {sorted.map((it) => (
-              <DownloadSeriesGroup
-                key={it.readableKey}
-                item={it}
-                now={now}
-                selectMode={selectMode}
-                selected={!!selected[it.readableKey]}
-                onToggleSelect={() => setSelected((s) => ({ ...s, [it.readableKey]: !s[it.readableKey] }))}
-                onRemoveAll={() => { void dl.removeMany(it.readableKeys); }}
-                onRemoveVolume={(key) => { void dl.removeMany([key]); }}
-              />
-            ))}
-          </>
-        )}
-
-        {/* Retention notice. */}
-        {ready ? (
-          <Text
-            style={{
-              fontFamily: fonts.mono.regular,
-              fontSize: 9.5,
-              letterSpacing: 0.4,
-              textTransform: 'uppercase',
-              color: t.textMuted,
-              textAlign: 'center',
-              marginTop: 16,
-            }}
-          >
-            Offline content is kept for 30 days
-          </Text>
-        ) : null}
-      </ScrollView>
-
-      {ready && !selectMode ? (
-        <View style={{ paddingHorizontal: 6, paddingTop: 14, borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.surface }}>
-          <SettingsSection label="OFFLINE & DOWNLOADS" description="How chapters download for offline reading.">
-            <View style={{ padding: 14, gap: 14 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontFamily: fonts.sans.medium, fontSize: 13, color: t.text }}>
-                    Auto-download next in series
-                  </Text>
-                  <Text style={[text.bodySm, { color: t.textMuted, marginTop: 2 }]}>
-                    Fetches the next chapter while reading.
-                  </Text>
-                </View>
-                <Toggle on={settings.autoDownloadNext} onChange={setAutoDownloadNext} testID="toggle-auto-next" />
-              </View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontFamily: fonts.sans.medium, fontSize: 13, color: t.text }}>
-                    Download on Wi-Fi only
-                  </Text>
-                  <Text style={[text.bodySm, { color: t.textMuted, marginTop: 2 }]}>
-                    Pauses downloads on cellular.
-                  </Text>
-                </View>
-                <Toggle on={settings.wifiOnly} onChange={setWifiOnly} testID="toggle-wifi-only" />
-              </View>
-            </View>
-          </SettingsSection>
-        </View>
-      ) : null}
-
-      {selectMode ? (
-        <View style={{ paddingHorizontal: 20, paddingVertical: 14, borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 14 }}>
-          <View style={{ flex: 1 }}>
-            <Text style={{ fontFamily: fonts.sans.medium, fontSize: 14, color: t.text }}>
-              {selectedKeys.length ? `${selectedKeys.length} selected` : 'Select titles to remove'}
-            </Text>
-            {selectedKeys.length > 0 ? (
-              <Text style={{ fontFamily: fonts.mono.regular, fontSize: 10.5, color: t.ok, marginTop: 2, letterSpacing: 0.4, textTransform: 'uppercase' }}>
-                Frees {fmtSize(selectedBytes)}
-              </Text>
-            ) : null}
-          </View>
-          <Pressable
-            onPress={() => {
-              const all: Record<string, boolean> = {};
-              sorted.forEach((it) => { all[it.readableKey] = true; });
-              setSelected(all);
-            }}
-            style={{
-              height: 40,
-              paddingHorizontal: 14,
-              borderRadius: 10,
-              alignItems: 'center',
-              justifyContent: 'center',
-              borderWidth: 1,
-              borderColor: t.border,
-              backgroundColor: t.surfaceMuted,
-            }}
-          >
-            <Text style={{ fontFamily: fonts.sans.medium, fontSize: 12.5, color: t.text }}>All</Text>
-          </Pressable>
-          <Pressable
-            testID="btn-bulk-remove"
-            disabled={selectedKeys.length === 0}
-            onPress={async () => {
-              // Expand selected series-groups to every offline volume they hold.
-              const keys = sorted
-                .filter((it) => selected[it.readableKey])
-                .flatMap((it) => it.readableKeys);
-              await dl.removeMany(keys);
-              exitSelectMode();
-            }}
-            style={{
-              height: 40,
-              paddingHorizontal: 18,
-              borderRadius: 10,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: withAlpha(t.err, 0.16),
-              opacity: selectedKeys.length === 0 ? 0.45 : 1,
-            }}
-          >
-            <Text style={{ fontFamily: fonts.sans.medium, fontSize: 13, color: t.err }}>Remove</Text>
-          </Pressable>
-        </View>
-      ) : null}
-    </ScreenContainer>
+  const commit = useCallback(
+    async (units: DownloadUnit[]) => {
+      const disk = units.filter((u) => u.source === 'disk').map((u) => u.key);
+      for (const u of units) if (u.source === 'store') await discardDownload(u.key);
+      if (disk.length) await dl.removeMany(disk);
+      else void qc.invalidateQueries({ queryKey: OFFLINE_KEY });
+    },
+    [dl, qc],
   );
-}
+  const { pending, remove } = usePendingRemoval(commit);
 
-type GroupProps = {
-  item: OfflineItem;
-  now: () => number;
-  selectMode: boolean;
-  selected: boolean;
-  onToggleSelect: () => void;
-  onRemoveAll: () => void;
-  onRemoveVolume: (readableKey: string) => void;
-};
+  const allGroups = useMemo(
+    () => withoutUnits(buildDownloadGroups(dl.items, downloads, blocked), pending),
+    [dl.items, downloads, blocked, pending],
+  );
+  const groups = useMemo(() => sortGroups(allGroups, sort), [allGroups, sort]);
+  const summary = useMemo(() => storageSummary(allGroups), [allGroups]);
+  const allUnits = useMemo(() => allGroups.flatMap((g) => g.units), [allGroups]);
 
-/**
- * One series group in the Downloads manager: a tappable series row (cover, name,
- * volume count, total size, soonest time-left) that expands to its per-volume
- * list with single actions. Per-series "Remove all" + "Download rest of series",
- * the latter online-gated. Each group owns its own `useSeries` query (hook rules
- * forbid calling it inside the parent's `.map`), enabled only when the series id
- * is known + the session is authenticated — so it never fires offline.
- */
-function DownloadSeriesGroup({
-  item, now, selectMode, selected, onToggleSelect, onRemoveAll, onRemoveVolume,
-}: GroupProps) {
-  const t = useTokens();
-  const [open, setOpen] = useState(false);
-  const { online, gate } = useOnlineGate();
-  const { state } = useAuth();
-  const series = useSeries(item.seriesId ?? undefined);
+  useEffect(() => {
+    let live = true;
+    void diskSpace().then((d) => {
+      if (live) setFreeBytes(d?.free ?? null);
+    });
+    return () => {
+      live = false;
+    };
+  }, [summary.usedBytes, freeTick]);
 
-  const groupId = String(item.seriesId ?? item.readableKey);
-  // Series row shows the soonest expiry (item.downloadedAt is already the min).
-  const seriesTimeLeft = timeLeft(item.downloadedAt, now());
+  // Series details (online): finished marks + "Download rest of series".
+  const seriesIds = useMemo(
+    () => [...new Set(allGroups.map((g) => g.seriesId).filter((x): x is number => x != null))],
+    [allGroups],
+  );
+  const seriesQs = useQueries({
+    queries: seriesIds.map((id) => ({
+      queryKey: ['series', id],
+      enabled: creds !== null && online,
+      staleTime: 60_000,
+      queryFn: async () => {
+        const raw = await createApiClient(creds!, { onAuthFail: () => signOut() }).get(
+          `/api/series/${id}`,
+        );
+        return SeriesDetail.parse(raw);
+      },
+    })),
+  });
+  const seriesById = new Map(seriesIds.map((id, i) => [id, seriesQs[i]?.data]));
 
-  // Enqueue every series volume not already offline. Online-gated: offline this
-  // toasts "Unavailable offline" and never runs (series.data is also paused).
-  const downloadRest = gate(() => {
-    if (state.status !== 'authenticated') return;
-    const creds = state.creds;
-    const vols = series.data?.volumesList ?? [];
-    const offlineKeys = new Set(item.readableKeys); // safe-key dirnames
-    for (const v of vols) {
-      if (v.libraryFileId == null) continue;
-      const key = `page:file:${v.libraryFileId}`;
-      if (offlineKeys.has(safeKey(key))) continue; // already on disk
-      void downloadReadable(key, {
-        serverUrl: creds.serverUrl,
-        token: creds.token,
-        ...(v.title ? { title: v.title } : {}),
-        seriesName: item.seriesName,
-        contentType: item.contentType,
-        coverUrl: v.coverUrl ?? null,
-        volumeLabel: `Vol. ${v.number}`,
-      });
+  const seriesFacts = (g: DownloadGroup) => {
+    const s = g.seriesId != null ? seriesById.get(g.seriesId) : undefined;
+    const finished = new Set<string>();
+    const missing: SeriesDetail['volumesList'] = [];
+    if (s) {
+      const have = new Set(g.units.map((u) => u.readableKey));
+      for (const v of s.volumesList) {
+        const key = volumeReadableKey(g.type, v);
+        if (!key) continue;
+        if (v.read === 'finished') finished.add(key);
+        if (!have.has(key) && volumeState(v) === 'owned') missing.push(v);
+      }
     }
+    return { finished, missing, series: s };
+  };
+
+  /* ---------- actions ---------- */
+
+  const exitSelect = () => {
+    setSelecting(false);
+    setPicked(new Set());
+  };
+  const togglePick = (keys: string[]) => {
+    setPicked((prev) => {
+      const n = new Set(prev);
+      const all = keys.every((k) => n.has(k));
+      for (const k of keys) {
+        if (all) n.delete(k);
+        else n.add(k);
+      }
+      // Android: clearing the last pick leaves selection (M3 contextual bar).
+      if (android && n.size === 0) setSelecting(false);
+      return n;
+    });
+  };
+  const onlineCreds = (): typeof creds => {
+    if (!online || !creds) {
+      toast({ message: 'Unavailable offline' });
+      return null;
+    }
+    return creds;
+  };
+  const rootNav = () => navigation.getParent<NavigationProp<AppTabsParamList>>();
+
+  const removeUnits = (units: DownloadUnit[], message: string) => {
+    remove(units, message);
+    exitSelect();
+  };
+
+  const onWifiOnly = (v: boolean) => {
+    void setWifiOnly(v).then(() => {
+      if (!v && creds) void resumeInterruptedDownloads(creds);
+    });
+  };
+
+  const handlersFor = (g: DownloadGroup, facts: ReturnType<typeof seriesFacts>) => ({
+    onToggleOpen: () =>
+      setOpen((prev) => {
+        const n = new Set(prev);
+        if (n.has(g.id)) n.delete(g.id);
+        else n.add(g.id);
+        return n;
+      }),
+    onToggleGroup: () => togglePick(g.units.map((u) => u.key)),
+    onToggleUnit: (u: DownloadUnit) => togglePick([u.key]),
+    onSelect: (keys: string[]) => {
+      setSelecting(true);
+      setPicked(new Set(keys));
+    },
+    onRemoveGroup: () => removeUnits(g.units, `Removed ${g.title} from ${dev}`),
+    onRemoveUnit: (u: DownloadUnit) =>
+      removeUnits([u], `Removed ${g.title} ${u.label} from ${dev}`),
+    onOpen: (u: DownloadUnit) => {
+      const nav = rootNav();
+      if (!nav) return;
+      openReaderInLibrary(nav, {
+        ...offlineReaderParams(u.readableKey),
+        coverUrl: g.coverUrl,
+        title: g.title,
+        contentType: g.type,
+      });
+    },
+    onPause: (u: DownloadUnit) => pauseDownload(u.key),
+    onResume: (u: DownloadUnit) => {
+      const c = onlineCreds();
+      if (c) void retryDownload(u.key, c);
+    },
+    onRetry: (u: DownloadUnit) => {
+      const c = onlineCreds();
+      if (!c) return;
+      toast({ message: 'Retrying' });
+      void retryDownload(u.key, c);
+    },
+    onDownloadRest: () => {
+      const c = onlineCreds();
+      if (!c || facts.missing.length === 0) return;
+      const pending: Promise<DownloadActionResult>[] = [];
+      for (const v of facts.missing) {
+        const key = volumeReadableKey(g.type, v);
+        if (!key) continue;
+        const label = unitLabel(g.type, String(v.number));
+        pending.push(
+          downloadReadable(key, {
+            serverUrl: c.serverUrl,
+            token: c.token,
+            title: `${g.title} ${label}`,
+            seriesName: g.title,
+            contentType: g.type,
+            coverUrl: v.coverUrl ?? facts.series?.coverUrl ?? g.coverUrl,
+            volumeLabel: label,
+            ...(g.seriesId != null ? { seriesId: g.seriesId } : {}),
+          }),
+        );
+      }
+      void settleDownloads(pending);
+      toast({ message: `Downloading ${facts.missing.length} more` });
+    },
   });
 
-  // In select mode the group collapses to a flat selectable row (preserves the
-  // existing bulk-remove flow): the whole row toggles selection, no expand/actions.
-  if (selectMode) {
-    return (
-      <Pressable
-        testID={`download-series-${groupId}`}
-        onPress={onToggleSelect}
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 12,
-          paddingVertical: 12,
-          paddingHorizontal: 4,
-          borderBottomWidth: 1,
-          borderBottomColor: t.border,
-        }}
-      >
-        <View
-          style={{
-            width: 22, height: 22, borderRadius: 11, borderWidth: 1.5,
-            borderColor: selected ? t.primary : t.border,
-            backgroundColor: selected ? t.primary : TRANSPARENT,
-          }}
-        />
-        <View style={{ width: 42, height: 60 }}>
-          <Cover hue={item.hue} uri={item.coverUrl} title={item.seriesName} size="sm" />
-        </View>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text numberOfLines={1} style={{ fontFamily: fonts.sans.medium, fontSize: 14, color: t.text }}>
-            {item.seriesName}
-          </Text>
-          <Text style={{ fontFamily: fonts.mono.regular, fontSize: 10, color: t.textMuted, marginTop: 3 }}>
-            {item.volumeCount > 1 ? `${item.volumeCount} volumes` : fmtSize(item.bytes)}
-          </Text>
-        </View>
-        <Text style={{ fontFamily: fonts.mono.regular, fontSize: 11.5, color: t.text }}>
-          {fmtSize(item.bytes)}
-        </Text>
-      </Pressable>
-    );
-  }
+  const menuItems = {
+    select: {
+      icon: Check,
+      label: 'Select titles',
+      id: 'select',
+      onPress: () => setSelecting(true),
+    },
+    pause: {
+      icon: Pause,
+      label: 'Pause all',
+      id: 'pause-all',
+      onPress: () => {
+        pauseAllDownloads();
+        toast({ message: 'Paused all downloads' });
+      },
+    },
+    removeAll: {
+      icon: Trash2,
+      label: 'Remove all',
+      id: 'remove-all',
+      danger: true,
+      onPress: () => handoff(() => setConfirm('all')),
+    },
+  };
 
-  return (
-    <View style={{ borderBottomWidth: 1, borderBottomColor: t.border }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 4 }}>
-        <Pressable
-          testID={`download-series-${groupId}`}
-          accessibilityRole="button"
-          onPress={() => setOpen((v) => !v)}
-          style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 }}
-        >
-          <View testID={`download-series-expand-${groupId}`} style={{ width: 18, alignItems: 'center' }}>
-            {open ? <ChevronDown size={18} color={t.textMuted} /> : <ChevronRight size={18} color={t.textMuted} />}
-          </View>
-          <View style={{ width: 42, height: 60 }}>
-            <Cover hue={item.hue} uri={item.coverUrl} title={item.seriesName} size="sm" />
-          </View>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-              <Pill kind={item.contentType}>{TYPE_LABEL[item.contentType]}</Pill>
-            </View>
-            <Text numberOfLines={1} style={{ fontFamily: fonts.sans.medium, fontSize: 14, color: t.text }}>
-              {item.seriesName}
-            </Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 3 }}>
-              <Text style={{ fontFamily: fonts.mono.regular, fontSize: 10, color: t.textMuted }}>
-                {item.volumeCount > 1 ? `${item.volumeCount} volumes` : fmtSize(item.bytes)}
-              </Text>
-              <Text testID="download-time-left" style={{ fontFamily: fonts.mono.regular, fontSize: 10, color: t.textMuted }}>
-                {seriesTimeLeft}
-              </Text>
-            </View>
-          </View>
-        </Pressable>
-        <Text style={{ fontFamily: fonts.mono.regular, fontSize: 11.5, color: t.text, fontWeight: '500' }}>
-          {fmtSize(item.bytes)}
-        </Text>
-      </View>
+  const label = pickedLabel(groups, picked);
+  const pickedSize = pickedBytes(groups, picked);
+  const hasContent = groups.length > 0;
+  const loading = dl.isLoading && !hasContent;
 
-      {/* Per-series actions. */}
-      <View style={{ flexDirection: 'row', gap: 8, paddingLeft: 30, paddingBottom: 12, paddingRight: 4 }}>
-        <Pressable
-          testID={`download-remove-series-${groupId}`}
-          onPress={onRemoveAll}
-          style={{
-            height: 32, paddingHorizontal: 12, borderRadius: 9,
-            flexDirection: 'row', alignItems: 'center', gap: 6,
-            borderWidth: 1, borderColor: t.border, backgroundColor: withAlpha(t.err, 0.08),
-          }}
-        >
-          <Trash2 size={13} color={t.err} />
-          <Text style={{ fontFamily: fonts.sans.medium, fontSize: 12, color: t.err }}>
-            {item.volumeCount > 1 ? 'Remove all' : 'Remove'}
-          </Text>
-        </Pressable>
-        {item.volumeCount >= 1 ? (
-          // Online-gated: offline it dims (cue) and pressing toasts "Unavailable
-          // offline" via the gate — it never enqueues. Remove stays usable offline.
-          <Pressable
-            testID={`download-series-download-${groupId}`}
-            onPress={() => downloadRest()}
+  /* ---------- bar ---------- */
+
+  const selectionBar = (
+    <SelectionBar
+      count={picked.size}
+      label={label}
+      onClose={exitSelect}
+      actions={
+        <>
+          <Text
             style={{
-              height: 32, paddingHorizontal: 12, borderRadius: 9,
-              flexDirection: 'row', alignItems: 'center', gap: 6,
-              borderWidth: 1, borderColor: t.border, backgroundColor: withAlpha(t.primary, 0.1),
-              opacity: online ? 1 : 0.4,
-              // Shrink inside the actions row instead of running off-screen.
-              flexShrink: 1, minWidth: 0,
+              marginRight: 4,
+              fontFamily: fonts.mono.regular,
+              fontSize: 12,
+              color: t.textMuted,
             }}
           >
-            <DownloadCloud size={13} color={t.primary} />
-            <Text
-              numberOfLines={1}
-              style={{ fontFamily: fonts.sans.medium, fontSize: 12, color: t.primary, flexShrink: 1 }}
-            >
-              {`Download remaining ${remainingNoun(item.contentType)}`}
-            </Text>
-          </Pressable>
-        ) : null}
-      </View>
+            {fmtBytes(pickedSize)}
+          </Text>
+          <BarIconButton
+            icon={Trash2}
+            label={`Remove selected from ${dev}`}
+            testID="downloads-selection-remove"
+            onPress={() => (picked.size ? setConfirm('picked') : undefined)}
+          />
+        </>
+      }
+    />
+  );
+  const doneButton = (
+    <Pressable
+      testID="downloads-done"
+      accessibilityRole="button"
+      onPress={exitSelect}
+      style={{ height: 44, paddingHorizontal: 12, justifyContent: 'center' }}
+    >
+      <Text style={{ fontFamily: fonts.sans.semibold, fontSize: 16, color: t.primary }}>Done</Text>
+    </Pressable>
+  );
 
-      {/* Expanded per-volume list. */}
-      {open ? (
-        <View style={{ paddingBottom: 8 }}>
-          {item.volumes.map((v, idx) => (
-            <DownloadVolumeRow
-              key={v.readableKey}
-              readableKey={v.readableKey}
-              title={v.title}
-              bytes={v.bytes}
-              broken={v.broken}
-              timeLeftLabel={timeLeft(v.downloadedAt, now())}
-              onRemove={() => onRemoveVolume(v.readableKey)}
-              onRedownload={() => downloadRest()}
-              redownloadDisabled={!online}
-              last={idx === item.volumes.length - 1}
-            />
-          ))}
-        </View>
+  const bar =
+    android && selecting ? (
+      selectionBar
+    ) : tablet ? (
+      <TabletPushHeader
+        title="Downloads"
+        eyebrow={`Offline · ${dev} only`}
+        backLabel="Settings"
+        onBack={() => navigation.goBack()}
+        actions={
+          hasContent ? (
+            selecting ? (
+              doneButton
+            ) : (
+              <View ref={more.ref} collapsable={false}>
+                <BarIconButton
+                  icon={android ? MoreVertical : MoreHorizontal}
+                  label="More actions"
+                  testID="downloads-more"
+                  onPress={more.openFor}
+                />
+              </View>
+            )
+          ) : undefined
+        }
+      />
+    ) : (
+      <PushBar
+        backLabel="Settings"
+        onBack={() => navigation.goBack()}
+        title="Downloads"
+        scrolled={scrolled}
+        actions={
+          hasContent ? (
+            selecting ? (
+              doneButton
+            ) : (
+              <BarIconButton
+                icon={android ? MoreVertical : MoreHorizontal}
+                label="More actions"
+                testID="downloads-more"
+                onPress={() => setMenu(true)}
+              />
+            )
+          ) : undefined
+        }
+      />
+    );
+
+  /* ---------- content pieces (shared by phone and tablet) ---------- */
+
+  const notice = !online ? (
+    <View style={{ marginTop: 16 }}>
+      <Banner tone="warn" icon={CloudOff} title="You're offline." testID="downloads-offline">
+        {`Everything marked "On ${tablet || tabletDevice ? 'this device' : dev}" still opens. Downloads resume when you reconnect.`}
+      </Banner>
+    </View>
+  ) : blocked ? (
+    <CellularNotice
+      cell={cell}
+      waiting={allUnits.filter((u) => u.state === 'waiting-wifi').length}
+      onAllow={() => {
+        onWifiOnly(false);
+        toast({ message: `Downloading over ${cell}` });
+      }}
+    />
+  ) : null;
+
+  const loadingView = (
+    <View testID="downloads-loading" style={{ alignItems: 'center', paddingVertical: 60 }}>
+      <ActivityIndicator color={t.primary} />
+    </View>
+  );
+
+  const emptyView = (
+    <View
+      testID="downloads-empty"
+      style={{
+        alignItems: 'center',
+        paddingHorizontal: 16,
+        paddingTop: 64,
+        ...(tablet ? { maxWidth: 460, alignSelf: 'center' as const } : null),
+      }}
+    >
+      <View
+        style={{
+          width: 64,
+          height: 64,
+          borderRadius: 16,
+          borderWidth: 1,
+          borderColor: t.border,
+          backgroundColor: t.elevated,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <CircleSlash size={28} color={t.textMuted} />
+      </View>
+      <Text style={[text.displayMd, { marginTop: 20, color: t.text, textAlign: 'center' }]}>
+        {`Nothing on ${dev} yet`}
+      </Text>
+      <Text
+        style={{
+          marginTop: 8,
+          fontFamily: fonts.sans.regular,
+          fontSize: 14.5,
+          lineHeight: 22,
+          color: t.textMuted,
+          textAlign: 'center',
+        }}
+      >
+        {`Tap the download button on any title to keep it here for offline reading and listening. Removing a download only frees space on ${dev}; it stays in your library.`}
+      </Text>
+      <View style={{ alignSelf: 'stretch' }}>
+        <OtherAccountsDownloads onRemoved={() => setFreeTick((n) => n + 1)} />
+      </View>
+      <Button
+        testID="btn-browse-library"
+        label="Browse library"
+        icon={Library}
+        size="lg"
+        style={{ marginTop: 24, alignSelf: tablet ? 'center' : 'stretch' }}
+        onPress={() => rootNav()?.navigate('Library', { screen: 'LibraryHome' })}
+      />
+    </View>
+  );
+
+  const storageNode = (
+    <View>
+      <StorageCard summary={summary} freeBytes={freeBytes} device={tablet ? dev : undefined} />
+      <OtherAccountsDownloads onRemoved={() => setFreeTick((n) => n + 1)} />
+    </View>
+  );
+
+  const sortRow = (
+    <View
+      style={{ marginTop: tablet ? 0 : 16, flexDirection: 'row', alignItems: 'center', gap: 8 }}
+    >
+      <Pressable
+        testID="downloads-sort"
+        accessibilityRole="button"
+        accessibilityLabel={`Sort: ${sort === 'recent' ? 'Recently downloaded' : 'Largest first'}`}
+        onPress={() => setSort(sort === 'recent' ? 'largest' : 'recent')}
+        style={{ minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 6 }}
+      >
+        <ArrowDownUp size={14} color={t.textMuted} />
+        <Text style={{ fontFamily: fonts.sans.regular, fontSize: 13.5, color: t.textMuted }}>
+          {sort === 'recent' ? 'Recently downloaded' : 'Largest first'}
+        </Text>
+      </Pressable>
+      <View style={{ flex: 1 }} />
+      {!selecting && !android ? (
+        <Pressable
+          testID="downloads-select"
+          accessibilityRole="button"
+          onPress={() => setSelecting(true)}
+          style={{ minHeight: 40, paddingHorizontal: 8, justifyContent: 'center' }}
+        >
+          <Text style={{ fontFamily: fonts.sans.medium, fontSize: 14, color: t.primary }}>
+            Select
+          </Text>
+        </Pressable>
       ) : null}
     </View>
   );
-}
 
-// ---------------------------------------------------------------------------
-// Active downloads section — queued, downloading, and error entries
-// ---------------------------------------------------------------------------
+  const groupsNode = (
+    <View style={{ gap: 10 }}>
+      {groups.map((g) => {
+        const facts = seriesFacts(g);
+        return (
+          <DownloadGroupCard
+            key={g.id}
+            group={g}
+            open={open.has(g.id)}
+            selecting={selecting}
+            pickState={groupPickState(g, picked)}
+            picked={picked}
+            finished={facts.finished}
+            remaining={facts.missing.length}
+            online={online}
+            tablet={tablet}
+            h={handlersFor(g, facts)}
+          />
+        );
+      })}
+    </View>
+  );
 
-type ActiveRowProps = {
-  readableKey: string;
-  entry: DownloadEntry;
-};
+  const hintCopy = `${
+    android
+      ? 'Long-press a title or a volume to select it. '
+      : tablet
+        ? 'Swipe left on a row to remove it, or use Select. '
+        : 'Swipe left on a row to remove it. '
+  }Removing a download only frees space here; it stays in your library. Downloads are kept for 30 days.`;
 
-/**
- * A single in-flight download row. Shows the volume title + optional series
- * name, a content-type pill, a progress bar when downloading, a "Queued" badge
- * when waiting, or an error state. Subscribes to the store live so progress
- * re-renders on every `setProgress` call without polling.
- */
-function ActiveDownloadRow({ readableKey, entry }: ActiveRowProps) {
-  const t = useTokens();
-  const { state } = useAuth();
-  const ct: ContentType = entry.contentType ?? 'manga';
-  const label = entry.volumeLabel ?? entry.title ?? readableKey;
-  const seriesName = entry.seriesName;
-
-  return (
-    <View
-      testID={`download-inprogress-${readableKey}`}
-      style={{
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-        paddingVertical: 12,
-        paddingHorizontal: 4,
-        borderBottomWidth: 1,
-        borderBottomColor: t.border,
-      }}
-    >
-      {/* Cover placeholder */}
-      <View style={{ width: 42, height: 60 }}>
-        <Cover hue={0} uri={entry.coverUrl ?? null} title={label} size="sm" />
+  const settingsNode = (
+    <>
+      <View style={{ marginTop: tablet ? 0 : 24, marginBottom: 8 }}>
+        <Eyebrow>How downloads work</Eyebrow>
       </View>
+      <DownloadSettingsList
+        wifiOnly={settings.wifiOnly}
+        autoNext={settings.autoDownloadNext}
+        autoRemove={settings.autoRemoveFinished}
+        onWifiOnly={onWifiOnly}
+        onAutoNext={(v) => void setAutoDownloadNext(v)}
+        onAutoRemove={(v) => void setAutoRemoveFinished(v)}
+      />
+      <Text
+        testID="downloads-hint"
+        style={{
+          marginTop: 12,
+          fontFamily: fonts.sans.regular,
+          fontSize: 12.5,
+          lineHeight: 18,
+          color: t.textMuted,
+          textAlign: tablet ? 'left' : 'center',
+        }}
+      >
+        {hintCopy}
+      </Text>
+    </>
+  );
 
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-          <Pill kind={ct}>{TYPE_LABEL[ct]}</Pill>
-          {entry.state === 'queued' ? (
-            <View
-              style={{
-                flexDirection: 'row',
+  /* ---------- content ---------- */
+
+  const selectBar =
+    selecting && !android && hasContent ? (
+      <View
+        testID="downloads-select-bar"
+        pointerEvents="box-none"
+        style={
+          tablet
+            ? {
+                position: 'absolute',
+                left: 0,
+                right: 0,
+                bottom: 24,
                 alignItems: 'center',
-                gap: 4,
-                height: 16,
-                paddingHorizontal: 6,
-                borderRadius: 999,
-                backgroundColor: t.surfaceMuted,
-                borderWidth: 1,
-                borderColor: t.border,
-              }}
-            >
-              <Clock size={9} color={t.textMuted} />
-              <Text style={{ fontFamily: fonts.mono.medium, fontSize: 8.5, letterSpacing: 0.9, color: t.textMuted, textTransform: 'uppercase' }}>
-                Queued
-              </Text>
-            </View>
-          ) : null}
-          {entry.state === 'error' ? (
-            <View
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 4,
-                height: 16,
-                paddingHorizontal: 6,
-                borderRadius: 999,
-                backgroundColor: withAlpha(t.err, 0.12),
-                borderWidth: 1,
-                borderColor: withAlpha(t.err, 0.3),
-              }}
-            >
-              <AlertTriangle size={9} color={t.err} />
-              <Text style={{ fontFamily: fonts.mono.medium, fontSize: 8.5, letterSpacing: 0.9, color: t.err, textTransform: 'uppercase' }}>
-                Failed
-              </Text>
-            </View>
-          ) : null}
-          {entry.state === 'paused' ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, height: 16, paddingHorizontal: 6, borderRadius: 999, backgroundColor: t.surfaceMuted, borderWidth: 1, borderColor: t.border }}>
-              <Pause size={9} color={t.textMuted} />
-              <Text style={{ fontFamily: fonts.mono.medium, fontSize: 8.5, letterSpacing: 0.9, color: t.textMuted, textTransform: 'uppercase' }}>Paused</Text>
-            </View>
-          ) : null}
-        </View>
-
-        {seriesName ? (
-          <Text numberOfLines={1} style={{ fontFamily: fonts.mono.regular, fontSize: 9.5, color: t.textMuted, marginBottom: 2 }}>
-            {seriesName}
-          </Text>
-        ) : null}
-        <Text numberOfLines={1} style={{ fontFamily: fonts.sans.medium, fontSize: 14, color: t.text }}>
-          {label}
-        </Text>
-
-        {entry.state === 'downloading' || entry.state === 'paused' ? (
-          <View style={{ marginTop: 6, gap: 3 }}>
-            {/* Progress track */}
-            <View
-              style={{
-                height: 4,
-                borderRadius: 99,
-                overflow: 'hidden',
-                backgroundColor: t.surfaceMuted,
-                borderWidth: 1,
-                borderColor: t.border,
-              }}
-            >
-              <View
-                style={{
-                  height: 4,
-                  width: `${entry.pct}%`,
-                  borderRadius: 99,
-                  backgroundColor: t.primary,
-                }}
-              />
-            </View>
-            <Text style={{ fontFamily: fonts.mono.regular, fontSize: 9.5, letterSpacing: 0.3, color: t.textMuted }}>
-              {`${Math.round(entry.pct)}%`}
-              {entry.bytes > 0 ? `  ·  ${fmtSize(entry.bytes)}` : ''}
-            </Text>
-          </View>
-        ) : null}
-        {(entry.state === 'paused' || entry.state === 'error') && state.status === 'authenticated' ? (
-          <Pressable
-            testID={`dl-${entry.state === 'paused' ? 'resume' : 'retry'}-${readableKey}`}
-            onPress={() => void downloadReadable(readableKey, {
-              serverUrl: state.creds.serverUrl, token: state.creds.token,
-              ...(entry.title ? { title: entry.title } : {}),
-              ...(entry.seriesName ? { seriesName: entry.seriesName } : {}),
-              ...(entry.contentType ? { contentType: entry.contentType } : {}),
-              coverUrl: entry.coverUrl ?? null,
-              ...(entry.volumeLabel ? { volumeLabel: entry.volumeLabel } : {}),
-            })}
-            style={{ marginTop: 8, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: t.surfaceMuted, borderWidth: 1, borderColor: t.border, alignSelf: 'flex-start' }}
+                paddingHorizontal: 20,
+                zIndex: 30,
+              }
+            : {
+                position: 'absolute',
+                left: 16,
+                right: 16,
+                bottom: (shell && shell.overlay > 0 ? shell.overlay : insets.bottom) + 8,
+                zIndex: 30,
+              }
+        }
+      >
+        <Glass
+          radius={tablet ? 999 : 16}
+          tint={tablet ? t.glassSheet : t.surface}
+          solid={t.surface}
+          style={{
+            width: '100%',
+            maxWidth: tablet ? 560 : undefined,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 12,
+            padding: 8,
+            paddingLeft: tablet ? 20 : 16,
+            ...(tablet
+              ? null
+              : {
+                  borderRadius: 16,
+                  borderWidth: 1,
+                  borderColor: t.border,
+                  shadowColor: t.coverBase,
+                  shadowOpacity: 0.5,
+                  shadowRadius: 24,
+                  shadowOffset: { width: 0, height: 8 },
+                  elevation: 12,
+                }),
+          }}
+        >
+          <Text
+            numberOfLines={1}
+            style={{ flex: 1, fontFamily: fonts.sans.regular, fontSize: 14, color: t.textMuted }}
           >
-            <Text style={{ fontFamily: fonts.sans.medium, fontSize: 12, color: t.primary }}>
-              {entry.state === 'paused' ? 'Resume' : 'Retry'}
+            {picked.size ? (
+              <>
+                <Text style={{ fontFamily: fonts.sans.semibold, color: t.text }}>{label}</Text>
+                {` · ${fmtBytes(pickedSize)}`}
+              </>
+            ) : (
+              'Select titles to remove'
+            )}
+          </Text>
+          <Pressable
+            testID="downloads-select-remove"
+            accessibilityRole="button"
+            accessibilityState={{ disabled: picked.size === 0 }}
+            disabled={picked.size === 0}
+            onPress={() => setConfirm('picked')}
+            style={{
+              height: 40,
+              paddingHorizontal: tablet ? 20 : 16,
+              borderRadius: tablet ? 20 : 12,
+              justifyContent: 'center',
+              backgroundColor: t.err,
+              opacity: picked.size === 0 ? 0.4 : 1,
+            }}
+          >
+            <Text style={{ fontFamily: fonts.sans.semibold, fontSize: 14, color: t.statusFg }}>
+              Remove
             </Text>
           </Pressable>
-        ) : null}
+        </Glass>
       </View>
+    ) : null;
+
+  const phoneBody = (
+    <ScrollView
+      testID="downloads-scroll"
+      ref={scrollKeep.ref}
+      onLayout={scrollKeep.onLayout}
+      onContentSizeChange={scrollKeep.onContentSizeChange}
+      onScroll={(e) => {
+        scrollKeep.onScroll(e);
+        onScroll(e);
+      }}
+      scrollEventThrottle={32}
+      showsVerticalScrollIndicator={false}
+      contentContainerStyle={{
+        paddingHorizontal: 20,
+        paddingTop: 4,
+        paddingBottom: bottomPad + (selecting && !android ? 72 : 0),
+      }}
+    >
+      {!android ? (
+        <Text accessibilityRole="header" style={[text.largeTitle, { color: t.text }]}>
+          Downloads
+        </Text>
+      ) : null}
+      <View style={{ marginTop: 4 }}>
+        <Eyebrow>{`Offline · ${dev} only`}</Eyebrow>
+      </View>
+      {notice}
+      {loading ? (
+        loadingView
+      ) : !hasContent ? (
+        emptyView
+      ) : (
+        <>
+          {storageNode}
+          {sortRow}
+          {groupsNode}
+          {settingsNode}
+        </>
+      )}
+    </ScrollView>
+  );
+
+  // Tablet: storage and "How downloads work" in a leading column, the titles
+  // in the trailing one (independent scroll panes); portrait is one column in
+  // the design's order (storage, settings, titles).
+  const asideContent = (
+    <View style={{ gap: 16 }}>
+      {storageNode}
+      <View>{settingsNode}</View>
+    </View>
+  );
+  const tabletBottom = 96;
+  // Unfolded: storage + settings | titles as two halves cut at the fold line
+  // (not 50% of the content, so the Android rail does not shift the cut).
+  const halves =
+    !loading && hasContent && layout.twoPane && layout.splitAtFold ? (
+      <FoldSplit
+        testID="downloads-split"
+        divider={false}
+        left={
+          <ScrollView
+            testID="downloads-aside"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{
+              paddingTop: 8,
+              paddingBottom: tabletBottom,
+              paddingLeft: 20,
+              paddingRight: 12,
+            }}
+          >
+            {asideContent}
+          </ScrollView>
+        }
+        right={
+          <ScrollView
+            testID="downloads-scroll"
+            {...scrollKeep}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{
+              paddingTop: 8,
+              paddingBottom: tabletBottom,
+              paddingLeft: 12,
+              paddingRight: 20,
+            }}
+          >
+            {sortRow}
+            <View style={{ marginTop: 8 }}>{groupsNode}</View>
+          </ScrollView>
+        }
+      />
+    ) : null;
+  const tabletBody = (
+    <View
+      style={
+        halves
+          ? { flex: 1, width: '100%' }
+          : { flex: 1, width: '100%', maxWidth: 1180, alignSelf: 'center', paddingHorizontal: 20 }
+      }
+    >
+      {notice ? (
+        <View style={{ marginBottom: 16, marginHorizontal: halves ? 20 : 0 }}>{notice}</View>
+      ) : null}
+      {halves ? (
+        halves
+      ) : loading ? (
+        loadingView
+      ) : !hasContent ? (
+        <ScrollView testID="downloads-scroll" showsVerticalScrollIndicator={false}>
+          {emptyView}
+        </ScrollView>
+      ) : layout.twoPane ? (
+        <View testID="downloads-split" style={{ flex: 1, flexDirection: 'row', gap: 24 }}>
+          <ScrollView
+            testID="downloads-aside"
+            showsVerticalScrollIndicator={false}
+            style={{ width: TABLET_ASIDE, flexGrow: 0 }}
+            contentContainerStyle={{ paddingTop: 8, paddingBottom: tabletBottom }}
+          >
+            {asideContent}
+          </ScrollView>
+          <ScrollView
+            testID="downloads-scroll"
+            {...scrollKeep}
+            showsVerticalScrollIndicator={false}
+            style={{ flex: 1 }}
+            contentContainerStyle={{ paddingTop: 8, paddingBottom: tabletBottom }}
+          >
+            {sortRow}
+            <View style={{ marginTop: 8 }}>{groupsNode}</View>
+          </ScrollView>
+        </View>
+      ) : (
+        <ScrollView
+          testID="downloads-scroll"
+          {...scrollKeep}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingTop: 8, paddingBottom: tabletBottom, gap: 16 }}
+        >
+          {asideContent}
+          <View>
+            {sortRow}
+            <View style={{ marginTop: 8 }}>{groupsNode}</View>
+          </View>
+        </ScrollView>
+      )}
+    </View>
+  );
+
+  const removeCopy = {
+    title: confirm === 'all' ? 'Remove all downloads?' : `Remove ${label}?`,
+    sub: `Frees ${fmtBytes(confirm === 'all' ? summary.usedBytes : pickedSize)} on ${dev}. Everything stays in your library and can be downloaded again.`,
+  };
+  const confirmRemove = () => {
+    const units = confirm === 'all' ? allUnits : allUnits.filter((u) => picked.has(u.key));
+    setConfirm(null);
+    removeUnits(units, `Removed from ${dev}`);
+  };
+  const menuAt =
+    more.open && more.anchor
+      ? { x: more.anchor.x + more.anchor.width - 260, y: more.anchor.y + more.anchor.height + 6 }
+      : null;
+
+  return (
+    <View testID="screen-downloads" style={{ flex: 1, backgroundColor: t.bg }}>
+      {bar}
+      {tablet ? tabletBody : phoneBody}
+      {selectBar}
+
+      {tablet ? (
+        <>
+          <ContextMenu
+            at={menuAt}
+            onClose={more.close}
+            groups={[[menuItems.select, menuItems.pause], [menuItems.removeAll]]}
+          />
+          <TabletDialog
+            open={confirm !== null}
+            onClose={() => setConfirm(null)}
+            danger
+            title={removeCopy.title}
+            body={removeCopy.sub}
+            confirm="Remove"
+            onConfirm={confirmRemove}
+            testID="downloads-confirm"
+          />
+        </>
+      ) : (
+        <>
+          <DropMenu
+            open={menu && android}
+            onClose={() => setMenu(false)}
+            top={insets.top + 56}
+            groups={[[menuItems.select, menuItems.pause], [menuItems.removeAll]]}
+          />
+          <Sheet
+            open={menu && !android}
+            onClose={() => setMenu(false)}
+            label="Download actions"
+            testID="downloads-menu"
+          >
+            <SheetHeader title="Downloads" onClose={() => setMenu(false)} />
+            <View style={{ paddingHorizontal: 20, paddingBottom: 12, gap: 10 }}>
+              <ActionList
+                testID="downloads-action"
+                items={[menuItems.select, menuItems.pause].map((it) => ({
+                  ...it,
+                  onPress: () => {
+                    setMenu(false);
+                    it.onPress();
+                  },
+                }))}
+              />
+              <ActionList
+                testID="downloads-action"
+                items={[
+                  {
+                    ...menuItems.removeAll,
+                    onPress: () => {
+                      setMenu(false);
+                      handoff(() => setConfirm('all'));
+                    },
+                  },
+                ]}
+              />
+            </View>
+          </Sheet>
+          <Sheet
+            open={confirm !== null}
+            onClose={() => setConfirm(null)}
+            label="Remove downloads"
+            testID="downloads-confirm"
+          >
+            <SheetHeader
+              title={removeCopy.title}
+              sub={removeCopy.sub}
+              onClose={() => setConfirm(null)}
+            />
+            <View style={{ paddingHorizontal: 20, paddingBottom: 12 }}>
+              <Button
+                testID="downloads-confirm-remove"
+                label={`Remove from ${dev}`}
+                variant="danger"
+                size="lg"
+                onPress={confirmRemove}
+              />
+            </View>
+          </Sheet>
+        </>
+      )}
     </View>
   );
 }
 
-/**
- * Section shown above the completed list when in-flight downloads exist.
- * Groups entries by seriesName (the key in the Map) so per-series downloads
- * cluster together just like the completed list.
- */
-function ActiveDownloadsSection({
-  groups,
+function CellularNotice({
+  waiting,
+  cell,
+  onAllow,
 }: {
-  groups: Map<string, ActiveDownload[]>;
+  waiting: number;
+  cell: string;
+  onAllow: () => void;
 }) {
   const t = useTokens();
   return (
-    <View style={{ marginBottom: 8 }}>
-      <Text
-        style={{
-          fontFamily: fonts.mono.regular,
-          fontSize: 9.5,
-          letterSpacing: 1,
-          textTransform: 'uppercase',
-          color: t.textMuted,
-          marginTop: 16,
-          marginBottom: 4,
-        }}
-      >
-        In progress
-      </Text>
-      {[...groups.entries()].map(([_groupKey, items]) =>
-        items.map(({ readableKey, entry }) => (
-          <ActiveDownloadRow
-            key={readableKey}
-            readableKey={readableKey}
-            entry={entry}
-          />
-        )),
-      )}
+    <View
+      testID="downloads-cellular"
+      style={{
+        marginTop: 16,
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 12,
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: t.border,
+        backgroundColor: t.surface,
+        padding: 14,
+      }}
+    >
+      <View style={{ paddingTop: 2 }}>
+        <WifiOff size={18} color={t.warn} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text
+          style={{
+            fontFamily: fonts.sans.regular,
+            fontSize: 13.5,
+            lineHeight: 19,
+            color: t.textMuted,
+          }}
+        >
+          <Text style={{ fontFamily: fonts.sans.semibold, color: t.text }}>{`On ${cell}. `}</Text>
+          {waiting > 0
+            ? `${waiting} ${waiting === 1 ? 'download is' : 'downloads are'} waiting for Wi-Fi.`
+            : 'New downloads wait for Wi-Fi.'}
+        </Text>
+        <Pressable
+          testID="downloads-cellular-allow"
+          accessibilityRole="button"
+          onPress={onAllow}
+          style={{ marginTop: 8, minHeight: 32, justifyContent: 'center' }}
+        >
+          <Text style={{ fontFamily: fonts.sans.semibold, fontSize: 13.5, color: t.primary }}>
+            {`Download over ${cell} now`}
+          </Text>
+        </Pressable>
+      </View>
     </View>
   );
 }

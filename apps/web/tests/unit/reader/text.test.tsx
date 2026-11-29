@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React, { type PropsWithChildren } from 'react';
 import type { ReaderManifest } from '@bookkeeprr/types';
@@ -118,5 +118,125 @@ describe('TextReader (pdf)', () => {
     await waitFor(() => {
       expect(container.querySelector('canvas')).toBeTruthy();
     });
+  });
+
+  it('fits the whole page by default and fills the width when the stored fit says so', async () => {
+    const { container, unmount } = render(
+      <Wrapper>
+        <TextReader manifest={pdfManifest()} />
+      </Wrapper>,
+    );
+    await waitFor(() =>
+      expect(container.querySelector('[data-testid="pdf-surface"]')).toBeTruthy(),
+    );
+    expect(container.querySelector('[data-testid="pdf-surface"]')?.getAttribute('data-fit')).toBe(
+      'height',
+    );
+    unmount();
+    window.localStorage.setItem(
+      'bookkeeprr-reader-settings:text',
+      JSON.stringify({ fit: 'width' }),
+    );
+    const second = render(
+      <Wrapper>
+        <TextReader manifest={pdfManifest()} />
+      </Wrapper>,
+    );
+    await waitFor(() =>
+      expect(
+        second.container.querySelector('[data-testid="pdf-surface"]')?.getAttribute('data-fit'),
+      ).toBe('width'),
+    );
+    window.localStorage.removeItem('bookkeeprr-reader-settings:text');
+  });
+});
+
+// Regression (bug: EPUB / PDF table of contents unused). The server extracts
+// the book's TOC into `manifest.toc`; the Contents tab must list it and jump.
+describe('TextReader contents (book TOC)', () => {
+  it('EPUB: lists the nav TOC with nesting and jumps to the entry spine item', () => {
+    const m = epubManifest();
+    m.spine = [
+      { idx: 0, href: 'ch1.xhtml' },
+      { idx: 1, href: 'ch2.xhtml' },
+      { idx: 2, href: 'ch3.xhtml' },
+    ];
+    m.toc = [
+      { label: 'Part One', href: 'ch1.xhtml', spineIdx: 0, depth: 0 },
+      { label: 'A Section', href: 'ch2.xhtml', spineIdx: 1, depth: 1 },
+      { label: 'Part Two', href: 'ch3.xhtml', spineIdx: 2, depth: 0 },
+    ];
+    const { container } = render(
+      <Wrapper>
+        <TextReader manifest={m} />
+      </Wrapper>,
+    );
+    // The top bar names the current section from the TOC.
+    expect(screen.getAllByText('Part One').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByLabelText('Contents and bookmarks'));
+    const list = screen.getByTestId('toc-list');
+    expect(within(list).getByRole('button', { name: /A Section/ }).style.paddingLeft).toBe('28px');
+    fireEvent.click(within(list).getByRole('button', { name: /Part Two/ }));
+    const src = decodeURIComponent(container.querySelector('iframe')?.getAttribute('src') ?? '');
+    expect(src).toContain('OEBPS/ch3.xhtml');
+  });
+
+  it('PDF: lists the outline and jumps to the entry page', async () => {
+    const m = pdfManifest();
+    m.pageCount = 20;
+    m.toc = [
+      { label: 'Intro', href: '', page: 1, depth: 0 },
+      { label: 'Methods', href: '', page: 12, depth: 0 },
+    ];
+    render(
+      <Wrapper>
+        <TextReader manifest={m} />
+      </Wrapper>,
+    );
+    fireEvent.click(screen.getByLabelText('Contents and bookmarks'));
+    const list = screen.getByTestId('toc-list');
+    expect(within(list).getByText('p. 12')).toBeTruthy();
+    fireEvent.click(within(list).getByRole('button', { name: /Methods/ }));
+    expect(screen.getByTestId('reader-rail-left').textContent).toBe('Page 12 of 20');
+  });
+
+  it('shows an empty Contents state for a book without a TOC', () => {
+    render(
+      <Wrapper>
+        <TextReader manifest={epubManifest()} />
+      </Wrapper>,
+    );
+    fireEvent.click(screen.getByLabelText('Contents and bookmarks'));
+    expect(screen.getByTestId('toc-empty')).toBeTruthy();
+  });
+});
+
+describe('TextReader end of book', () => {
+  it('EPUB: Next on the last page of the last spine item reports finished', () => {
+    const m = epubManifest();
+    m.progress.locator = { spineIdx: 1, pageInItem: 0 };
+    m.progress.position = 0.5;
+    const onFinished = vi.fn();
+    render(
+      <Wrapper>
+        <TextReader manifest={m} onFinished={onFinished} />
+      </Wrapper>,
+    );
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(onFinished).toHaveBeenCalledTimes(1);
+  });
+
+  it('PDF: Next on the last page reports finished', () => {
+    const m = pdfManifest();
+    m.progress.position = 1;
+    m.progress.locator = { page: 1 };
+    const onFinished = vi.fn();
+    render(
+      <Wrapper>
+        <TextReader manifest={m} onFinished={onFinished} />
+      </Wrapper>,
+    );
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(onFinished).toHaveBeenCalledTimes(1);
   });
 });

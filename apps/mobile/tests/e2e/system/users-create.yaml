@@ -14,7 +14,7 @@ env:
 ---
 - runFlow: { file: ../onboarding/connected-real-server.yaml }
 # connected-real-server lands on the library grid; jump to Settings.
-- tapOn: { text: 'Settings' }
+- tapOn: { id: 'tab-settings' }
 - assertVisible: { id: 'screen-settings' }
 - scrollUntilVisible:
     element: { id: 'row-users' }
@@ -23,8 +23,30 @@ env:
 - assertVisible: { id: 'screen-users' }
 - tapOn: { id: 'btn-add-user' }
 - tapOn: { id: 'cu-username' }
-- inputText: 'maestro_user'
+- inputText: 'maestro_user@example.com'
 - tapOn: { id: 'cu-password' }
 - inputText: 'maestro-pass-123'
+- hideKeyboard
+# With the keyboard down the form is back at the top and Create user sits
+# below the fold (under the tab bar on Android).
+- scrollUntilVisible:
+    element: { id: 'cu-submit' }
+    centerElement: true
 - tapOn: { id: 'cu-submit' }
-- assertVisible: { text: 'maestro_user' }
+# iOS may offer to save the new password in a system sheet Maestro can't see
+# (it lives outside the app) and that hides the list. Give it a moment and tap
+# where its "Not Now" sits; with no sheet the tap lands on empty list space.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 4000
+          optional: true
+      - tapOn: { point: '32%,63%' }
+# iOS folds a Pressable row's texts into one accessibility label
+# ("maestro_user@example.com Member Password Never"), so match the name inside it.
+- extendedWaitUntil:
+    visible: { text: '.*maestro_user.*' }
+    timeout: 10000

@@ -2,8 +2,8 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import type { z } from 'zod';
 import { PasswordConfirmBody as DeleteBody } from '@/server/openapi/schemas/auth';
-import { authenticateRequest } from '@/server/auth/session-middleware';
-import { verifyPassword } from '@/server/auth/password';
+import { authenticateRequest, ownCredentialRefusal } from '@/server/auth/session-middleware';
+import { confirmCurrentPassword } from '@/server/auth/sign-in-guard';
 import { getUser, updateUser } from '@/server/db/users';
 import { recordAuditEvent } from '@/server/audit/record';
 import { auditActor, auditContext } from '@/server/audit/request';
@@ -13,7 +13,8 @@ export const dynamic = 'force-dynamic';
 /**
  * DELETE /api/auth/me/totp
  *
- * Auth required. Verifies the user's local password, then clears all
+ * The user's own session or mobile Bearer token only (403 for a personal
+ * API key or agent). Verifies the user's local password, then clears all
  * TOTP columns (disabling 2FA).
  *
  * Body: { password: string }
@@ -24,6 +25,8 @@ export async function DELETE(req: NextRequest): Promise<NextResponse> {
   if (auth.kind !== 'authenticated' || auth.actor === 'system') {
     return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
   }
+  const notOwn = ownCredentialRefusal(auth);
+  if (notOwn !== null) return notOwn;
 
   const user = await getUser(auth.actor.userId);
   if (user === null || user.disabled) {
@@ -45,15 +48,19 @@ export async function DELETE(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ message: 'Invalid request body' }, { status: 400 });
   }
 
-  const ok = await verifyPassword(body.password, user.passwordHash);
-  if (!ok) {
-    return NextResponse.json({ message: 'Incorrect password.' }, { status: 401 });
-  }
+  // Throttled like sign-in: 403 for a wrong password, 429 once locked out.
+  const refused = await confirmCurrentPassword(
+    req,
+    { ...user, passwordHash: user.passwordHash },
+    body.password,
+  );
+  if (refused !== null) return refused;
 
   await updateUser(user.id, {
     totpSecretEncrypted: null,
     totpEnabledAt: null,
     totpRecoveryCodesHashed: null,
+    totpLastStep: null,
   });
 
   await recordAuditEvent({

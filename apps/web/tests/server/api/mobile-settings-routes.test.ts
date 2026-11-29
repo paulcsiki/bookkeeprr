@@ -87,6 +87,34 @@ describe('GET /api/mobile/auth/config', () => {
     expect(oidc?.summary).toBe('https://idp.example.com');
     expect(fwd?.enabled).toBe(false);
   });
+
+  it('reports local sign-in as off when the server is SSO only', async () => {
+    await oidcConfigSetting.set({
+      enabled: true,
+      issuer: 'https://idp.example.com',
+      clientId: 'cid',
+      clientSecret: 'secret',
+      scopes: ['openid'],
+      buttonLabel: 'SSO',
+      usernameClaim: 'preferred_username',
+      emailClaim: 'email',
+      groupsClaim: 'groups',
+      allowedGroups: [],
+      adminGroups: [],
+      autoCreateUsers: true,
+      localLoginDisabled: true,
+    });
+    const res = await authConfigGET(mkReq('/api/mobile/auth/config', await adminToken()));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      modes: Array<{ kind: string; enabled: boolean; summary: string }>;
+    };
+    expect(body.modes.find((m) => m.kind === 'local')).toEqual({
+      kind: 'local',
+      enabled: false,
+      summary: 'Turned off · single sign-on only',
+    });
+  });
 });
 
 describe('GET /api/mobile/audit/events', () => {

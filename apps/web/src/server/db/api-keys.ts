@@ -38,10 +38,7 @@ export async function generateApiKey(userId: number, name: string): Promise<ApiK
   const keyHash = hashKey(plaintext);
 
   const [row] = await withWriteLock(() =>
-    getDb()
-      .insert(personalApiKeys)
-      .values({ userId, name, keyHash, keyPrefix })
-      .returning(),
+    getDb().insert(personalApiKeys).values({ userId, name, keyHash, keyPrefix }).returning(),
   );
   if (!row) throw new Error('generateApiKey: insert returned no row');
 

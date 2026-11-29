@@ -3,11 +3,7 @@ import { z } from 'zod';
 import { requireAdmin } from '@/server/auth/require-admin';
 import { recordAuditEvent } from '@/server/audit/record';
 import { auditContext } from '@/server/audit/request';
-import {
-  createGroup,
-  groupCounts,
-  listGroups,
-} from '@/server/db/library-groups';
+import { createGroup, groupCounts, listGroups } from '@/server/db/library-groups';
 import { LibraryGroupCreateBody } from '@/server/openapi/schemas/library';
 import type { LibraryGroupsResponse } from '@/server/openapi/schemas/library';
 

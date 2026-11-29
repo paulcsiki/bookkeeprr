@@ -66,7 +66,9 @@ export function useReadingHeartbeat(opts: UseReadingHeartbeatOptions): void {
       void apiFetch(HEARTBEAT_URL, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(readableKey !== undefined ? { seconds, units, readableKey } : { seconds, units }),
+        body: JSON.stringify(
+          readableKey !== undefined ? { seconds, units, readableKey } : { seconds, units },
+        ),
         keepalive,
       });
     },

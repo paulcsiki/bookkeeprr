@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { XMLParser } from 'fast-xml-parser';
 import { TorznabSearchRoot, TorznabCapsRoot } from '@/server/integrations/torznab/schemas';
 
-const parser = new XMLParser({ ignoreAttributes: false, removeNSPrefix: true, parseTagValue: false });
+const parser = new XMLParser({
+  ignoreAttributes: false,
+  removeNSPrefix: true,
+  parseTagValue: false,
+});
 
 describe('Torznab schemas', () => {
   it('parses a search response with torznab:attr + enclosure', () => {

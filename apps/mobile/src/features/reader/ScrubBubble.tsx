@@ -71,11 +71,12 @@ export function ScrubBubble({ preview, position, railWidth }: Props) {
             borderRadius: 6,
             borderWidth: 1,
             borderColor: palette.line,
-            backgroundColor: preview.kind === 'comics'
-              ? palette.chrome2
-              : preview.kind === 'audio'
-                ? palette.chrome
-                : palette.page,
+            backgroundColor:
+              preview.kind === 'comics'
+                ? palette.chrome2
+                : preview.kind === 'audio'
+                  ? palette.chrome
+                  : palette.page,
           }}
         />
         <Text style={[text.monoSm, { color: palette.inkSoft }]} numberOfLines={1}>

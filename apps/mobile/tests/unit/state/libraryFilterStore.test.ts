@@ -53,3 +53,24 @@ it('isFiltered reflects non-default state', () => {
   useLibraryFilter.getState().setHealth('missing');
   expect(useLibraryFilter.getState().isFiltered()).toBe(true);
 });
+
+it('facetCount counts reading, monitoring and on-disk facets only', () => {
+  const s = useLibraryFilter.getState();
+  expect(s.facetCount()).toBe(0);
+  s.setSort('title:desc');
+  s.toggleContentType('manga');
+  expect(useLibraryFilter.getState().facetCount()).toBe(0);
+  s.setRead('reading');
+  s.setHealth('error');
+  expect(useLibraryFilter.getState().facetCount()).toBe(2);
+});
+
+it('isNarrowed ignores sort but counts type chips and facets', () => {
+  useLibraryFilter.getState().setSort('type');
+  expect(useLibraryFilter.getState().isNarrowed()).toBe(false);
+  useLibraryFilter.getState().setContentTypes(['audio']);
+  expect(useLibraryFilter.getState().isNarrowed()).toBe(true);
+  useLibraryFilter.getState().clearFilters();
+  expect(useLibraryFilter.getState().isNarrowed()).toBe(false);
+  expect(useLibraryFilter.getState().sort).toBe('type');
+});

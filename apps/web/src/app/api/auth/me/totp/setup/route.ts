@@ -1,21 +1,20 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import QRCode from 'qrcode';
-import { authenticateRequest } from '@/server/auth/session-middleware';
-import {
-  generateSecret,
-  generateOtpauthUri,
-  generateRecoveryCodes,
-} from '@/server/auth/totp';
+import { authenticateRequest, ownCredentialRefusal } from '@/server/auth/session-middleware';
+import { generateSecret, generateOtpauthUri, generateRecoveryCodes } from '@/server/auth/totp';
 import { getUser } from '@/server/db/users';
+import { totpAlreadyEnabled } from '@/server/auth/two-factor-guards';
 
 export const dynamic = 'force-dynamic';
 
 /**
  * POST /api/auth/me/totp/setup
  *
- * Auth required. Generates a new TOTP secret + recovery codes but does NOT
- * persist anything yet — the user must verify a code first via /enable.
+ * Auth required (the user's own session or mobile Bearer token; 403 for a
+ * personal API key or agent). Generates a new TOTP secret + recovery codes
+ * but does NOT persist anything yet: the user must verify a code (and their
+ * password) via /enable. 409 while 2FA is already on.
  *
  * Returns: { secret, otpauthUri, qrCodeDataUrl, recoveryCodes }
  */
@@ -24,6 +23,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (auth.kind !== 'authenticated' || auth.actor === 'system') {
     return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
   }
+  const refused = ownCredentialRefusal(auth);
+  if (refused !== null) return refused;
 
   const user = await getUser(auth.actor.userId);
   if (user === null || user.disabled) {
@@ -37,6 +38,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       { status: 400 },
     );
   }
+
+  if (user.totpEnabledAt !== null) return totpAlreadyEnabled();
 
   const secret = generateSecret();
   const otpauthUri = generateOtpauthUri(secret, user.username);

@@ -1,0 +1,115 @@
+appId: com.bookkeeprr.app
+# Harness real-server flow (Android phone): bulk Monitor never lowers
+# a series that is already monitored. Long-press selection exists on Android
+# phones only, so the steps are Android-gated (iOS passes trivially).
+#
+#   1. Stop monitoring 'Seed Mixed' (series 9, one volume) from the selection
+#      bar.
+#   2. Select 'Seed Mixed', 'Seed Manga' (series 7, All) and 'Seed Future'
+#      (series 10, Future only) and tap Monitor: the toast counts the two
+#      already monitored.
+#   3. Settings tabs: Seed Manga is still All, Seed Future still Future only,
+#      and Seed Mixed is monitored again with Future only (one volume, but
+#      still releasing, so the server would keep `future` too).
+#
+# Sign-in: ../onboarding/connected-real-server.yaml (the harness's
+# real-server marker). Seed: apps/web/scripts/e2e-seed-readables.ts.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - runFlow: { file: ../onboarding/connected-real-server.yaml }
+      - tapOn:
+          id: 'btn-update-dismiss'
+          optional: true
+
+      # ── 1. Stop monitoring Seed Mixed. ──
+      - scrollUntilVisible:
+          element: { id: 'grid-card-9' }
+          centerElement: true
+          timeout: 20000
+      - longPressOn: { id: 'grid-card-9' }
+      - extendedWaitUntil:
+          visible: { id: 'selection-bar' }
+          timeout: 10000
+      - tapOn: { id: 'selection-monitor' }
+      - extendedWaitUntil:
+          visible: '.*Stopped monitoring "Seed Mixed".*'
+          timeout: 15000
+
+      # ── 2. Bulk Monitor over a mixed selection. ──
+      - longPressOn: { id: 'grid-card-9' }
+      - extendedWaitUntil:
+          visible: { id: 'selection-bar' }
+          timeout: 10000
+      - scrollUntilVisible:
+          element: { id: 'grid-card-7' }
+          centerElement: true
+          timeout: 20000
+      - tapOn: { id: 'grid-card-7' }
+      - scrollUntilVisible:
+          element: { id: 'grid-card-10' }
+          direction: UP
+          centerElement: true
+          timeout: 20000
+      - tapOn: { id: 'grid-card-10' }
+      - assertVisible: { id: 'selection-bar-count', text: '.*3.*' }
+      - takeScreenshot: bulk-monitor-01-selection
+      - tapOn: { id: 'selection-monitor' }
+      - extendedWaitUntil:
+          visible: '.*Monitoring 1 more series \(2 already monitored\).*'
+          timeout: 15000
+      - takeScreenshot: bulk-monitor-02-toast
+
+      # ── 3. Stored modes. ──
+      - scrollUntilVisible:
+          element: { id: 'grid-card-7' }
+          centerElement: true
+          timeout: 20000
+      - tapOn: { id: 'grid-card-7' }
+      - extendedWaitUntil:
+          visible: { id: 'btn-settings-tab' }
+          timeout: 15000
+      - tapOn: { id: 'btn-settings-tab' }
+      - extendedWaitUntil:
+          visible: { id: 'monitor-all', checked: true }
+          timeout: 10000
+      - tapOn: { id: 'back-button' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-library-grid' }
+          timeout: 15000
+      - scrollUntilVisible:
+          element: { id: 'grid-card-10' }
+          direction: UP
+          centerElement: true
+          timeout: 20000
+      - tapOn: { id: 'grid-card-10' }
+      - extendedWaitUntil:
+          visible: { id: 'btn-settings-tab' }
+          timeout: 15000
+      - tapOn: { id: 'btn-settings-tab' }
+      - extendedWaitUntil:
+          visible: { id: 'monitor-future', checked: true }
+          timeout: 10000
+      - tapOn: { id: 'back-button' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-library-grid' }
+          timeout: 15000
+      - scrollUntilVisible:
+          element: { id: 'grid-card-9' }
+          centerElement: true
+          timeout: 20000
+      - tapOn: { id: 'grid-card-9' }
+      - extendedWaitUntil:
+          visible: { id: 'btn-settings-tab' }
+          timeout: 15000
+      - tapOn: { id: 'btn-settings-tab' }
+      - extendedWaitUntil:
+          visible: { id: 'monitor-future', checked: true }
+          timeout: 10000
+      - takeScreenshot: bulk-monitor-03-mixed-future

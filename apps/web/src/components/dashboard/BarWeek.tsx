@@ -27,15 +27,7 @@ type Props = {
 };
 
 const DEFAULT_LABELS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
-const DEFAULT_DAYS = [
-  'Monday',
-  'Tuesday',
-  'Wednesday',
-  'Thursday',
-  'Friday',
-  'Saturday',
-  'Sunday',
-];
+const DEFAULT_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
 /**
  * Seven-bar weekly chart with the peak day highlighted (full accent vs. a
@@ -96,9 +88,7 @@ export function BarWeek({
                 style={{
                   maxWidth: 46,
                   height: `${pct}%`,
-                  background: peak
-                    ? accent
-                    : `color-mix(in srgb, ${accent} 32%, transparent)`,
+                  background: peak ? accent : `color-mix(in srgb, ${accent} 32%, transparent)`,
                   border: `1px solid color-mix(in srgb, ${accent} ${peak ? '90%' : '40%'}, transparent)`,
                   filter: active ? 'brightness(1.15)' : undefined,
                 }}

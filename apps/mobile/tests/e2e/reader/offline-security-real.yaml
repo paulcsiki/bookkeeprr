@@ -1,0 +1,273 @@
+appId: com.bookkeeprr.app
+# Harness-only (Android): book scripts never run in the offline readers, and
+# EPUB books with .html chapters save offline.
+#
+#   1. Download the seeded hostile EPUB (series 12, file 15: EPUB2, .html
+#      chapters, a commented-out <head> before the real one) and hostile MOBI
+#      (series 13, file 16). Both hold a script that would replace "Book
+#      scripts are blocked." with "SCRIPT RAN" and then try to read the app's
+#      private files over file:// ("FILE READ ...").
+#   2. Airplane mode on, then a cold start (state kept).
+#   3. Open each from Downloads: the line is unchanged, nothing was read, a
+#      data: link does nothing, an https link asks before leaving (cancelled
+#      here), the EPUB's in-book link jumps to its second chapter, and a tap
+#      turns the MOBI to its next section.
+#
+# Seed: apps/web/scripts/e2e-seed-readables.ts (seedHostileBooks), fixtures
+# from apps/web/tests/fixtures/reader/make-fixtures.mjs.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+onFlowStart:
+  - runFlow:
+      when:
+        platform: Android
+      commands:
+        - setAirplaneMode: disabled
+onFlowComplete:
+  - runFlow:
+      when:
+        platform: Android
+      commands:
+        - setAirplaneMode: disabled
+---
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - runFlow: { file: ../onboarding/connected-real-server.yaml }
+      - tapOn:
+          id: 'btn-update-dismiss'
+          optional: true
+
+      # ── 1. Download both hostile books. ──
+      - scrollUntilVisible:
+          element: { id: 'grid-card-12' }
+          centerElement: true
+          timeout: 30000
+      - tapOn: { id: 'grid-card-12' }
+      - extendedWaitUntil:
+          visible: { id: 'btn-download-phone' }
+          timeout: 15000
+      - tapOn: { id: 'btn-download-phone' }
+      - extendedWaitUntil:
+          visible: { id: 'download-sheet' }
+          timeout: 10000
+      - tapOn: { id: 'download-choice-0' }
+      - extendedWaitUntil:
+          notVisible: { id: 'download-sheet' }
+          timeout: 10000
+      - assertNotVisible: "Couldn't save this book offline"
+      - back
+      - extendedWaitUntil:
+          visible: { id: 'screen-library-grid' }
+          timeout: 15000
+      - scrollUntilVisible:
+          element: { id: 'grid-card-13' }
+          centerElement: true
+          timeout: 30000
+      - tapOn: { id: 'grid-card-13' }
+      - extendedWaitUntil:
+          visible: { id: 'btn-download-phone' }
+          timeout: 15000
+      - tapOn: { id: 'btn-download-phone' }
+      - extendedWaitUntil:
+          visible: { id: 'download-sheet' }
+          timeout: 10000
+      - tapOn: { id: 'download-choice-0' }
+      - extendedWaitUntil:
+          notVisible: { id: 'download-sheet' }
+          timeout: 10000
+      - back
+      - extendedWaitUntil:
+          visible: { id: 'screen-library-grid' }
+          timeout: 15000
+
+      # Both openable.
+      - tapOn: { id: 'tab-settings' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-settings' }
+          timeout: 15000
+      - scrollUntilVisible:
+          element: { id: 'row-downloads' }
+          centerElement: true
+      - tapOn: { id: 'row-downloads' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-downloads' }
+          timeout: 15000
+      - scrollUntilVisible:
+          element: { id: 'download-group-toggle-s-12' }
+          centerElement: true
+          timeout: 20000
+      - tapOn: { id: 'download-group-toggle-s-12' }
+      - scrollUntilVisible:
+          element: { id: 'download-unit-open-.*[_-]15' }
+          centerElement: true
+          timeout: 90000
+      - tapOn: { id: 'download-group-toggle-s-12' }
+      - scrollUntilVisible:
+          element: { id: 'download-group-toggle-s-13' }
+          centerElement: true
+          timeout: 20000
+      - tapOn: { id: 'download-group-toggle-s-13' }
+      - scrollUntilVisible:
+          element: { id: 'download-unit-open-.*[_-]16' }
+          centerElement: true
+          timeout: 90000
+
+      # ── 2. Cold start offline. ──
+      - setAirplaneMode: enabled
+      - stopApp
+      - launchApp: { clearState: false, stopApp: true }
+      - tapOn:
+          id: 'btn-update-dismiss'
+          optional: true
+      - extendedWaitUntil:
+          visible: { id: 'tab-settings' }
+          timeout: 20000
+
+      # ── 3a. EPUB: the script never runs. ──
+      - tapOn: { id: 'tab-settings' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-settings' }
+          timeout: 15000
+      - scrollUntilVisible:
+          element: { id: 'row-downloads' }
+          centerElement: true
+      - tapOn: { id: 'row-downloads' }
+      - extendedWaitUntil:
+          visible: { id: 'screen-downloads' }
+          timeout: 15000
+      - scrollUntilVisible:
+          element: { id: 'download-group-toggle-s-12' }
+          centerElement: true
+          timeout: 20000
+      - runFlow:
+          when:
+            notVisible: { id: 'download-unit-open-.*[_-]15' }
+          commands:
+            - tapOn: { id: 'download-group-toggle-s-12' }
+      - scrollUntilVisible:
+          element: { id: 'download-unit-open-.*[_-]15' }
+          centerElement: true
+          timeout: 15000
+      - tapOn: { id: 'download-unit-open-.*[_-]15' }
+      - extendedWaitUntil:
+          visible: { id: 'reader-epub' }
+          timeout: 30000
+      - extendedWaitUntil:
+          visible: 'Book scripts are blocked.'
+          timeout: 30000
+      # Give a script time to have run, if it could.
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 3000
+          optional: true
+      - assertNotVisible: 'SCRIPT RAN'
+      - assertNotVisible: '.*FILE READ.*'
+      - takeScreenshot: offline-security-01-epub
+      # Links never load in the reader: data: does nothing, https asks first.
+      - tapOn: 'Data link'
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 2000
+          optional: true
+      - assertVisible: { id: 'reader-epub' }
+      - assertVisible: 'Book scripts are blocked.'
+      - assertNotVisible: 'DATA PAGE'
+      - assertNotVisible: { id: 'reader-link-sheet' }
+      - tapOn: 'External site'
+      - extendedWaitUntil:
+          visible: { id: 'reader-link-url' }
+          timeout: 10000
+      - assertVisible: { id: 'reader-link-url', text: 'https://example.org/bookkeeprr-test' }
+      - takeScreenshot: offline-security-link-reader-epub
+      - tapOn: { id: 'reader-link-cancel' }
+      - extendedWaitUntil:
+          notVisible: { id: 'reader-link-sheet' }
+          timeout: 10000
+      - assertVisible: 'Book scripts are blocked.'
+      # An in-book link is a jump to the chapter.
+      - tapOn: 'Go to chapter two'
+      - extendedWaitUntil:
+          visible: "The hostile book's second chapter."
+          timeout: 15000
+      # The next chapter's file name needs escaping (space, parentheses, a
+      # quote, an accented and Japanese characters): it still opens offline.
+      - tapOn: { id: 'reader-epub', point: '90%,50%' }
+      - extendedWaitUntil:
+          visible: 'The chapter with an encoded name.'
+          timeout: 15000
+      - runFlow:
+          when:
+            notVisible: { id: 'reader-back' }
+          commands:
+            - tapOn: { id: 'reader-epub', point: '50%,50%' }
+      - tapOn: { id: 'reader-back' }
+
+      # ── 3b. MOBI: the script never runs. ──
+      - tapOn: { id: 'tab-settings' }
+      - waitForAnimationToEnd: { timeout: 3000 }
+      - runFlow:
+          when:
+            notVisible: { id: 'screen-downloads' }
+          commands:
+            - scrollUntilVisible:
+                element: { id: 'row-downloads' }
+                centerElement: true
+            - tapOn: { id: 'row-downloads' }
+      - scrollUntilVisible:
+          element: { id: 'download-group-toggle-s-13' }
+          centerElement: true
+          timeout: 20000
+      - runFlow:
+          when:
+            notVisible: { id: 'download-unit-open-.*[_-]16' }
+          commands:
+            - tapOn: { id: 'download-group-toggle-s-13' }
+      - scrollUntilVisible:
+          element: { id: 'download-unit-open-.*[_-]16' }
+          centerElement: true
+          timeout: 15000
+      - tapOn: { id: 'download-unit-open-.*[_-]16' }
+      - extendedWaitUntil:
+          visible: { id: 'reader-mobi' }
+          timeout: 30000
+      - extendedWaitUntil:
+          visible: 'Book scripts are blocked.'
+          timeout: 30000
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 3000
+          optional: true
+      - assertNotVisible: 'SCRIPT RAN'
+      - assertNotVisible: '.*FILE READ.*'
+      - assertNotVisible: { id: 'reader-mobi-error' }
+      - takeScreenshot: offline-security-02-mobi
+      # Links never load in the reader: data: does nothing, https asks first.
+      - tapOn: 'Data link'
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 2000
+          optional: true
+      - assertVisible: { id: 'reader-mobi' }
+      - assertVisible: 'Book scripts are blocked.'
+      - assertNotVisible: 'DATA PAGE'
+      - assertNotVisible: { id: 'reader-link-sheet' }
+      - tapOn: 'External site'
+      - extendedWaitUntil:
+          visible: { id: 'reader-link-url' }
+          timeout: 10000
+      - assertVisible: { id: 'reader-link-url', text: 'https://example.org/bookkeeprr-test' }
+      - takeScreenshot: offline-security-link-reader-mobi
+      - tapOn: { id: 'reader-link-cancel' }
+      - extendedWaitUntil:
+          notVisible: { id: 'reader-link-sheet' }
+          timeout: 10000
+      - assertVisible: 'Book scripts are blocked.'
+      - tapOn: { id: 'reader-mobi', point: '90%,50%' }
+      - extendedWaitUntil:
+          visible: 'The hostile MOBI second section.'
+          timeout: 15000
+      - takeScreenshot: offline-security-03-mobi-turned

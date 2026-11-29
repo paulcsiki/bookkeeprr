@@ -13,7 +13,9 @@ function Harness({ initial = [] as string[] }) {
 }
 
 it('renders existing tokens as chips', async () => {
-  await wrap(<TagTokenInput testID="tags" label="Scopes" value={['openid', 'email']} onChange={() => {}} />);
+  await wrap(
+    <TagTokenInput testID="tags" label="Scopes" value={['openid', 'email']} onChange={() => {}} />,
+  );
   expect(screen.getByText('openid')).toBeTruthy();
   expect(screen.getByText('email')).toBeTruthy();
 });
@@ -21,7 +23,9 @@ it('renders existing tokens as chips', async () => {
 it('commits a token on submit', async () => {
   await wrap(<Harness />);
   await fireEvent.changeText(screen.getByTestId('tags-input'), 'profile');
-  await fireEvent(screen.getByTestId('tags-input'), 'submitEditing', { nativeEvent: { text: 'profile' } });
+  await fireEvent(screen.getByTestId('tags-input'), 'submitEditing', {
+    nativeEvent: { text: 'profile' },
+  });
   expect(screen.getByText('profile')).toBeTruthy();
 });
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildSeriesBody } from '@/components/add/quick-add';
+import { buildSeriesBody, quickAddMonitoring } from '@/components/add/quick-add';
 import type { DiscoverResult } from '@/app/api/discover/search/route';
 
 const base = {
@@ -20,15 +20,15 @@ describe('buildSeriesBody', () => {
       title: 'Test Manga',
       sources: { anilist: 123, mangadex: 'abc-def' },
     };
-    const body = buildSeriesBody(result, { qualityProfileId: 7, rootPath: '/media/manga/Test' });
+    const body = buildSeriesBody(result, { qualityProfileId: 7 });
     expect(body.contentType).toBe('manga');
     expect(body.anilistId).toBe(123);
     expect(body.mangadexId).toBe('abc-def');
     expect(body.titleEnglish).toBe('Test Manga');
     expect(body.coverUrl).toBe('https://example.com/cover.jpg');
-    expect(body.monitoring).toBe('future');
+    expect(body.monitoring).toBe('auto');
     expect(body.qualityProfileId).toBe(7);
-    expect(body.rootPath).toBe('/media/manga/Test');
+    expect(body).not.toHaveProperty('rootPath');
   });
 
   it('builds a comic body with comicvineId and required fields', () => {
@@ -39,16 +39,16 @@ describe('buildSeriesBody', () => {
       title: 'Test Comic',
       sources: { comicvine: 555 },
     };
-    const body = buildSeriesBody(result, { qualityProfileId: 2, rootPath: '/media/comics/Test' });
+    const body = buildSeriesBody(result, { qualityProfileId: 2 });
     expect(body.contentType).toBe('comic');
     expect(body.comicvineId).toBe(555);
     expect(body.titleEnglish).toBe('Test Comic');
     expect(body.publisher).toBe('Author Name');
     expect(body.startYear).toBe(2010);
     expect(body.coverUrl).toBe('https://example.com/cover.jpg');
-    expect(body.monitoring).toBe('future');
+    expect(body.monitoring).toBe('auto');
     expect(body.qualityProfileId).toBe(2);
-    expect(body.rootPath).toBe('/media/comics/Test');
+    expect(body).not.toHaveProperty('rootPath');
   });
 
   it('builds a light_novel body with anilistId', () => {
@@ -59,14 +59,14 @@ describe('buildSeriesBody', () => {
       title: 'Test Novel',
       sources: { anilist: 999 },
     };
-    const body = buildSeriesBody(result, { qualityProfileId: 3, rootPath: '/media/books/Test' });
+    const body = buildSeriesBody(result, { qualityProfileId: 3 });
     expect(body.contentType).toBe('light_novel');
     expect(body.anilistId).toBe(999);
     expect(body.titleEnglish).toBe('Test Novel');
     expect(body.author).toBe('Author Name');
-    expect(body.monitoring).toBe('future');
+    expect(body.monitoring).toBe('auto');
     expect(body.qualityProfileId).toBe(3);
-    expect(body.rootPath).toBe('/media/books/Test');
+    expect(body).not.toHaveProperty('rootPath');
   });
 
   it('builds an NU-only light_novel body with novelUpdatesSlug and no anilistId', () => {
@@ -78,7 +78,7 @@ describe('buildSeriesBody', () => {
       source: 'novelupdates',
       sources: { novelupdates: 'solo-leveling' },
     };
-    const body = buildSeriesBody(result, { qualityProfileId: 3, rootPath: '/media/books/Solo' });
+    const body = buildSeriesBody(result, { qualityProfileId: 3 });
     expect(body.contentType).toBe('light_novel');
     expect(body.novelUpdatesSlug).toBe('solo-leveling');
     expect(body.anilistId).toBeUndefined();
@@ -93,9 +93,7 @@ describe('buildSeriesBody', () => {
       title: 'Foo',
       sources: {},
     };
-    expect(() =>
-      buildSeriesBody(result, { qualityProfileId: 3, rootPath: '/media/books/Foo' }),
-    ).toThrow();
+    expect(() => buildSeriesBody(result, { qualityProfileId: 3 })).toThrow();
   });
 
   it('builds an ebook body with olid from sourceId and no rootPath', () => {
@@ -116,7 +114,7 @@ describe('buildSeriesBody', () => {
     expect(body.author).toBe('Author Name');
     expect(body.year).toBe(2010);
     expect(body.coverUrl).toBe('https://example.com/cover.jpg');
-    expect(body.monitoring).toBe('future');
+    expect(body.monitoring).toBe('auto');
     expect(body.qualityProfileId).toBe(4);
     expect(body).not.toHaveProperty('rootPath');
   });
@@ -147,7 +145,7 @@ describe('buildSeriesBody', () => {
     expect(body.author).toBe('Author Name');
     expect(body.year).toBe(2010);
     expect(body.coverUrl).toBe('https://example.com/cover.jpg');
-    expect(body.monitoring).toBe('future');
+    expect(body.monitoring).toBe('auto');
     expect(body.qualityProfileId).toBe(5);
     expect(body).not.toHaveProperty('rootPath');
   });
@@ -165,7 +163,7 @@ describe('buildSeriesBody', () => {
     expect(body.contentType).toBe('audiobook');
     expect(body).not.toHaveProperty('asin'); // never the itunes: sourceId
     expect(body.title).toBe('Greenlights');
-    expect(body.monitoring).toBe('future');
+    expect(body.monitoring).toBe('auto');
   });
 
   it('builds a MAL-only manga body with malId and no anilistId', () => {
@@ -178,14 +176,14 @@ describe('buildSeriesBody', () => {
       malId: 200,
       sources: { mal: 200 },
     };
-    const body = buildSeriesBody(result, { qualityProfileId: 8, rootPath: '/media/manga/MAL' });
+    const body = buildSeriesBody(result, { qualityProfileId: 8 });
     expect(body.contentType).toBe('manga');
     expect(body).not.toHaveProperty('anilistId');
     expect(body.malId).toBe(200);
     expect(body.titleEnglish).toBe('MAL Only Manga');
-    expect(body.monitoring).toBe('future');
+    expect(body.monitoring).toBe('auto');
     expect(body.qualityProfileId).toBe(8);
-    expect(body.rootPath).toBe('/media/manga/MAL');
+    expect(body).not.toHaveProperty('rootPath');
   });
 
   it('builds a cross-linked manga body with both anilistId and malId', () => {
@@ -197,7 +195,7 @@ describe('buildSeriesBody', () => {
       malId: 456,
       sources: { anilist: 123, mal: 456, mangadex: 'abc' },
     };
-    const body = buildSeriesBody(result, { qualityProfileId: 9, rootPath: '/media/manga/X' });
+    const body = buildSeriesBody(result, { qualityProfileId: 9 });
     expect(body.anilistId).toBe(123);
     expect(body.malId).toBe(456);
     expect(body.mangadexId).toBe('abc');
@@ -211,8 +209,24 @@ describe('buildSeriesBody', () => {
       title: 'AniList Only Manga',
       sources: { anilist: 321 },
     };
-    const body = buildSeriesBody(result, { qualityProfileId: 1, rootPath: '/x' });
+    const body = buildSeriesBody(result, { qualityProfileId: 1 });
     expect(body.anilistId).toBe(321);
+    expect(body).not.toHaveProperty('malId');
+  });
+
+  it('builds a MangaDex-only manga body with just the mangadexId', () => {
+    const result: DiscoverResult = {
+      ...base,
+      contentType: 'manga',
+      sourceId: 'mdex:abc-uuid',
+      source: 'mangadex',
+      title: 'MangaDex Only',
+      malId: null,
+      sources: { mangadex: 'abc-uuid' },
+    };
+    const body = buildSeriesBody(result, { qualityProfileId: 1 });
+    expect(body.mangadexId).toBe('abc-uuid');
+    expect(body).not.toHaveProperty('anilistId');
     expect(body).not.toHaveProperty('malId');
   });
 
@@ -223,7 +237,7 @@ describe('buildSeriesBody', () => {
       sourceId: 'not-a-number',
       title: 'No Id Manga',
     };
-    expect(() => buildSeriesBody(result, { qualityProfileId: 1, rootPath: '/x' })).toThrow();
+    expect(() => buildSeriesBody(result, { qualityProfileId: 1 })).toThrow();
   });
 
   it('throws when a required identifier is missing (comic without comicvineId)', () => {
@@ -233,7 +247,7 @@ describe('buildSeriesBody', () => {
       sourceId: 'nope',
       title: 'No Id Comic',
     };
-    expect(() => buildSeriesBody(result, { qualityProfileId: 1, rootPath: '/x' })).toThrow();
+    expect(() => buildSeriesBody(result, { qualityProfileId: 1 })).toThrow();
   });
 
   describe('groupId ("Add into" selection)', () => {
@@ -289,24 +303,50 @@ describe('buildSeriesBody', () => {
     ];
 
     it('includes groupId on every content-type body when provided', () => {
-      for (const { result, rootPath } of results) {
-        const body = buildSeriesBody(result, { qualityProfileId: 1, rootPath, groupId: 42 });
+      for (const { result } of results) {
+        const body = buildSeriesBody(result, { qualityProfileId: 1, groupId: 42 });
         expect(body.groupId, result.contentType).toBe(42);
       }
     });
 
     it('omits the groupId key when null (Library root)', () => {
-      for (const { result, rootPath } of results) {
-        const body = buildSeriesBody(result, { qualityProfileId: 1, rootPath, groupId: null });
+      for (const { result } of results) {
+        const body = buildSeriesBody(result, { qualityProfileId: 1, groupId: null });
         expect(body, result.contentType).not.toHaveProperty('groupId');
       }
     });
 
     it('omits the groupId key when undefined', () => {
-      for (const { result, rootPath } of results) {
-        const body = buildSeriesBody(result, { qualityProfileId: 1, rootPath });
+      for (const { result } of results) {
+        const body = buildSeriesBody(result, { qualityProfileId: 1 });
         expect(body, result.contentType).not.toHaveProperty('groupId');
       }
     });
+  });
+});
+
+describe('quick add monitoring follows publication status', () => {
+  const manga = (status: DiscoverResult['status']): DiscoverResult =>
+    ({
+      contentType: 'manga',
+      sourceId: '30012',
+      title: 'Bleach',
+      source: 'anilist',
+      detail: null,
+      inLib: false,
+      status,
+    }) as DiscoverResult;
+
+  it('finished or cancelled -> all, releasing or unknown -> future', () => {
+    expect(quickAddMonitoring(manga('finished'))).toBe('all');
+    expect(quickAddMonitoring(manga('cancelled'))).toBe('all');
+    expect(quickAddMonitoring(manga('releasing'))).toBe('future');
+    expect(quickAddMonitoring(manga(null))).toBe('future');
+  });
+
+  it('a finished manga is added with auto monitoring and its status', () => {
+    const body = buildSeriesBody(manga('finished'), { qualityProfileId: 1 });
+    expect(body.monitoring).toBe('auto');
+    expect(body.status).toBe('finished');
   });
 });

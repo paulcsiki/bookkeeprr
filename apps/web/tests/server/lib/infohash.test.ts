@@ -18,11 +18,7 @@ type MockResp = {
   headers: { get(name: string): string | null };
   arrayBuffer(): Promise<ArrayBuffer>;
 };
-function resp(opts: {
-  status?: number;
-  location?: string;
-  body?: Buffer;
-}): MockResp {
+function resp(opts: { status?: number; location?: string; body?: Buffer }): MockResp {
   const status = opts.status ?? 200;
   return {
     status,

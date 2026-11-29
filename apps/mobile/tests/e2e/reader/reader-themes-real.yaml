@@ -1,0 +1,206 @@
+appId: com.bookkeeprr.app
+# Harness real-server flow: reader themes, the Dyslexic font and the status
+# bar.
+#
+#   1. App appearance set to Light; the Library status bar has dark icons.
+#   2. EPUB ('Seed Ebook', series 1 via the book-series row): Match system
+#      off, Dark and OLED page themes (the reader's own status bar turns to
+#      light icons), then the Dyslexic font.
+#   3. MOBI ('Seed Mobi', series 5): Dyslexic font and the Dark theme.
+#
+# The screenshots are the evidence (status bar icon colour and the font are
+# pixels, not testIDs): reader-themes-*.png in the flow's artifacts.
+# Sign-in: ../onboarding/connected-real-server.yaml (the harness's
+# real-server marker). Seed: apps/web/scripts/e2e-seed-readables.ts.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+
+# ── 1. App in Light mode. ──
+- tapOn: { id: 'tab-settings' }
+- scrollUntilVisible:
+    element: { id: 'row-appearance' }
+    centerElement: true
+- tapOn: { id: 'row-appearance' }
+- extendedWaitUntil:
+    visible: { id: 'screen-appearance' }
+    timeout: 10000
+- tapOn: { id: 'mode-light' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: reader-themes-01-app-light
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'back-button', optional: true }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil:
+    visible: { id: 'screen-library-grid' }
+    timeout: 15000
+- takeScreenshot: reader-themes-02-library-light
+
+# ── 2. EPUB. ──
+- scrollUntilVisible:
+    element: { id: 'book-series-row-1' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'book-series-row-1' }
+- scrollUntilVisible:
+    element: { id: 'owned-book-1' }
+    timeout: 15000
+    centerElement: true
+- tapOn: { id: 'owned-book-1' }
+- extendedWaitUntil:
+    visible: { id: 'screen-series-overview' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'btn-primary-action' }
+    timeout: 10000
+    centerElement: true
+- tapOn: { id: 'btn-primary-action' }
+- extendedWaitUntil:
+    visible: '(The first page opened with a quiet promise of adventure|The second chapter drew the journey gently toward its close).'
+    timeout: 30000
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: reader-themes-03-epub-auto-light
+- runFlow:
+    when:
+      notVisible: { id: 'reader-settings-btn' }
+    commands:
+      - tapOn: { point: '50%,50%' }
+- tapOn: { id: 'reader-settings-btn' }
+- extendedWaitUntil:
+    visible: { id: 'reader-theme-dark' }
+    timeout: 10000
+- runFlow:
+    when:
+      visible: { id: 'reader-theme-dark', enabled: false }
+    commands:
+      - tapOn: { id: 'reader-theme-auto' }
+- tapOn: { id: 'reader-theme-dark' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: reader-themes-04-epub-dark-sheet
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'sheet-close' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: reader-themes-05-epub-dark
+- runFlow:
+    when:
+      notVisible: { id: 'reader-settings-btn' }
+    commands:
+      - tapOn: { point: '50%,50%' }
+- tapOn: { id: 'reader-settings-btn' }
+- extendedWaitUntil:
+    visible: { id: 'reader-theme-oled' }
+    timeout: 10000
+- tapOn: { id: 'reader-theme-oled' }
+- scrollUntilVisible:
+    element: { id: 'reader-font-dyslexic' }
+    centerElement: true
+    timeout: 10000
+- tapOn: { id: 'reader-font-dyslexic' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'sheet-close' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- waitForAnimationToEnd: { timeout: 3000 }
+- extendedWaitUntil:
+    visible: '(The first page opened with a quiet promise of adventure|The second chapter drew the journey gently toward its close).'
+    timeout: 15000
+- takeScreenshot: reader-themes-06-epub-oled-dyslexic
+- runFlow:
+    when:
+      notVisible: { id: 'reader-back' }
+    commands:
+      - tapOn: { point: '50%,50%' }
+- tapOn: { id: 'reader-back' }
+- extendedWaitUntil:
+    visible: { id: 'screen-series-overview' }
+    timeout: 15000
+- takeScreenshot: reader-themes-07-back-light
+
+# ── 3. MOBI. ──
+- tapOn: { id: 'back-button' }
+- runFlow:
+    when:
+      visible: { id: 'back-button' }
+    commands:
+      - tapOn: { id: 'back-button' }
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil:
+    visible: { id: 'screen-library-grid' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'grid-card-5' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-5' }
+- scrollUntilVisible:
+    element: { id: 'btn-primary-action' }
+    timeout: 15000
+    centerElement: true
+- tapOn: { id: 'btn-primary-action' }
+- extendedWaitUntil:
+    visible: 'The first section of a tiny MOBI fixture.'
+    timeout: 30000
+- runFlow:
+    when:
+      notVisible: { id: 'reader-settings-btn' }
+    commands:
+      - tapOn: { point: '50%,50%' }
+- tapOn: { id: 'reader-settings-btn' }
+- extendedWaitUntil:
+    visible: { id: 'reader-theme-dark' }
+    timeout: 10000
+- runFlow:
+    when:
+      visible: { id: 'reader-theme-dark', enabled: false }
+    commands:
+      - tapOn: { id: 'reader-theme-auto' }
+- tapOn: { id: 'reader-theme-dark' }
+- scrollUntilVisible:
+    element: { id: 'reader-font-dyslexic' }
+    centerElement: true
+    timeout: 10000
+- tapOn: { id: 'reader-font-dyslexic' }
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'sheet-close' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- waitForAnimationToEnd: { timeout: 3000 }
+- extendedWaitUntil:
+    visible: 'The first section of a tiny MOBI fixture.'
+    timeout: 15000
+- takeScreenshot: reader-themes-08-mobi-dark-dyslexic

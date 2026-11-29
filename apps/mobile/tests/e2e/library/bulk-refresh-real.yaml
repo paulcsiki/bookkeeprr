@@ -1,0 +1,57 @@
+appId: com.bookkeeprr.app
+# Harness-only (needs E2E_SEED_BULK=<n>, run via --flows). Pull to refresh on
+# the large phone Library (see bulk-real.yaml for the seed): the indicator
+# shows (bulk-refresh-02), the list settles on the same cards (compare
+# bulk-refresh-01 / 03 / 04: same first cards, no repeats), and a second
+# pull plus a page down carries on in order.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+onFlowStart:
+  - setOrientation: PORTRAIT
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil:
+    visible: { id: 'screen-library-grid' }
+    timeout: 30000
+- extendedWaitUntil:
+    visible: { id: 'grid-card-.*' }
+    timeout: 60000
+# Title sort so cards read "Alpha Bulk 0001..." from the top.
+- tapOn: { id: 'btn-filter' }
+- extendedWaitUntil:
+    visible: { id: 'filter-sort-title:asc' }
+    timeout: 10000
+- tapOn: { id: 'filter-sort-title:asc' }
+- scrollUntilVisible:
+    element: { id: 'btn-filter-apply' }
+    centerElement: true
+- tapOn: { id: 'btn-filter-apply' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- assertVisible: '.*Alpha Bulk 0001.*'
+- takeScreenshot: bulk-refresh-01-before-refresh
+
+# ── 1. Pull to refresh at the top. ──
+- evalScript: ${output.t1 = Date.now(); console.log('T-refresh-start'); console.log('GFX-RESET-slow')}
+- extendedWaitUntil: { visible: { id: 'never-present' }, timeout: 2500, optional: true }
+- swipe: { start: '50%,32%', end: '50%,78%', duration: 700 }
+- takeScreenshot: bulk-refresh-02-refresh-indicator
+- waitForAnimationToEnd: { timeout: 10000 }
+- evalScript: ${console.log('T-refresh-settled=' + (Date.now() - output.t1) + 'ms')}
+- takeScreenshot: bulk-refresh-03-after-refresh
+- evalScript: ${console.log('GFX-DUMP-fling')}
+- extendedWaitUntil: { visible: { id: 'never-present' }, timeout: 2500, optional: true }
+- assertVisible: '.*Alpha Bulk 0001.*'
+- assertVisible: { id: 'grid-card-.*' }
+# Second pull, then one page down: the grid carries on in order.
+- swipe: { start: '50%,32%', end: '50%,78%', duration: 700 }
+- waitForAnimationToEnd: { timeout: 10000 }
+- swipe: { start: '50%,80%', end: '50%,25%', duration: 400 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: bulk-refresh-04-page-down-after-refresh
+

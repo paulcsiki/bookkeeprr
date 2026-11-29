@@ -17,7 +17,7 @@ export function useTestProwlarr() {
       const client = createApiClient(state.creds, { onAuthFail: () => signOut() });
       // On success the route returns { ok: true }. On a connection failure it
       // returns { error } with a 5xx → ApiError; surface that as { ok: false }
-      // so the card can render a failure result without throwing (like useTestQbt).
+      // so the card can render a failure result without throwing.
       try {
         return ProwlarrTestResult.parse(await client.post('/api/indexers/prowlarr/test', vars));
       } catch (e) {

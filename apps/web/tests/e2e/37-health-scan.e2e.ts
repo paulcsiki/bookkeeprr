@@ -80,7 +80,11 @@ test.describe('Library health scan', () => {
     while (Date.now() < deadline) {
       const jr = await page.request.get(`/api/jobs/${jobId}`);
       expect(jr.ok(), await jr.text()).toBe(true);
-      job = (await jr.json()) as { status: string; resultJson: string | null; error: string | null };
+      job = (await jr.json()) as {
+        status: string;
+        resultJson: string | null;
+        error: string | null;
+      };
       if (job.status === 'completed' || job.status === 'failed') break;
       await page.waitForTimeout(2_000);
     }

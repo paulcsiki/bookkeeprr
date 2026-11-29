@@ -51,7 +51,10 @@ export type DerivedSeries = {
 };
 
 export function normalize(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 }
 
 // After the series-title prefix, allow only optional noise words (edition/format

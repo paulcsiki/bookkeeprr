@@ -1,229 +1,255 @@
-import { View, Text, ScrollView, Image } from 'react-native';
-import Animated, {
-  useSharedValue,
-  useAnimatedStyle,
-  withDelay,
-  withTiming,
-  Easing,
-} from 'react-native-reanimated';
+import { useEffect, useRef } from 'react';
+import { Animated, Pressable, ScrollView, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Check, ChevronRight } from 'lucide-react-native';
 import type { ReaderManifest } from '@/api/schemas';
-import { text } from '@/theme/typography';
+import { Cover } from '@/components/kit';
+import { useLayout } from '@/responsive/useLayout';
 import { useTokens } from '@/theme/ThemeProvider';
-import { Button } from '@/components/Button';
+import { fonts, text } from '@/theme/typography';
 import { useReaderTheme } from './ReaderThemeContext';
+import { mobileTypeOf, useCoverSource } from './BlurredCover';
+import { hoursMinutes } from './lib/audio-chapters';
 
-export type FinishedViewProps = {
+export type FinishedStat = { label: string; value: string };
+
+/** The four facts on the Finished screen (mirrors the web `finishedStats`). */
+export function finishedStats(
+  manifest: ReaderManifest,
+  sessionMinutes: number,
+  paceLabel: string,
+): FinishedStat[] {
+  const length: FinishedStat =
+    manifest.reader === 'audio'
+      ? { label: 'Length', value: hoursMinutes(manifest.totalSec ?? 0) }
+      : manifest.pageCount
+        ? { label: 'Pages', value: String(manifest.pageCount) }
+        : {
+            label: 'Chapters',
+            value: String(manifest.toc?.length || manifest.spine?.length || 1),
+          };
+  return [
+    {
+      label: manifest.reader === 'audio' ? 'Listened' : 'Read in',
+      value: hoursMinutes(Math.max(0, sessionMinutes) * 60),
+    },
+    length,
+    { label: 'Pace', value: paceLabel || '-' },
+    { label: 'Finished', value: 'Today' },
+  ];
+}
+
+export interface FinishedViewProps {
   manifest: ReaderManifest;
-  stats: {
-    finishedAt: Date;
-    minutesRead: number;
-    pages: number;
-    paceLabel: string;
-  };
-  upNext?: { title: string; coverUrl?: string; href?: string; kind?: string };
+  stats: FinishedStat[];
+  /** The next volume, when the series has one. */
+  upNext?: { title: string; coverUrl?: string | null | undefined } | undefined;
+  onStartNext?: (() => void) | undefined;
   onStartOver: () => void;
-  onStartNext?: () => void;
-  onBackToLibrary: () => void;
-};
-
-function fmtMinutes(min: number): string {
-  if (min < 60) return `${Math.round(min)}m`;
-  const h = Math.floor(min / 60);
-  const m = Math.round(min % 60);
-  return m === 0 ? `${h}h` : `${h}h ${m}m`;
-}
-
-function fmtRelative(d: Date): string {
-  const days = Math.round((Date.now() - d.getTime()) / 86_400_000);
-  if (days === 0) return 'Today';
-  if (days === 1) return 'Yesterday';
-  if (days < 7) return `${days}d ago`;
-  return d.toLocaleDateString();
-}
-
-function FadeSlide({ children, delay = 0 }: { children: React.ReactNode; delay?: number }) {
-  const opacity = useSharedValue(0);
-  const translateY = useSharedValue(10);
-  opacity.value = withDelay(delay, withTiming(1, { duration: 500, easing: Easing.out(Easing.ease) }));
-  translateY.value = withDelay(delay, withTiming(0, { duration: 500, easing: Easing.out(Easing.ease) }));
-  const style = useAnimatedStyle(() => ({
-    opacity: opacity.value,
-    transform: [{ translateY: translateY.value }],
-  }));
-  return <Animated.View style={style}>{children}</Animated.View>;
+  onBackToSeries: () => void;
 }
 
 /**
- * Celebration view shown when a book reaches 100%. Mobile port of the web
- * FinishedView. Cover pop-in + ambient glow area + 4-stat strip + Up next +
- * Start/Back actions. Per chat 4: no 'Read again' button.
+ * The Finished screen (mock "finished"): the cover with a check badge, a
+ * Finished eyebrow, the title, four stats, an Up next card when the series
+ * continues, Back to series, and Start over (only without Up next).
  */
 export function FinishedView({
   manifest,
   stats,
   upNext,
-  onStartOver,
   onStartNext,
-  onBackToLibrary,
+  onStartOver,
+  onBackToSeries,
 }: FinishedViewProps) {
   const t = useTokens();
   const { palette } = useReaderTheme();
+  const insets = useSafeAreaInsets();
+  const { isTablet, twoPane } = useLayout();
+  const side = isTablet && twoPane;
+  const cover = useCoverSource(manifest.coverUrl);
+  const nextCover = useCoverSource(upNext?.coverUrl ?? manifest.coverUrl);
+  const type = mobileTypeOf(manifest.contentType);
 
-  const popScale = useSharedValue(0.88);
-  const popOpacity = useSharedValue(0);
-  popScale.value = withTiming(1, { duration: 500, easing: Easing.out(Easing.back(1.2)) });
-  popOpacity.value = withTiming(1, { duration: 400, easing: Easing.out(Easing.ease) });
-  const popStyle = useAnimatedStyle(() => ({
-    opacity: popOpacity.value,
-    transform: [{ scale: popScale.value }],
-  }));
+  // Badge pop (numeric transforms only).
+  const pop = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.spring(pop, { toValue: 1, useNativeDriver: true, friction: 5 }).start();
+  }, [pop]);
+  const scale = pop.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] });
+
+  const outlineBtn = {
+    height: 52,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: palette.line2,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  };
 
   return (
     <ScrollView
+      testID="reader-finished"
+      style={{ flex: 1, backgroundColor: palette.page }}
       contentContainerStyle={{
-        flexGrow: 1,
-        backgroundColor: palette.page,
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingVertical: 40,
-        paddingHorizontal: 24,
-        gap: 20,
+        paddingTop: insets.top,
+        paddingBottom: Math.max(insets.bottom, 16) + 8,
+        paddingHorizontal: isTablet ? 32 : 24,
+        ...(isTablet ? { flexGrow: 1, justifyContent: 'center', alignItems: 'center' } : null),
       }}
     >
-      {/* Cover hero */}
-      <Animated.View style={[{ alignItems: 'center' }, popStyle]}>
+      {/* Tablets: cover beside the content (landscape) or above it, max 880 wide. */}
+      <View
+        style={
+          isTablet
+            ? {
+                width: '100%',
+                maxWidth: 880,
+                flexDirection: side ? 'row' : 'column',
+                alignItems: 'center',
+                gap: 40,
+              }
+            : undefined
+        }
+      >
         <View
-          style={{
-            width: 108,
-            aspectRatio: 2 / 3,
-            borderRadius: 10,
-            borderWidth: 1,
-            borderColor: palette.line,
-            overflow: 'hidden',
-            backgroundColor: palette.chrome,
-          }}
+          style={{ alignSelf: 'center', width: isTablet ? 180 : 120, marginTop: isTablet ? 0 : 32 }}
         >
-          {manifest.coverUrl ? (
-            <Image
-              source={{ uri: manifest.coverUrl }}
-              style={{ width: '100%', height: '100%' }}
-              resizeMode="cover"
-            />
-          ) : null}
-        </View>
-        {/* Checkmark badge */}
-        <View
-          style={{
-            position: 'absolute',
-            bottom: -8,
-            right: -8,
-            width: 28,
-            height: 28,
-            borderRadius: 99,
-            backgroundColor: t.ok ?? t.primary,
-            alignItems: 'center',
-            justifyContent: 'center',
-            borderWidth: 2,
-            borderColor: palette.page,
-          }}
-        >
-          <Text style={{ color: t.coverTitle, fontSize: 12, fontWeight: '700' }}>✓</Text>
-        </View>
-      </Animated.View>
-
-      {/* "Finished" label */}
-      <FadeSlide delay={450}>
-        <Text style={[text.monoSm, { color: palette.inkSoft, textAlign: 'center', textTransform: 'uppercase', letterSpacing: 2 }]}>
-          Finished
-        </Text>
-      </FadeSlide>
-
-      {/* Title */}
-      <FadeSlide delay={550}>
-        <Text style={[text.displayMd, { color: palette.ink, textAlign: 'center' }]}>
-          {manifest.title}
-        </Text>
-      </FadeSlide>
-
-      {/* Stats strip */}
-      <FadeSlide delay={650}>
-        <View
-          style={{
-            flexDirection: 'row',
-            width: '100%',
-            borderTopWidth: 1,
-            borderBottomWidth: 1,
-            borderColor: palette.line,
-            paddingVertical: 12,
-          }}
-        >
-          {[
-            { label: 'Finished', value: fmtRelative(stats.finishedAt) },
-            { label: 'Time', value: fmtMinutes(stats.minutesRead) },
-            { label: 'Pages', value: String(stats.pages) },
-            { label: 'Pace', value: stats.paceLabel },
-          ].map((item) => (
-            <View key={item.label} style={{ flex: 1, alignItems: 'center' }}>
-              <Text style={[text.monoSm, { color: palette.inkSoft }]}>{item.label}</Text>
-              <Text style={[text.mono, { color: palette.ink }]}>{item.value}</Text>
-            </View>
-          ))}
-        </View>
-      </FadeSlide>
-
-      {/* Up next */}
-      {upNext && (
-        <FadeSlide delay={800}>
-          <View
+          <Cover uri={cover?.uri ?? null} title={manifest.title} type={type} radius={12} />
+          <Animated.View
             style={{
-              flexDirection: 'row',
+              position: 'absolute',
+              right: -12,
+              bottom: -12,
+              width: 44,
+              height: 44,
+              borderRadius: 22,
+              borderWidth: 4,
+              borderColor: palette.page,
+              backgroundColor: t.ok,
               alignItems: 'center',
-              gap: 12,
-              width: '100%',
-              borderRadius: 12,
-              borderWidth: 1,
-              borderColor: palette.line,
-              backgroundColor: palette.chrome,
-              padding: 12,
+              justifyContent: 'center',
+              transform: [{ scale }],
             }}
           >
-            <View
-              style={{
-                width: 40,
-                aspectRatio: 2 / 3,
-                borderRadius: 6,
-                backgroundColor: palette.chrome2,
-                borderWidth: 1,
-                borderColor: palette.line,
-              }}
-            />
-            <View style={{ flex: 1 }}>
-              <Text style={[text.monoSm, { color: palette.inkSoft, textTransform: 'uppercase', letterSpacing: 1 }]}>
-                Up next
-              </Text>
-              <Text style={[text.label, { color: palette.ink }]} numberOfLines={1}>
-                {upNext.title}
-              </Text>
-            </View>
-          </View>
-        </FadeSlide>
-      )}
-
-      {/* Actions */}
-      <FadeSlide delay={940}>
-        <View style={{ width: '100%', gap: 8 }}>
-          {upNext && onStartNext ? (
-            <Button label={`Start ${upNext.title}`} onPress={onStartNext} />
-          ) : (
-            <Button label="Start over" onPress={onStartOver} />
-          )}
-          <Button
-            label="Back to library"
-            variant="secondary"
-            onPress={onBackToLibrary}
-          />
+            <Check size={22} color={t.statusFg} strokeWidth={3} />
+          </Animated.View>
         </View>
-      </FadeSlide>
+
+        <View style={side ? { flex: 1, minWidth: 0 } : isTablet ? { width: '100%' } : undefined}>
+          <View style={{ marginTop: 24, alignItems: side ? 'flex-start' : 'center' }}>
+            <Text style={[text.eyebrow, { color: t.ok }]}>Finished</Text>
+            <Text
+              style={{
+                marginTop: 4,
+                textAlign: side ? 'left' : 'center',
+                fontFamily: fonts.display.semibold,
+                fontSize: 26,
+                lineHeight: 32,
+                color: palette.ink,
+              }}
+            >
+              {manifest.volumeLabel
+                ? `${manifest.title} · ${manifest.volumeLabel}`
+                : manifest.title}
+            </Text>
+          </View>
+
+          <View style={{ marginTop: 24, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {stats.map((s) => (
+              <View
+                key={s.label}
+                testID={`reader-finished-stat-${s.label.toLowerCase().replace(/\s+/g, '-')}`}
+                style={{
+                  ...(isTablet ? { flexBasis: '23%', flexGrow: 1 } : { width: '48.5%' }),
+                  borderRadius: 16,
+                  padding: 12,
+                  backgroundColor: palette.chrome2,
+                }}
+              >
+                <Text style={[text.eyebrow, { fontSize: 10, color: palette.inkSoft }]}>
+                  {s.label}
+                </Text>
+                <Text
+                  style={{
+                    marginTop: 4,
+                    fontFamily: fonts.display.semibold,
+                    fontSize: 20,
+                    color: palette.ink,
+                  }}
+                >
+                  {s.value}
+                </Text>
+              </View>
+            ))}
+          </View>
+
+          {upNext && onStartNext ? (
+            <Pressable
+              testID="reader-finished-next"
+              accessibilityRole="button"
+              accessibilityLabel={`Up next: ${upNext.title}. Start`}
+              onPress={onStartNext}
+              style={({ pressed }) => ({
+                marginTop: 20,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 12,
+                borderRadius: 16,
+                padding: 12,
+                backgroundColor: t.primary,
+                opacity: pressed ? 0.85 : 1,
+              })}
+            >
+              <View style={{ width: 44, height: 64 }}>
+                <Cover uri={nextCover?.uri ?? null} title="" type={type} radius={6} size="sm" />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={[text.eyebrow, { fontSize: 11, color: t.primaryFg, opacity: 0.8 }]}>
+                  Up next
+                </Text>
+                <Text
+                  numberOfLines={2}
+                  style={{ fontFamily: fonts.sans.semibold, fontSize: 16, color: t.primaryFg }}
+                >
+                  {upNext.title}
+                </Text>
+              </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingRight: 4 }}>
+                <Text style={{ fontFamily: fonts.sans.semibold, fontSize: 15, color: t.primaryFg }}>
+                  Start
+                </Text>
+                <ChevronRight size={16} color={t.primaryFg} />
+              </View>
+            </Pressable>
+          ) : null}
+
+          <View style={{ marginTop: 12, flexDirection: 'row', gap: 10, paddingBottom: 24 }}>
+            <Pressable
+              testID="reader-finished-back"
+              accessibilityRole="button"
+              onPress={onBackToSeries}
+              style={[outlineBtn, { flex: 1 }]}
+            >
+              <Text style={{ fontFamily: fonts.sans.semibold, fontSize: 15, color: palette.ink }}>
+                Back to series
+              </Text>
+            </Pressable>
+            {!(upNext && onStartNext) ? (
+              <Pressable
+                testID="reader-finished-start-over"
+                accessibilityRole="button"
+                onPress={onStartOver}
+                style={[outlineBtn, { flex: 1 }]}
+              >
+                <Text style={{ fontFamily: fonts.sans.semibold, fontSize: 15, color: palette.ink }}>
+                  Start over
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      </View>
     </ScrollView>
   );
 }

@@ -1,0 +1,24 @@
+appId: com.bookkeeprr.app
+# Device check (Android), part 1 of the fast remove-then-sign-out check.
+# Maestro is too slow to sign out inside the 5 s Undo window
+# (remove-then-sign-out.yaml), so the last taps go through `adb shell input`
+# from the host (see the mobile fix ledger's device-check notes):
+#   1. this flow: sign in through the proxy, open Settings and scroll to
+#      Sign out (the host reads the positions of Sign out and the Settings
+#      tab with `uiautomator dump`, opens the sheet with adb to read its
+#      confirm button, then closes it with Back);
+#   2. remove-sign-out-fast-2.yaml: open download 1's Remove sheet;
+#   3. host: adb taps Remove, the Settings tab, Sign out, Sign out (confirm)
+#      in about a second, waits 8 s, then asks the proxy for DELETEs.
+---
+- runScript: { file: scripts/proxy.js, env: { DC: 'reset' } }
+- runFlow:
+    file: subflows/sign-in.yaml
+    env:
+      BK_SERVER_URL: '${BK_PROXY_URL}'
+- tapOn: { id: 'tab-settings' }
+- scrollUntilVisible:
+    element: { id: 'btn-signout' }
+    visibilityPercentage: 50
+    centerElement: true
+    timeout: 40000

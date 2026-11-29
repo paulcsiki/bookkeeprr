@@ -196,7 +196,8 @@ async function seedScenario(): Promise<{
   });
   const importedDownloadId = await insertDownload({
     releaseId: importedReleaseId,
-    qbtHash: IMPORTED_HASH,
+    client: 'qbittorrent',
+    clientRef: IMPORTED_HASH,
     status: 'completed',
   });
 
@@ -215,7 +216,8 @@ async function seedScenario(): Promise<{
   });
   const redundantDownloadId = await insertDownload({
     releaseId: redundantReleaseId,
-    qbtHash: REDUNDANT_HASH,
+    client: 'qbittorrent',
+    clientRef: REDUNDANT_HASH,
     status: 'downloading',
   });
 
@@ -234,7 +236,8 @@ async function seedScenario(): Promise<{
   });
   const batchDownloadId = await insertDownload({
     releaseId: batchReleaseId,
-    qbtHash: BATCH_HASH,
+    client: 'qbittorrent',
+    clientRef: BATCH_HASH,
     status: 'downloading',
   });
 
@@ -277,9 +280,7 @@ describe('import job — supersede redundant siblings', () => {
     // The full import path requires qBit; the sweep itself must tolerate an
     // unconfigured qBit (no torrent to delete, but still mark superseded). So we
     // exercise the sweep directly without any qbtConnectionSetting.set.
-    const { cancelRedundantSiblingDownloads } = await import(
-      '@/server/importer/cancel-redundant'
-    );
+    const { cancelRedundantSiblingDownloads } = await import('@/server/importer/cancel-redundant');
     const { insertLibraryFile } = await import('@/server/db/library-files');
     const { importedDownloadId, redundantDownloadId, batchDownloadId } = await seedScenario();
 
@@ -294,9 +295,9 @@ describe('import job — supersede redundant siblings', () => {
       sizeBytes: 12,
     });
 
-    await expect(
-      cancelRedundantSiblingDownloads(importedDownloadId, h.seriesId),
-    ).resolves.toEqual({ superseded: 1 });
+    await expect(cancelRedundantSiblingDownloads(importedDownloadId, h.seriesId)).resolves.toEqual({
+      superseded: 1,
+    });
 
     expect((await getDownload(redundantDownloadId))?.status).toBe('superseded');
     expect((await getDownload(batchDownloadId))?.status).toBe('downloading');

@@ -375,7 +375,10 @@ export type OLSeriesWork = {
  */
 export async function getOLSeriesWorks(seriesKey: string): Promise<OLSeriesWork[]> {
   // seriesKey is like "/series/OL326781L"; the facet wants the bare OLID.
-  const olid = seriesKey.replace(/\.json$/, '').replace(/^\/?series\//, '').replace(/^\//, '');
+  const olid = seriesKey
+    .replace(/\.json$/, '')
+    .replace(/^\/?series\//, '')
+    .replace(/^\//, '');
   if (!olid) return [];
   const params = new URLSearchParams({
     q: `series_key:${olid}`,

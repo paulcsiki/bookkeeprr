@@ -1,5 +1,10 @@
 'use client';
 
+import { addedDescription } from '@/components/add/add-toast-copy';
+import type { AddMonitoring } from '@/components/add/add-toast-copy';
+import { MonitoringSelect } from '@/components/add/MonitoringSelect';
+import { pickDefaultProfile } from '@/components/add/default-profile';
+import { throwIfSeriesExists, toastAddError } from '@/components/add/series-exists';
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
@@ -18,21 +23,30 @@ import {
 import type { EbookHit } from '../types';
 import { Cover } from '@/components/Cover';
 import { apiFetch } from '@/lib/api-fetch';
+import { useAddTargetBookSeriesId } from '@/components/add/add-target';
 
 type Props = {
   hit: EbookHit;
   onClose: () => void;
   /** "Add into" library group selection — null/omitted means Library root. */
   groupId?: number | null;
+  /** Called once the series is created. */
+  onAdded?: (seriesId?: number) => void;
 };
 
-type QualityProfile = { id: number; name: string };
+type QualityProfile = { id: number; name: string; isDefault?: boolean };
 
-export function EbookSingleSheet({ hit, onClose, groupId = null }: Props): React.JSX.Element {
+export function EbookSingleSheet({
+  hit,
+  onClose,
+  groupId = null,
+  onAdded,
+}: Props): React.JSX.Element {
   const router = useRouter();
   const [title, setTitle] = useState(hit.title);
   const [author, setAuthor] = useState(hit.author ?? '');
   const [qualityProfileId, setQualityProfileId] = useState<number | null>(null);
+  const [monitoring, setMonitoring] = useState<AddMonitoring>('all');
 
   const profiles = useQuery({
     queryKey: ['quality-profiles'],
@@ -43,9 +57,10 @@ export function EbookSingleSheet({ hit, onClose, groupId = null }: Props): React
     },
   });
 
-  const defaultQpId = profiles.data?.[0]?.id ?? null;
+  const defaultQpId = pickDefaultProfile(profiles.data)?.id ?? null;
   const effectiveQpId = qualityProfileId ?? defaultQpId;
 
+  const bookSeriesId = useAddTargetBookSeriesId('ebook');
   const mutation = useMutation({
     mutationFn: async (): Promise<{ id: number }> => {
       if (effectiveQpId === null) throw new Error('Pick a quality profile');
@@ -63,10 +78,12 @@ export function EbookSingleSheet({ hit, onClose, groupId = null }: Props): React
           coverUrl: hit.coverUrl,
           description: hit.description,
           qualityProfileId: effectiveQpId,
-          monitoring: 'all',
+          monitoring,
           ...(groupId != null ? { groupId } : {}),
+          ...(bookSeriesId != null ? { bookSeriesId } : {}),
         }),
       });
+      await throwIfSeriesExists(r);
       if (!r.ok) {
         const body = (await r.json().catch(() => ({}))) as { error?: string };
         throw new Error(body.error ?? `HTTP ${r.status}`);
@@ -74,11 +91,18 @@ export function EbookSingleSheet({ hit, onClose, groupId = null }: Props): React
       return (await r.json()) as { id: number };
     },
     onSuccess: (data) => {
-      toast.success('Added to library');
+      onAdded?.(data.id);
+      toast.success(`Added "${title}"`, {
+        description: addedDescription('ebook', monitoring),
+      });
       onClose();
       router.push(`/library/${data.id}`);
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err: Error) =>
+      toastAddError(err, title, (id) => {
+        onClose();
+        router.push(`/library/${id}`);
+      }),
   });
 
   return (
@@ -116,6 +140,7 @@ export function EbookSingleSheet({ hit, onClose, groupId = null }: Props): React
           </div>
         )}
 
+        <MonitoringSelect value={monitoring} onChange={setMonitoring} single />
         <div className="space-y-2">
           <Label htmlFor="qp">Quality profile</Label>
           <Select

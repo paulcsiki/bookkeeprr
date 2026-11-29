@@ -73,12 +73,11 @@ type TabsParamList = {
 const HomeStackNav = createNativeStackNavigator<HomeStackParamList>();
 function HomeStack() {
   return (
-    <HomeStackNav.Navigator
-      initialRouteName="Dashboard"
-      screenOptions={{ headerShown: false }}
-    >
+    <HomeStackNav.Navigator initialRouteName="Dashboard" screenOptions={{ headerShown: false }}>
       <HomeStackNav.Screen name="Dashboard">{() => <Stub label="Dashboard" />}</HomeStackNav.Screen>
-      <HomeStackNav.Screen name="UserProfile">{() => <Stub label="UserProfile" />}</HomeStackNav.Screen>
+      <HomeStackNav.Screen name="UserProfile">
+        {() => <Stub label="UserProfile" />}
+      </HomeStackNav.Screen>
     </HomeStackNav.Navigator>
   );
 }
@@ -90,8 +89,12 @@ function LibraryStack() {
       initialRouteName="LibraryHome"
       screenOptions={{ headerShown: false }}
     >
-      <LibraryStackNav.Screen name="LibraryHome">{() => <Stub label="LibraryHome" />}</LibraryStackNav.Screen>
-      <LibraryStackNav.Screen name="SeriesOverview">{() => <Stub label="SeriesOverview" />}</LibraryStackNav.Screen>
+      <LibraryStackNav.Screen name="LibraryHome">
+        {() => <Stub label="LibraryHome" />}
+      </LibraryStackNav.Screen>
+      <LibraryStackNav.Screen name="SeriesOverview">
+        {() => <Stub label="SeriesOverview" />}
+      </LibraryStackNav.Screen>
       <LibraryStackNav.Screen name="Reader">{() => <Stub label="Reader" />}</LibraryStackNav.Screen>
     </LibraryStackNav.Navigator>
   );
@@ -141,7 +144,7 @@ function focusedRouteName(state: AnyState | undefined): string | undefined {
 async function renderApp() {
   const navRef = createNavigationContainerRef<TabsParamList>();
   await act(async () => {
-    render(
+    await render(
       <NavigationContainer ref={navRef as never}>
         <AppTabs />
       </NavigationContainer>,
@@ -204,7 +207,10 @@ describe('cross-tab Library detail navigation', () => {
 
     // Pop-to-top (double-tap the tab) returns to LibraryHome.
     await act(async () => {
-      navRef.dispatch({ ...StackActions.popToTop(), target: (lib as NavigationState).key } as never);
+      navRef.dispatch({
+        ...StackActions.popToTop(),
+        target: (lib as NavigationState).key,
+      } as never);
     });
     expect(focusedRouteName(findRoute(navRef.getRootState(), 'Library'))).toBe('LibraryHome');
   });

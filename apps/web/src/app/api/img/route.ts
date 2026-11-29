@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { NextResponse } from 'next/server';
 import { getImageCacheDir, imageCacheSetting } from '@/server/db/settings/library';
 import {
+  ALLOWED_IMAGE_HOSTS,
   isAllowlistedImageHost,
   isCfGatedImageHost,
   upstreamImageHeaders,
@@ -27,34 +28,129 @@ function extFor(contentType: string, url: string): string {
 
 const CACHE_CONTROL = 'public, max-age=604800, immutable';
 
+/** Raster image types the proxy serves. Anything else (SVG, HTML, ...) is refused. */
+const RASTER_TYPES = [
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/avif',
+  'image/gif',
+];
+
+function isRasterType(contentType: string): boolean {
+  const ct = contentType.split(';')[0]!.trim().toLowerCase();
+  return RASTER_TYPES.includes(ct);
+}
+
+/** Largest upstream body the proxy will read (covers are far smaller). */
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+const MAX_REDIRECTS = 5;
+
+/**
+ * Headers on every image response: the bytes come from third-party hosts, so
+ * the browser must never sniff them into something else or run anything if
+ * the URL is opened directly.
+ */
+function imageHeaders(contentType: string): Record<string, string> {
+  return {
+    'content-type': contentType,
+    'cache-control': CACHE_CONTROL,
+    'x-content-type-options': 'nosniff',
+    'content-security-policy': "default-src 'none'; sandbox",
+  };
+}
+
+/** A redirect may land on an allowlisted host or a subdomain of one. */
+function isAllowedRedirectHost(host: string): boolean {
+  if (isAllowlistedImageHost(host)) return true;
+  for (const h of ALLOWED_IMAGE_HOSTS) if (host.endsWith(`.${h}`)) return true;
+  return false;
+}
+
+/**
+ * Fetch with redirects followed by hand so every hop is re-checked against
+ * the allowlist (https only). Returns null when a hop is refused.
+ */
+async function fetchChecked(
+  url: string,
+  headersFor: (host: string) => Record<string, string>,
+): Promise<Response | null> {
+  let current = new URL(url);
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const res = await fetch(current.toString(), {
+      headers: headersFor(current.host),
+      redirect: 'manual',
+    });
+    if (res.status < 300 || res.status >= 400 || res.status === 304) return res;
+    const location = res.headers.get('location');
+    if (!location) return res;
+    let next: URL;
+    try {
+      next = new URL(location, current);
+    } catch {
+      return null;
+    }
+    if (next.protocol !== 'https:' || !isAllowedRedirectHost(next.host)) return null;
+    current = next;
+  }
+  return null;
+}
+
+/** Read the body, giving up (null) once it exceeds {@link MAX_IMAGE_BYTES}. */
+async function readCapped(res: Response): Promise<Uint8Array | null> {
+  const declared = Number(res.headers.get('content-length') ?? '');
+  if (Number.isFinite(declared) && declared > MAX_IMAGE_BYTES) return null;
+  if (!res.body) return new Uint8Array(await res.arrayBuffer());
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_IMAGE_BYTES) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.byteLength;
+  }
+  return out;
+}
+
 /**
  * Fetch a Cloudflare-gated image directly using the clearance (cf_clearance
  * cookie + matching User-Agent) obtained for its host via FlareSolverr. The
  * clearance is UA- and IP-bound, so we send the solved UA verbatim instead of
  * the default bookkeeprr UA. On a 403 the clearance has gone stale: drop it and
  * re-solve once. Returns null when no clearance is available (FlareSolverr off
- * or solve failed) — the caller responds 502 and the cover falls back to a tint.
+ * or solve failed) or a redirect is refused; the caller responds 502 and the
+ * cover falls back to a tint.
  */
 async function fetchCfGated(url: string, host: string): Promise<Response | null> {
   const clearance = await clearanceForHost(host);
   if (!clearance) return null;
 
-  const headers = {
-    ...upstreamImageHeaders(host),
-    'user-agent': clearance.userAgent,
-    cookie: clearance.cookie,
-  };
-  const res = await fetch(url, { headers, redirect: 'follow' });
-  if (res.status !== 403) return res;
+  const withClearance =
+    (c: { userAgent: string; cookie: string }) =>
+    (h: string): Record<string, string> =>
+      h === host
+        ? { ...upstreamImageHeaders(h), 'user-agent': c.userAgent, cookie: c.cookie }
+        : upstreamImageHeaders(h);
+  const res = await fetchChecked(url, withClearance(clearance));
+  if (!res || res.status !== 403) return res;
 
-  // Stale clearance — invalidate, re-solve, retry once.
+  // Stale clearance - invalidate, re-solve, retry once.
   invalidateClearance(host);
   const fresh = await clearanceForHost(host);
   if (!fresh) return res;
-  return fetch(url, {
-    headers: { ...upstreamImageHeaders(host), 'user-agent': fresh.userAgent, cookie: fresh.cookie },
-    redirect: 'follow',
-  });
+  return fetchChecked(url, withClearance(fresh));
 }
 
 function contentTypeForExt(ext: string): string {
@@ -105,13 +201,13 @@ export async function GET(req: Request): Promise<Response> {
   // unknown without the upstream content-type, so probe the candidate exts.
   if (enabled) {
     const dir = await getImageCacheDir();
-    for (const ext of ['.jpg', '.png', '.webp', '.avif', '.gif', '.img']) {
+    for (const ext of ['.jpg', '.png', '.webp', '.avif', '.gif']) {
       const file = join(dir, hash + ext);
       try {
         const bytes = await readFile(file);
         return new NextResponse(new Uint8Array(bytes), {
           status: 200,
-          headers: { 'content-type': contentTypeForExt(ext), 'cache-control': CACHE_CONTROL },
+          headers: imageHeaders(contentTypeForExt(ext)),
         });
       } catch {
         // not this ext — keep probing
@@ -126,45 +222,45 @@ export async function GET(req: Request): Promise<Response> {
       if (!res) return new NextResponse('no cloudflare clearance', { status: 502 });
       upstream = res;
     } else {
-      upstream = await fetch(parsed.toString(), {
-        headers: upstreamImageHeaders(parsed.host),
-        redirect: 'follow',
-      });
+      const res = await fetchChecked(parsed.toString(), upstreamImageHeaders);
+      if (!res) return new NextResponse('redirect refused', { status: 502 });
+      upstream = res;
     }
   } catch {
     return new NextResponse('upstream fetch failed', { status: 502 });
   }
   const contentType = upstream.headers.get('content-type') ?? '';
-  if (!upstream.ok || !contentType.startsWith('image/')) {
+  if (!upstream.ok || !isRasterType(contentType)) {
     return new NextResponse('upstream error', { status: 502 });
   }
 
-  // Cover URLs are content-addressed (the filename embeds a hash), so the bytes
-  // never change for a given URL — cache hard at the browser + any CDN.
-  if (!enabled) {
-    return new NextResponse(upstream.body, {
-      status: 200,
-      headers: { 'content-type': contentType, 'cache-control': CACHE_CONTROL },
-    });
-  }
-
-  // Cache MISS with caching on: buffer the bytes so we can persist + serve them.
-  const bytes = new Uint8Array(await upstream.arrayBuffer());
+  let bytes: Uint8Array | null;
   try {
-    const dir = await getImageCacheDir();
-    await mkdir(dir, { recursive: true });
-    const file = join(dir, hash + extFor(contentType, target));
-    // Atomic write: temp file + rename so a partial write is never observable.
-    const tmp = `${file}.tmp-${randomBytes(6).toString('hex')}`;
-    await writeFile(tmp, bytes);
-    await rename(tmp, file);
-  } catch (err) {
-    // Degrade to pass-through: a cache-write failure must never drop the cover.
-    console.warn('[api/img] failed to write cache file, serving pass-through', err);
+    bytes = await readCapped(upstream);
+  } catch {
+    return new NextResponse('upstream fetch failed', { status: 502 });
+  }
+  if (bytes === null) return new NextResponse('image too large', { status: 502 });
+
+  // Cover URLs are content-addressed (the filename embeds a hash), so the bytes
+  // never change for a given URL - cache hard at the browser + any CDN.
+  if (enabled) {
+    try {
+      const dir = await getImageCacheDir();
+      await mkdir(dir, { recursive: true });
+      const file = join(dir, hash + extFor(contentType, target));
+      // Atomic write: temp file + rename so a partial write is never observable.
+      const tmp = `${file}.tmp-${randomBytes(6).toString('hex')}`;
+      await writeFile(tmp, bytes);
+      await rename(tmp, file);
+    } catch (err) {
+      // Degrade to pass-through: a cache-write failure must never drop the cover.
+      console.warn('[api/img] failed to write cache file, serving pass-through', err);
+    }
   }
 
-  return new NextResponse(bytes, {
+  return new NextResponse(new Uint8Array(bytes), {
     status: 200,
-    headers: { 'content-type': contentType, 'cache-control': CACHE_CONTROL },
+    headers: imageHeaders(contentType),
   });
 }

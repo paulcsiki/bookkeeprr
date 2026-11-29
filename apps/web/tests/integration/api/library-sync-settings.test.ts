@@ -47,9 +47,13 @@ function req(url: string, method: 'GET' | 'PATCH', cookie: string | null, body?:
 
 describe('GET /api/settings/library-sync/audiobookshelf', () => {
   it('returns defaults with null URLs', async () => {
-    const res = await abGet();
+    const res = await abGet(req('http://l/x', 'GET', await adminCookie()));
     expect(res.status).toBe(200);
-    await expectShape(AudiobookshelfGetResponse, res, 'GET /api/settings/library-sync/audiobookshelf');
+    await expectShape(
+      AudiobookshelfGetResponse,
+      res,
+      'GET /api/settings/library-sync/audiobookshelf',
+    );
     const body = (await res.json()) as Record<string, unknown>;
     expect(body.baseUrl).toBeNull();
     expect(body.apiToken).toBeNull();
@@ -64,7 +68,7 @@ describe('GET /api/settings/library-sync/audiobookshelf', () => {
       contentTypes: ['audiobook'],
       enabled: true,
     });
-    const res = await abGet();
+    const res = await abGet(req('http://l/x', 'GET', await adminCookie()));
     const body = (await res.json()) as Record<string, unknown>;
     expect(body.baseUrl).toBe('http://abs');
     expect(body.apiToken).toBe('••••••••');
@@ -143,11 +147,7 @@ describe('PATCH /api/settings/library-sync/audiobookshelf', () => {
     const cookie = await adminCookie();
     const res = await abPatch(req('http://l/x', 'PATCH', cookie, { enabled: 'maybe' }));
     expect(res.status).toBe(400);
-    await expectShape(
-      ErrorResponse,
-      res,
-      'PATCH /api/settings/library-sync/audiobookshelf (400)',
-    );
+    await expectShape(ErrorResponse, res, 'PATCH /api/settings/library-sync/audiobookshelf (400)');
   });
 });
 
@@ -161,7 +161,7 @@ describe('GET /api/settings/library-sync/calibre', () => {
       contentTypes: ['ebook'],
       enabled: true,
     });
-    const res = await cbGet();
+    const res = await cbGet(req('http://l/x', 'GET', await adminCookie()));
     await expectShape(CalibreGetResponse, res, 'GET /api/settings/library-sync/calibre');
     const body = (await res.json()) as Record<string, unknown>;
     expect(body.password).toBe('••••••••');

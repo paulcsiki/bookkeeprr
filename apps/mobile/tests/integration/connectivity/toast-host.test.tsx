@@ -56,7 +56,7 @@ it('dismisses a toast when tapped', async () => {
     expect(getByText('tap me')).toBeTruthy();
 
     await act(async () => {
-      fireEvent.press(getByTestId('toast'));
+      await fireEvent.press(getByTestId('toast'));
     });
     expect(queryByText('tap me')).toBeNull();
   } finally {

@@ -19,7 +19,7 @@ jest.mock('@/auth/token-store', () => ({
 }));
 it('renders library grid from MSW fixtures', async () => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  await render(
     <ThemeProvider>
       <AuthProvider>
         <QueryClientProvider client={qc}>
@@ -35,6 +35,8 @@ it('renders library grid from MSW fixtures', async () => {
   // React Query scheduler is slower under containerised CI load. 15s is
   // generous but the assertion still trips fast on the happy path; the cost
   // is only paid on the actual flake.
-  await waitFor(() => expect(screen.getByText('Vinland Saga')).toBeTruthy(), { timeout: 15_000 });
-  expect(screen.getByText('Berserk')).toBeTruthy();
+  // Cards by testID: the type-tinted cover fallback repeats the title text.
+  await waitFor(() => expect(screen.getByTestId('grid-card-1')).toBeTruthy(), { timeout: 15_000 });
+  expect(screen.getByTestId('grid-card-2')).toBeTruthy();
+  expect(screen.getByTestId('screen-library-grid')).toBeTruthy();
 }, 20_000);

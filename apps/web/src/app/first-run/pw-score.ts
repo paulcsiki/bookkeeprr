@@ -36,7 +36,8 @@ export function analyzePw(pw: string): PwAnalysis {
   let level: PwLevel;
   if (pw.length === 0) level = 0;
   else if (strong) level = 3;
-  else if (!c.len8 || variety <= 1) level = 1; // Weak
+  else if (!c.len8 || variety <= 1)
+    level = 1; // Weak
   else level = 2; // Fair
 
   let hint: string;
@@ -47,7 +48,7 @@ export function analyzePw(pw: string): PwAnalysis {
   } else if (!c.mixed) hint = 'Mix upper- and lowercase letters.';
   else if (!c.num) hint = 'Add a number.';
   else if (!c.sym) hint = 'Add a symbol (!@#…) to reach strong.';
-  else hint = 'Strong password — you’re all set.';
+  else hint = 'Strong password. You’re all set.';
 
   return { level, label: PW_LABEL[level], hint, strong };
 }

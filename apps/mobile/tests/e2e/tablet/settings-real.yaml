@@ -1,0 +1,103 @@
+appId: com.bookkeeprr.app
+# Tablet Settings on a REAL tablet-size device (harness --tablet) against the
+# seeded real server: the fixed list beside the page pane, the pane header,
+# a page pushed inside the pane with its back button, a page whose save bar
+# stays in the pane, Downloads pushed full screen, and rotation keeping the
+# open page.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'settings-split' }
+    timeout: 15000
+- assertVisible: { id: 'pane-header' }
+# The pane opens on Account.
+- assertVisible: { id: 'screen-mob-account' }
+- takeScreenshot: settings-land-account
+
+# --- another page in the pane ---
+- tapOn: { id: 'set-nav-appearance' }
+- extendedWaitUntil:
+    visible: { id: 'screen-appearance' }
+    timeout: 10000
+- assertVisible: { id: 'settings-split' }
+- takeScreenshot: settings-land-appearance
+# A second pick swaps the page again (it used to keep the first pick's page).
+- tapOn: { id: 'set-nav-devices' }
+- extendedWaitUntil:
+    visible: { id: 'screen-mob-sessions' }
+    timeout: 10000
+- assertNotVisible: { id: 'screen-appearance' }
+
+# --- a page pushed inside the pane, with the pane's back button ---
+# The list scrolls on its own: swipe inside it (scrollUntilVisible swipes
+# the screen centre, which is the page pane).
+- repeat:
+    while:
+      notVisible: { id: 'set-nav-users' }
+    times: 8
+    commands:
+      - swipe: { from: { id: 'settings-split-left' }, direction: UP }
+- tapOn: { id: 'set-nav-users' }
+- extendedWaitUntil:
+    visible: { id: 'screen-users' }
+    timeout: 10000
+- assertNotVisible: { id: 'back-button' }
+- tapOn: { id: 'btn-add-user' }
+- extendedWaitUntil:
+    visible: { id: 'screen-create-user' }
+    timeout: 10000
+- assertVisible: { id: 'settings-split' }
+- assertVisible: { id: 'back-button' }
+- takeScreenshot: settings-land-pushed
+# Rotate with the pushed page open: it stays open.
+- setOrientation: PORTRAIT
+- waitForAnimationToEnd: { timeout: 5000 }
+- assertVisible: { id: 'screen-create-user' }
+- takeScreenshot: settings-port-pushed
+- tapOn: { id: 'back-button' }
+- extendedWaitUntil:
+    visible: { id: 'screen-users' }
+    timeout: 10000
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+
+# --- a page with a save bar: edit, the bar shows inside the pane ---
+# The list scrolls on its own: swipe inside it (scrollUntilVisible swipes
+# the screen centre, which is the page pane).
+- repeat:
+    while:
+      notVisible: { id: 'set-nav-naming' }
+    times: 8
+    commands:
+      - swipe: { from: { id: 'settings-split-left' }, direction: UP }
+- tapOn: { id: 'set-nav-naming' }
+- extendedWaitUntil:
+    visible: { id: 'screen-naming' }
+    timeout: 10000
+- takeScreenshot: settings-land-naming
+
+# --- Downloads is pushed full screen ---
+# The list scrolls on its own: swipe inside it (scrollUntilVisible swipes
+# the screen centre, which is the page pane).
+- repeat:
+    while:
+      notVisible: { id: 'set-nav-downloads' }
+    times: 8
+    commands:
+      - swipe: { from: { id: 'settings-split-left' }, direction: DOWN }
+- tapOn: { id: 'set-nav-downloads' }
+- extendedWaitUntil:
+    visible: { id: 'screen-downloads' }
+    timeout: 10000
+- assertNotVisible: { id: 'settings-split' }
+- takeScreenshot: settings-land-downloads

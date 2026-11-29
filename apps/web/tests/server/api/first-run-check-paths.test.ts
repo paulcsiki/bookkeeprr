@@ -68,7 +68,9 @@ describe('first-run media-root endpoints', () => {
   it('check-paths validates a candidate media path', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'fr-cp-'));
     try {
-      const res = await checkPathsGET(new Request(`http://x/api/first-run/check-paths?mediaRoot=${encodeURIComponent(dir)}`));
+      const res = await checkPathsGET(
+        new Request(`http://x/api/first-run/check-paths?mediaRoot=${encodeURIComponent(dir)}`),
+      );
       const body = (await res.json()) as { mediaRoot: { status: string } };
       expect(body.mediaRoot.status).toBe('writable');
     } finally {
@@ -79,9 +81,16 @@ describe('first-run media-root endpoints', () => {
   it('media-root save rejects a non-writable path and accepts a writable one', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'fr-mr-'));
     try {
-      const bad = await mediaRootPOST(new Request('http://x', { method: 'POST', body: JSON.stringify({ path: join(dir, 'missing') }) }));
+      const bad = await mediaRootPOST(
+        new Request('http://x', {
+          method: 'POST',
+          body: JSON.stringify({ path: join(dir, 'missing') }),
+        }),
+      );
       expect(bad.status).toBe(400);
-      const ok = await mediaRootPOST(new Request('http://x', { method: 'POST', body: JSON.stringify({ path: dir }) }));
+      const ok = await mediaRootPOST(
+        new Request('http://x', { method: 'POST', body: JSON.stringify({ path: dir }) }),
+      );
       expect(ok.status).toBe(200);
     } finally {
       rmSync(dir, { recursive: true, force: true });

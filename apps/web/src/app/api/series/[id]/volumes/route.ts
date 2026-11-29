@@ -48,7 +48,8 @@ export async function GET(_req: Request, ctx: Ctx): Promise<NextResponse> {
  */
 export async function POST(req: Request, ctx: Ctx): Promise<NextResponse> {
   const auth = await requireAdmin(req);
-  if ('status' in auth) return NextResponse.json({ message: auth.message }, { status: auth.status });
+  if ('status' in auth)
+    return NextResponse.json({ message: auth.message }, { status: auth.status });
 
   const id = await resolveId(ctx);
   if (id === null) return NextResponse.json({ error: 'invalid id' }, { status: 400 });

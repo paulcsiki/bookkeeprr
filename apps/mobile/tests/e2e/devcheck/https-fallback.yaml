@@ -1,0 +1,41 @@
+appId: com.bookkeeprr.app
+# Device check, run by hand: a home-network plain-http server typed without a
+# scheme. BK_BARE is e.g. 192.168.1.20:13122 or mybox.local:13122 for a
+# bookkeeprr (or the device-check proxy bound to that address) that speaks
+# plain http only. The app tries https first, gets a TLS error (recovered from
+# the native error text), retries over http and continues to sign-in, where
+# the note says https didn't work. Sign-in then works over http.
+---
+- launchApp: { clearState: true }
+- tapOn: { id: 'btn-get-started' }
+- tapOn: { id: 'input-server-url' }
+- inputText: '${BK_BARE}'
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: { id: 'screen-.*(sign-in|server-url).*' }
+    timeout: 30000
+- extendedWaitUntil:
+    visible: { id: 'screen-sign-in' }
+    timeout: 30000
+- assertVisible: { id: 'unencrypted-note' }
+- assertVisible: ".*https didn't work at this address, so the app is using http.*"
+- takeScreenshot: https-fallback-01-sign-in
+- tapOn: { id: 'input-email' }
+- inputText: 'e2e'
+- pressKey: Enter
+- inputText: 'e2e-password-1234'
+- pressKey: Enter
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 4000
+          optional: true
+      - tapOn: { point: '32%,63%' }
+- extendedWaitUntil:
+    visible: { id: 'screen-connected' }
+    timeout: 20000
+- assertVisible: { id: 'connected-insecure' }
+- takeScreenshot: https-fallback-02-connected

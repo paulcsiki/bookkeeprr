@@ -5,6 +5,7 @@ import { ThemeProvider } from '@/theme/ThemeProvider';
 import { AuthProvider } from '@/auth/AuthContext';
 import { server } from '../../mocks/server';
 import { http, HttpResponse } from 'msw';
+import { useToasts } from '@/state/toastStore';
 
 jest.mock('@/auth/token-store', () => ({
   tokenStore: {
@@ -40,7 +41,9 @@ jest.mock('@react-navigation/native', () => {
       isFocused: () => true,
     }),
     useRoute: () => ({ params: {}, key: 'mock-route', name: 'MockRoute' }),
-    useFocusEffect: (cb: () => void | (() => void)) => { cb(); },
+    useFocusEffect: (cb: () => void | (() => void)) => {
+      cb();
+    },
     useNavigationState: () => undefined,
     useIsFocused: () => true,
   };
@@ -114,140 +117,219 @@ function renderScreen() {
   );
 }
 
-it('renders the screen with both cards for an admin', async () => {
-  server.use(adminMe(), absGet(), calibreGet());
-
+async function mount(...handlers: Parameters<typeof server.use>) {
+  server.use(adminMe(), ...handlers);
   await act(async () => {
-    renderScreen();
+    await renderScreen();
   });
+  await waitFor(() => expect(screen.getByTestId('abs-card')).toBeTruthy());
+}
 
-  await waitFor(() => expect(screen.getByTestId('screen-library-sync')).toBeTruthy());
-  await waitFor(() => expect(screen.getByTestId('abs-baseurl')).toBeTruthy());
-  expect(screen.getByTestId('cal-baseurl')).toBeTruthy();
-});
+const press = async (id: string) => {
+  await act(async () => {
+    await fireEvent.press(screen.getByTestId(id));
+  });
+};
+const type = async (id: string, value: string) => {
+  await act(async () => {
+    await fireEvent.changeText(screen.getByTestId(id), value);
+  });
+};
 
-it('ABS — editing baseUrl + Save PATCHes the body with apiToken "" (keep) and no configured', async () => {
-  let patchBody: Record<string, unknown> | null = null;
+function capture(path: string) {
+  const cap: { body: Record<string, unknown> | null } = { body: null };
   server.use(
-    adminMe(),
-    absGet(),
-    calibreGet(),
-    http.patch('https://srv/api/settings/library-sync/audiobookshelf', async ({ request }) => {
-      patchBody = (await request.json()) as Record<string, unknown>;
+    http.patch(`https://srv/api/settings/library-sync/${path}`, async ({ request }) => {
+      cap.body = (await request.json()) as Record<string, unknown>;
       return HttpResponse.json({ ok: true });
     }),
   );
+  return cap;
+}
 
-  await act(async () => {
-    renderScreen();
-  });
-
-  await waitFor(() => expect(screen.getByTestId('abs-baseurl')).toBeTruthy());
-
-  await act(async () => {
-    fireEvent.changeText(screen.getByTestId('abs-baseurl'), 'https://new.abs');
-  });
-  await act(async () => {
-    fireEvent.press(screen.getByTestId('abs-save'));
-  });
-
-  await waitFor(() => expect(patchBody).not.toBeNull());
-  // apiToken untouched → blank → keep stored; configured must NOT be sent.
-  expect(patchBody).toEqual({
-    baseUrl: 'https://new.abs',
-    apiToken: '',
-    libraryId: null,
-    contentTypes: ['audiobook'],
-    enabled: false,
-  });
-  expect(patchBody).not.toHaveProperty('configured');
+it('shows both integrations, off ones collapsed to their switch', async () => {
+  await mount(absGet(), calibreGet());
+  // ABS is off: only the header switch shows.
+  expect(screen.queryByTestId('abs-baseurl')).toBeNull();
+  expect(screen.getByText('Off. Turn it on to rescan Audiobookshelf after imports.')).toBeTruthy();
+  // Calibre is on and connected.
+  expect(screen.getByTestId('cal-baseurl').props.value).toBe('https://cal.example');
+  expect(screen.getByTestId('cal-username').props.value).toBe('reader');
+  expect(screen.getByTestId('cal-password-stored')).toBeTruthy();
+  expect(screen.getByTestId('cal-library').props.value).toBe('Calibre Library');
+  expect(screen.queryByTestId('save-bar')).toBeNull();
 });
 
-it('ABS — when configured, a mocked /libraries populates the abs-library picker', async () => {
-  server.use(
-    adminMe(),
-    absGet({ apiToken: MASK, libraryId: 'lib-1', configured: true }),
+it('Audiobookshelf: enabling it, editing the URL and saving PATCHes without the configured flag', async () => {
+  const abs = capture('audiobookshelf');
+  const cal = capture('calibre');
+  await mount(absGet(), calibreGet());
+  await press('abs-enabled');
+  await type('abs-baseurl', 'https://abs.new');
+  await type('abs-token-input', 'secret-token');
+  await press('save-bar-save');
+  await waitFor(() => expect(abs.body).not.toBeNull());
+  expect(abs.body).toEqual({
+    baseUrl: 'https://abs.new',
+    apiToken: 'secret-token',
+    libraryId: null,
+    contentTypes: ['audiobook'],
+    enabled: true,
+  });
+  // Calibre was not touched.
+  expect(cal.body).toBeNull();
+  await waitFor(() =>
+    expect(useToasts.getState().toasts.some((x) => x.message === 'Library sync saved')).toBe(true),
+  );
+});
+
+it('a stored token is kept (sent blank) until it is replaced', async () => {
+  const abs = capture('audiobookshelf');
+  await mount(
+    absGet({ enabled: true, apiToken: MASK, configured: true, libraryId: 'lib1' }),
     calibreGet(),
+    http.get('https://srv/api/settings/library-sync/audiobookshelf/libraries', () =>
+      HttpResponse.json({ libraries: [{ id: 'lib1', name: 'Audiobooks', mediaType: 'book' }] }),
+    ),
+  );
+  expect(screen.getByTestId('abs-token-stored')).toBeTruthy();
+  await type('abs-baseurl', 'https://abs.example/');
+  await press('save-bar-save');
+  await waitFor(() => expect(abs.body).not.toBeNull());
+  expect(abs.body?.apiToken).toBe('');
+  expect(abs.body?.libraryId).toBe('lib1');
+});
+
+it('when connected the library picker lists the server libraries and saves the choice', async () => {
+  const abs = capture('audiobookshelf');
+  await mount(
+    absGet({ enabled: true, apiToken: MASK, configured: true, libraryId: 'lib1' }),
+    calibreGet({ enabled: false }),
     http.get('https://srv/api/settings/library-sync/audiobookshelf/libraries', () =>
       HttpResponse.json({
         libraries: [
-          { id: 'lib-1', name: 'Audiobooks', mediaType: 'book' },
-          { id: 'lib-2', name: 'Podcasts', mediaType: 'podcast' },
+          { id: 'lib1', name: 'Audiobooks', mediaType: 'book' },
+          { id: 'lib2', name: 'Podcasts', mediaType: 'podcast' },
         ],
       }),
     ),
   );
-
-  await act(async () => {
-    renderScreen();
-  });
-
-  await waitFor(() => expect(screen.getByTestId('abs-baseurl')).toBeTruthy());
-
-  // Picker options render from the fetched library list.
-  await waitFor(() => expect(screen.getByTestId('abs-library-lib-1')).toBeTruthy());
-  expect(screen.getByTestId('abs-library-lib-2')).toBeTruthy();
-  expect(screen.getByText('Audiobooks')).toBeTruthy();
-  expect(screen.getByText('Podcasts')).toBeTruthy();
+  await waitFor(() => expect(screen.getByTestId('abs-library-lib2')).toBeTruthy());
+  expect(screen.getByTestId('abs-library-lib1').props.accessibilityState.checked).toBe(true);
+  await press('abs-library-lib2');
+  await press('save-bar-save');
+  await waitFor(() => expect(abs.body).not.toBeNull());
+  expect(abs.body?.libraryId).toBe('lib2');
 });
 
-it('ABS — test scan ok renders the result alert', async () => {
-  server.use(
-    adminMe(),
-    absGet(),
-    calibreGet(),
-    http.post('https://srv/api/settings/library-sync/audiobookshelf/test', () =>
-      HttpResponse.json({ ok: true }),
+it('the content-type chips edit the types to rescan after importing', async () => {
+  const abs = capture('audiobookshelf');
+  await mount(
+    absGet({ enabled: true, apiToken: MASK, configured: true, libraryId: 'lib1' }),
+    calibreGet({ enabled: false }),
+    http.get('https://srv/api/settings/library-sync/audiobookshelf/libraries', () =>
+      HttpResponse.json({ libraries: [] }),
     ),
   );
-
-  await act(async () => {
-    renderScreen();
-  });
-
-  await waitFor(() => expect(screen.getByTestId('abs-test')).toBeTruthy());
-
-  await act(async () => {
-    fireEvent.press(screen.getByTestId('abs-test'));
-  });
-
-  await waitFor(() => expect(screen.getByTestId('abs-result')).toBeTruthy());
+  await press('abs-ct-ebook');
+  await press('save-bar-save');
+  await waitFor(() => expect(abs.body).not.toBeNull());
+  // Server vocabulary, canonical order.
+  expect(abs.body?.contentTypes).toEqual(['ebook', 'audiobook']);
 });
 
-it('Calibre — Save PATCHes the body with password "" (keep)', async () => {
-  let patchBody: Record<string, unknown> | null = null;
-  server.use(
-    adminMe(),
-    absGet(),
-    calibreGet(),
-    http.patch('https://srv/api/settings/library-sync/calibre', async ({ request }) => {
-      patchBody = (await request.json()) as Record<string, unknown>;
-      return HttpResponse.json({ ok: true });
-    }),
-  );
-
-  await act(async () => {
-    renderScreen();
-  });
-
-  await waitFor(() => expect(screen.getByTestId('cal-baseurl')).toBeTruthy());
-
-  await act(async () => {
-    fireEvent.changeText(screen.getByTestId('cal-baseurl'), 'https://new.cal');
-  });
-  await act(async () => {
-    fireEvent.press(screen.getByTestId('cal-save'));
-  });
-
-  await waitFor(() => expect(patchBody).not.toBeNull());
-  // password untouched → blank → keep stored; configured must NOT be sent.
-  expect(patchBody).toEqual({
-    baseUrl: 'https://new.cal',
-    username: 'reader',
+it('Calibre: saving keeps the password blank and trims empty fields to null', async () => {
+  const cal = capture('calibre');
+  await mount(absGet(), calibreGet());
+  await type('cal-username', '');
+  await type('cal-baseurl', 'https://cal.new');
+  await press('save-bar-save');
+  await waitFor(() => expect(cal.body).not.toBeNull());
+  expect(cal.body).toEqual({
+    baseUrl: 'https://cal.new',
+    username: null,
     password: '',
     libraryId: 'Calibre Library',
     contentTypes: ['ebook'],
     enabled: true,
   });
-  expect(patchBody).not.toHaveProperty('configured');
+});
+
+it('Send test scan reports success, and failure text from the server', async () => {
+  await mount(
+    absGet({ enabled: true, apiToken: MASK, configured: true, libraryId: 'lib1' }),
+    calibreGet({ enabled: false }),
+    http.get('https://srv/api/settings/library-sync/audiobookshelf/libraries', () =>
+      HttpResponse.json({ libraries: [] }),
+    ),
+    http.post('https://srv/api/settings/library-sync/audiobookshelf/test', () =>
+      HttpResponse.json({ ok: true }, { status: 202 }),
+    ),
+  );
+  await press('abs-test');
+  await waitFor(() => expect(screen.getByTestId('abs-test-ok')).toBeTruthy());
+  expect(screen.getByText('Scan triggered')).toBeTruthy();
+
+  server.use(
+    http.post('https://srv/api/settings/library-sync/audiobookshelf/test', () =>
+      HttpResponse.json({ error: '401 Unauthorized' }, { status: 502 }),
+    ),
+  );
+  await press('abs-test');
+  await waitFor(() => expect(screen.getByTestId('abs-test-fail')).toBeTruthy());
+  expect(screen.getByText('401 Unauthorized')).toBeTruthy();
+});
+
+it('the test button waits for unsaved changes to be saved', async () => {
+  await mount(
+    absGet({ enabled: true, apiToken: MASK, configured: true, libraryId: 'lib1' }),
+    calibreGet({ enabled: false }),
+    http.get('https://srv/api/settings/library-sync/audiobookshelf/libraries', () =>
+      HttpResponse.json({ libraries: [] }),
+    ),
+  );
+  expect(screen.getByTestId('abs-test').props.accessibilityState.disabled).toBe(false);
+  await type('abs-baseurl', 'https://elsewhere');
+  expect(screen.getByTestId('abs-test').props.accessibilityState.disabled).toBe(true);
+  expect(
+    screen.getByText('The test uses the saved settings. Save your changes first.'),
+  ).toBeTruthy();
+});
+
+it('a rejected save keeps the form and toasts the server message', async () => {
+  server.use(
+    http.patch('https://srv/api/settings/library-sync/audiobookshelf', () =>
+      HttpResponse.json({ error: 'baseUrl must be an http(s) URL' }, { status: 400 }),
+    ),
+  );
+  await mount(absGet(), calibreGet());
+  await press('abs-enabled');
+  await press('save-bar-save');
+  await waitFor(() =>
+    expect(
+      useToasts.getState().toasts.some((x) => x.message === 'baseUrl must be an http(s) URL'),
+    ).toBe(true),
+  );
+  expect(screen.getByTestId('save-bar')).toBeTruthy();
+});
+
+it('non-admin sees the read-only note', async () => {
+  server.use(
+    http.get('https://srv/api/mobile/me', () =>
+      HttpResponse.json({
+        id: 2,
+        username: 'reader',
+        email: null,
+        displayName: null,
+        role: 'user',
+      }),
+    ),
+    absGet(),
+    calibreGet(),
+  );
+  await act(async () => {
+    await renderScreen();
+  });
+  await waitFor(() => expect(screen.getByTestId('library-sync-readonly-note')).toBeTruthy());
+  expect(screen.queryByTestId('abs-card')).toBeNull();
 });

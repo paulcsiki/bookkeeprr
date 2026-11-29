@@ -1,35 +1,25 @@
 'use client';
 
 import { useState } from 'react';
-import { toast } from 'sonner';
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Field } from '@/components/ui/field';
+import { Trash2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api-fetch';
+import { Btn, DangerButton, FieldError, Modal, PwField } from './ui';
 
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
+/** Confirms account deletion with the current password (DELETE /api/auth/me). */
 export function DeleteAccountDialog({ open, onOpenChange }: Props): React.JSX.Element {
   const [password, setPassword] = useState('');
   const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function onConfirm(): Promise<void> {
-    if (!password) {
-      toast.error('Password is required to confirm deletion');
-      return;
-    }
+    if (!password || pending) return;
     setPending(true);
+    setError(null);
     try {
       const r = await apiFetch('/api/auth/me', {
         method: 'DELETE',
@@ -38,64 +28,67 @@ export function DeleteAccountDialog({ open, onOpenChange }: Props): React.JSX.El
       });
       if (!r.ok) {
         const body = (await r.json().catch(() => ({}))) as { message?: string };
-        toast.error(body.message ?? 'Could not delete account');
+        setError(
+          r.status === 403
+            ? "That's not your current password."
+            : (body.message ?? 'Could not delete your account.'),
+        );
         return;
       }
-      // Success — redirect to login.
       window.location.href = '/login';
+    } catch {
+      setError('Could not delete your account. Please try again.');
     } finally {
       setPending(false);
     }
   }
 
   function handleOpenChange(next: boolean): void {
-    if (!pending) {
-      setPassword('');
-      onOpenChange(next);
-    }
+    if (pending) return;
+    setPassword('');
+    setError(null);
+    onOpenChange(next);
   }
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-w-sm">
-        <DialogHeader>
-          <DialogTitle className="font-display text-[var(--color-err)]">Delete account</DialogTitle>
-          <DialogDescription>
-            This action is permanent. All your data — sessions, reading progress, and settings —
-            will be deleted immediately. This cannot be undone.
-          </DialogDescription>
-        </DialogHeader>
-
-        <Field label="Confirm your password" htmlFor="delete-confirm-password" required>
-          <Input
-            id="delete-confirm-password"
-            type="password"
-            placeholder="Enter your current password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-            disabled={pending}
-          />
-        </Field>
-
-        <DialogFooter className="gap-2">
-          <Button
-            variant="outline"
-            onClick={() => handleOpenChange(false)}
-            disabled={pending}
-          >
+    <Modal
+      open={open}
+      onOpenChange={handleOpenChange}
+      icon={Trash2}
+      tone="danger"
+      title="Delete your account?"
+      sub="This can't be undone. You're signed out on every device."
+      width={460}
+      footer={
+        <>
+          <Btn variant="ghost" onClick={() => handleOpenChange(false)} disabled={pending}>
             Cancel
-          </Button>
-          <Button
-            variant="destructive"
-            loading={pending}
-            onClick={() => void onConfirm()}
-            disabled={!password}
-          >
-            Delete my account
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+          </Btn>
+          <DangerButton disabled={!password || pending} onClick={() => void onConfirm()}>
+            {pending ? 'Deleting...' : 'Delete account'}
+          </DangerButton>
+        </>
+      }
+    >
+      <label htmlFor="delete-confirm-password" className="block text-[13.5px] font-medium">
+        Enter your password to confirm
+      </label>
+      <div className="mt-1.5">
+        <PwField
+          id="delete-confirm-password"
+          label="Current password"
+          value={password}
+          onChange={(v) => {
+            setPassword(v);
+            setError(null);
+          }}
+          invalid={error !== null}
+          autoComplete="current-password"
+          autoFocus
+          onEnter={() => void onConfirm()}
+        />
+        {error !== null && <FieldError>{error}</FieldError>}
+      </div>
+    </Modal>
   );
 }

@@ -141,7 +141,12 @@ beforeEach(async () => {
     publishedAt: new Date(),
     groupName: 'Group',
   });
-  downloadId = await insertDownload({ releaseId, qbtHash: 'abc123', status: 'completed' });
+  downloadId = await insertDownload({
+    releaseId,
+    client: 'qbittorrent',
+    clientRef: 'abc123',
+    status: 'completed',
+  });
   await qbtConnectionSetting.set({
     host: 'x',
     port: 1,
@@ -239,6 +244,51 @@ describe('import job', () => {
     const files = await listLibraryFilesBySeries(h.seriesId);
     // No new library files should appear
     expect(files.length).toBe(0);
+    // ...and the download keeps its imported status.
+    expect((await getDownload(downloadId))?.status).toBe('imported');
+  });
+
+  it('a re-run on a download whose files are all in place keeps it imported', async () => {
+    const srcName = 'Test Series - v01 [Group].cbz';
+    const bytes = validArchiveFor(srcName);
+    writeFileSync(join(savePath, srcName), bytes);
+    mockQbt({ savePath, files: [{ name: srcName, size: bytes.length }] });
+    await enqueueJob('import', { downloadId });
+    await runOnce(importDescriptor);
+    expect((await getDownload(downloadId))?.status).toBe('imported');
+
+    // The worker restarted mid-job: the row is still `importing` and the job runs again.
+    const { updateDownload } = await import('@/server/db/downloads');
+    await updateDownload(downloadId, { status: 'importing' });
+    await enqueueJob('import', { downloadId });
+    await runOnce(importDescriptor);
+    expect((await getDownload(downloadId))?.status).toBe('imported');
+    expect((await listLibraryFilesBySeries(h.seriesId)).length).toBe(1);
+  });
+
+  it('a re-run after a crash between placing a file and tracking it tracks the file', async () => {
+    const srcName = 'Test Series - v01 [Group].cbz';
+    const bytes = validArchiveFor(srcName);
+    writeFileSync(join(savePath, srcName), bytes);
+    mockQbt({ savePath, files: [{ name: srcName, size: bytes.length }] });
+    await enqueueJob('import', { downloadId });
+    await runOnce(importDescriptor);
+    const [placed] = await listLibraryFilesBySeries(h.seriesId);
+    expect(placed).toBeDefined();
+
+    // Simulate the crash: the file is on disk but its row was never written.
+    const { getDb } = await import('@/server/db/client');
+    const { libraryFiles } = await import('@/server/db/schema');
+    const { eq } = await import('drizzle-orm');
+    await getDb().delete(libraryFiles).where(eq(libraryFiles.id, placed!.id));
+    const { updateDownload } = await import('@/server/db/downloads');
+    await updateDownload(downloadId, { status: 'importing' });
+
+    await enqueueJob('import', { downloadId });
+    await runOnce(importDescriptor);
+    const after = await listLibraryFilesBySeries(h.seriesId);
+    expect(after.map((f) => f.path)).toEqual([placed!.path]);
+    expect((await getDownload(downloadId))?.status).toBe('imported');
   });
 
   it('marks failed when qbt reports no files', async () => {
@@ -269,7 +319,12 @@ describe('import job', () => {
       publishedAt: new Date(),
       groupName: 'G',
     });
-    const dlId = await insertDownload({ releaseId: relId, qbtHash: 'batchhash', status: 'completed' });
+    const dlId = await insertDownload({
+      releaseId: relId,
+      client: 'qbittorrent',
+      clientRef: 'batchhash',
+      status: 'completed',
+    });
     writeFileSync(join(savePath, 'Test Series - Volume 01.cbz'), validCbz());
     writeFileSync(join(savePath, 'Test Series - Volume 02.cbz'), validCbz());
     mockQbt({
@@ -289,6 +344,62 @@ describe('import job', () => {
     expect(paths.some((p) => /v0?1\b/i.test(p))).toBe(true);
     expect(paths.some((p) => /v0?2\b/i.test(p))).toBe(true);
     expect(paths.every((p) => !/ - c /.test(p))).toBe(true);
+  });
+});
+
+describe('import job - naming matches rename', () => {
+  it('fills author, publisher and year, and a rename right after proposes nothing', async () => {
+    const { setAllNamingTemplates } = await import('@/server/db/settings/naming');
+    await setAllNamingTemplates('comic', { volume_subfolder: 'Vol {volume:00}' });
+    const comicId = await insertSeries({
+      contentType: 'comic',
+      anilistId: null,
+      status: 'releasing',
+      rootPath: '/media/comics/Saga',
+      qualityProfileId: h.qpId,
+      titleEnglish: 'Saga',
+      publisher: 'Image',
+      startYear: 2012,
+      granularity: 'volume',
+    });
+    const { insertVolume } = await import('@/server/db/volumes');
+    await insertVolume({ seriesId: comicId, number: 1 });
+    const relId = await upsertReleaseByGuid({
+      indexerId: 1,
+      indexerGuid: 'saga-g1',
+      seriesId: comicId,
+      title: 'Saga v01 [Grp]',
+      link: 'magnet:?xt=urn:btih:saga',
+      targetKind: 'volume',
+      targetLow: 1,
+      targetHigh: 1,
+      sizeBytes: 0,
+      publishedAt: new Date(),
+      groupName: 'Grp',
+    });
+    const dlId = await insertDownload({
+      releaseId: relId,
+      client: 'qbittorrent',
+      clientRef: 'sagahash',
+      status: 'completed',
+    });
+    const srcName = 'Saga v01 [Grp].cbz';
+    const bytes = validArchiveFor(srcName);
+    writeFileSync(join(savePath, srcName), bytes);
+    mockQbt({ savePath, files: [{ name: srcName, size: bytes.length }], hash: 'sagahash' });
+
+    await enqueueJob('import', { downloadId: dlId });
+    await runOnce(importDescriptor);
+
+    const files = await listLibraryFilesBySeries(comicId);
+    expect(files).toHaveLength(1);
+    expect(files[0]!.path).toBe(
+      join(mediaPath, 'comics', 'Image', 'Saga (2012)', 'Vol 01', 'Saga v01 [Grp].cbz'),
+    );
+
+    const { computeRenamePlan } = await import('@/server/importer/rename');
+    const plan = await computeRenamePlan(comicId);
+    expect(plan.files).toEqual([]);
   });
 });
 
@@ -340,7 +451,8 @@ describe('import job — per-content-type subdir routing', () => {
     const { insertDownload: insertDl } = await import('@/server/db/downloads');
     const ebookDownloadId = await insertDl({
       releaseId: ebookReleaseId,
-      qbtHash: 'ebookhash',
+      client: 'qbittorrent',
+      clientRef: 'ebookhash',
       status: 'completed',
     });
 
@@ -485,6 +597,8 @@ describe('import job — after_import torrent cleanup', () => {
     expect(deleteCalls).toHaveLength(1);
     expect(deleteCalls[0]?.hashes).toBe('abc123');
     expect(deleteCalls[0]?.deleteFiles).toBe('true');
+    // Removed from the client: no longer a leftover for a client switch.
+    expect(dl?.detachedAt).toBeInstanceOf(Date);
   });
 
   it('mode never does not delete the torrent', async () => {
@@ -500,6 +614,7 @@ describe('import job — after_import torrent cleanup', () => {
     const dl = await getDownload(downloadId);
     expect(dl?.status).toBe('imported');
     expect(deleteCalls).toHaveLength(0);
+    expect(dl?.detachedAt).toBeNull();
   });
 
   it('does NOT delete the torrent when zero files were imported (routing skips)', async () => {
@@ -541,5 +656,7 @@ describe('import job — after_import torrent cleanup', () => {
     const files = await listLibraryFilesBySeries(h.seriesId);
     expect(files.length).toBeGreaterThan(0);
     expect(deleteCalls).toHaveLength(1);
+    // Still in the client, so still attached.
+    expect(dl?.detachedAt).toBeNull();
   });
 });

@@ -54,5 +54,19 @@ target 'Bookkeeprr' do
       :mac_catalyst_enabled => false,
       :ccache_enabled => ccache_enabled?(podfile_properties),
     )
+
+    # Several third-party pods still declare iOS 9-13 minimums. Xcode 27 only
+    # supports deployment targets 15.0 and up and fails the build on anything
+    # lower, so raise every pod target below the app's own minimum up to it.
+    # Pods that already declare a higher minimum are left alone.
+    app_min = podfile_properties['ios.deploymentTarget'] || '16.4'
+    installer.pods_project.targets.each do |target|
+      target.build_configurations.each do |bc|
+        current = bc.build_settings['IPHONEOS_DEPLOYMENT_TARGET']
+        if current.nil? || Gem::Version.new(current) < Gem::Version.new(app_min)
+          bc.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = app_min
+        end
+      end
+    end
   end
 end

@@ -17,9 +17,7 @@ jest.mock('@/features/reader/lib/offline-download', () => ({
   ...jest.requireActual('@/features/reader/lib/offline-download'),
   enumerateOfflineReadables: jest.fn(),
 }));
-const mockEnum = enumerateOfflineReadables as jest.MockedFunction<
-  typeof enumerateOfflineReadables
->;
+const mockEnum = enumerateOfflineReadables as jest.MockedFunction<typeof enumerateOfflineReadables>;
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
@@ -104,11 +102,35 @@ describe('readerDownloads reducers (pure)', () => {
     s.complete('page:file:9', ['/p/page_file_9/page-0']);
     // Only file 2 is actually on disk; file 9's directory is gone.
     mockEnum.mockResolvedValueOnce([
-      { readableKey: 'page_file_2', manifest: { type: 'comics', localPaths: [] }, bytes: 1, lastReadAt: 0 },
+      {
+        readableKey: 'page_file_2',
+        manifest: { type: 'comics', localPaths: [] },
+        bytes: 1,
+        lastReadAt: 0,
+      },
     ]);
     await reconcileDownloadsWithDisk();
     expect(useReaderDownloads.getState().getDownload('page:file:2')).toBeDefined();
     expect(useReaderDownloads.getState().getDownload('page:file:9')).toBeUndefined();
+  });
+
+  it('reconcileDownloadsWithDisk drops orphan folders but keeps an in-flight partial', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const blob = require('../../mocks/blob-util');
+    blob.__resetBlobUtil();
+    blob.__setDirContents('/mock/Documents/reader', ['page_file_5', 'page_file_6']);
+    // Both folders are older than the sweep's grace period.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fsMock = require('react-native-blob-util').default.fs;
+    const realStat = fsMock.stat.getMockImplementation();
+    fsMock.stat.mockImplementation(async () => ({ size: '0', lastModified: '0' }));
+    useReaderDownloads.getState().enqueue('page:file:5', {}); // partial, store knows it
+    mockEnum.mockResolvedValueOnce([]);
+    await reconcileDownloadsWithDisk();
+    const unlinked = blob.__getUnlinked() as string[];
+    expect(unlinked).toContain('/mock/Documents/reader/page_file_6');
+    expect(unlinked).not.toContain('/mock/Documents/reader/page_file_5');
+    fsMock.stat.mockImplementation(realStat);
   });
 
   it('reconcileDownloadsWithDisk keeps in-flight (non-done) entries', async () => {

@@ -111,8 +111,18 @@ describe('GET /api/library/summary', () => {
     });
     const v1a = await insertVolume({ seriesId: s1, number: 1 });
     const v1b = await insertVolume({ seriesId: s1, number: 2 });
-    await insertLibraryFile({ seriesId: s1, volumeId: v1a, path: '/media/s1/v1.cbz', sizeBytes: 100 });
-    await insertLibraryFile({ seriesId: s1, volumeId: v1b, path: '/media/s1/v2.cbz', sizeBytes: 100 });
+    await insertLibraryFile({
+      seriesId: s1,
+      volumeId: v1a,
+      path: '/media/s1/v1.cbz',
+      sizeBytes: 100,
+    });
+    await insertLibraryFile({
+      seriesId: s1,
+      volumeId: v1b,
+      path: '/media/s1/v2.cbz',
+      sizeBytes: 100,
+    });
 
     // Series B: 2 volumes total, 2 imported → NOT MISSING
     const s2 = await insertSeries({
@@ -126,8 +136,18 @@ describe('GET /api/library/summary', () => {
     });
     const v2a = await insertVolume({ seriesId: s2, number: 1 });
     const v2b = await insertVolume({ seriesId: s2, number: 2 });
-    await insertLibraryFile({ seriesId: s2, volumeId: v2a, path: '/media/s2/v1.cbz', sizeBytes: 100 });
-    await insertLibraryFile({ seriesId: s2, volumeId: v2b, path: '/media/s2/v2.cbz', sizeBytes: 100 });
+    await insertLibraryFile({
+      seriesId: s2,
+      volumeId: v2a,
+      path: '/media/s2/v1.cbz',
+      sizeBytes: 100,
+    });
+    await insertLibraryFile({
+      seriesId: s2,
+      volumeId: v2b,
+      path: '/media/s2/v2.cbz',
+      sizeBytes: 100,
+    });
 
     // Series C: monitoring=none, 5 volumes, 0 imported → NOT COUNTED as missing (unmonitored)
     const s3 = await insertSeries({

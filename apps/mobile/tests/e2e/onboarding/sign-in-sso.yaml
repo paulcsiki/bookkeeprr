@@ -1,0 +1,38 @@
+appId: com.bookkeeprr.app
+# Single sign-on variants (mock hosts): srv-both offers password + SSO,
+# srv-sso is SSO only. AUTOAUTH (baked into the mocked suite) completes the
+# in-app browser hand-off with the fixed exchange code.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- launchApp: { clearState: true }
+- assertVisible: { id: 'screen-welcome' }
+- tapOn: { id: 'btn-get-started' }
+- tapOn: { id: 'input-server-url' }
+- inputText: 'https://srv-both'
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: { id: 'screen-sign-in' }
+    timeout: 15000
+- assertVisible: { id: 'input-email' }
+- extendedWaitUntil:
+    visible: 'Sign in with Authentik'
+    timeout: 10000
+- takeScreenshot: onb-12-sign-in-sso-also
+- tapOn: { id: 'server-chip' }
+- assertVisible: { id: 'screen-server-url' }
+- tapOn: { id: 'btn-clear-url' }
+- tapOn: { id: 'input-server-url' }
+- inputText: 'https://srv-sso'
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: { id: 'screen-sign-in' }
+    timeout: 15000
+- assertNotVisible: { id: 'input-email' }
+- assertVisible: 'Email and password sign-in is turned off on this server.'
+- takeScreenshot: onb-13-sign-in-sso-only
+- tapOn: { id: 'btn-sso' }
+- extendedWaitUntil:
+    visible: { id: 'screen-connected' }
+    timeout: 15000

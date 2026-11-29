@@ -1,0 +1,95 @@
+appId: com.bookkeeprr.app
+# Device check, real server behind the fault proxy (setup as in
+# server-down-recovery.yaml), run by hand. BK_RUN is a replay run seeded as
+# 'running' with no job behind it, so it never finishes:
+#   insert into replay_runs (triggered_at, status, weights_snapshot_json,
+#     adult_filter_snapshot_json) values (<now ms>, 'running', '{}', '{}');
+#
+#   1. Series More > Replay matcher on 'Seed Manga' (series 7) starts a
+#      replay and opens its run screen.
+#   2. The running run's screen polls every 5 s in the foreground, makes no
+#      request while the app is in the background, and polls again when the
+#      app comes back.
+---
+- runScript: { file: scripts/proxy.js, env: { DC: 'reset' } }
+- runFlow:
+    file: subflows/sign-in.yaml
+    env:
+      BK_SERVER_URL: '${BK_PROXY_URL}'
+
+# ── 1. Replay matcher from the series menu. ──
+- scrollUntilVisible:
+    element: { id: 'grid-card-7' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-7' }
+- extendedWaitUntil:
+    visible: { id: 'btn-series-more' }
+    timeout: 15000
+- tapOn: { id: 'btn-series-more' }
+- tapOn: '.*Replay matcher.*'
+- extendedWaitUntil:
+    visible: { id: 'screen-matcher-run' }
+    timeout: 20000
+- takeScreenshot: replay-01-run-screen
+
+# ── 2. Polling stops in the background. ──
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'back-button' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- tapOn: { id: 'tab-settings' }
+- scrollUntilVisible:
+    element: { id: 'row-matcher' }
+    centerElement: true
+- tapOn: { id: 'row-matcher' }
+- scrollUntilVisible:
+    element: { id: 'matcher-replay-history' }
+    centerElement: true
+- tapOn: { id: 'matcher-replay-history' }
+- extendedWaitUntil:
+    visible: { id: 'replay-run-${BK_RUN}' }
+    timeout: 15000
+- tapOn: { id: 'replay-run-${BK_RUN}' }
+- extendedWaitUntil:
+    visible: { id: 'screen-matcher-run' }
+    timeout: 15000
+- runScript: { file: scripts/proxy.js, env: { DC: 'now', DC_KEY: 't0' } }
+- extendedWaitUntil:
+    visible: { id: 'never-present' }
+    timeout: 16000
+    optional: true
+- runScript:
+    file: scripts/proxy.js
+    env: { DC: 'count?prefix=/api/settings/matcher/replays/${BK_RUN}&since=${output.t0.now}', DC_KEY: 'fg' }
+- assertTrue: ${output.fg.count >= 2}
+- pressKey: Home
+- extendedWaitUntil:
+    visible: { id: 'never-present' }
+    timeout: 3000
+    optional: true
+- runScript: { file: scripts/proxy.js, env: { DC: 'now', DC_KEY: 't1' } }
+- extendedWaitUntil:
+    visible: { id: 'never-present' }
+    timeout: 30000
+    optional: true
+- runScript:
+    file: scripts/proxy.js
+    env: { DC: 'count?prefix=/api/settings/matcher/replays&since=${output.t1.now}', DC_KEY: 'bg' }
+- assertTrue: ${output.bg.count == 0}
+- launchApp: { clearState: false, stopApp: false }
+- runScript: { file: scripts/proxy.js, env: { DC: 'now', DC_KEY: 't2' } }
+- extendedWaitUntil:
+    visible: { id: 'never-present' }
+    timeout: 12000
+    optional: true
+- runScript:
+    file: scripts/proxy.js
+    env: { DC: 'count?prefix=/api/settings/matcher/replays/${BK_RUN}&since=${output.t2.now}', DC_KEY: 'back' }
+- assertTrue: ${output.back.count >= 1}

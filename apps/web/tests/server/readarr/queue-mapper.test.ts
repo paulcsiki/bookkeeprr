@@ -7,7 +7,8 @@ function makeRow(over: Partial<QueueJoinRow> = {}): QueueJoinRow {
     downloadStatus: 'downloading',
     downloadAddedAt: new Date('2026-05-24T10:00:00Z'),
     downloadError: null,
-    qbtHash: 'abc123',
+    clientRef: 'abc123',
+    client: 'qbittorrent',
     releaseTitle: 'Foo v01 (2024)',
     releaseSizeBytes: 1024 * 1024,
     seriesId: 10,
@@ -69,5 +70,13 @@ describe('downloadRowToQueueRecord', () => {
   it('emits bookId=null when volumeId is null', () => {
     const r = downloadRowToQueueRecord(makeRow({ volumeId: null }));
     expect(r.bookId).toBeNull();
+  });
+});
+
+describe('downloadRowToQueueRecord client names', () => {
+  it('reports an rtorrent download as rTorrent', () => {
+    const r = downloadRowToQueueRecord(makeRow({ client: 'rtorrent' }));
+    expect(r.downloadClient).toBe('rTorrent');
+    expect(r.protocol).toBe('torrent');
   });
 });

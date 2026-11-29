@@ -18,9 +18,7 @@ const VolumeInfo = z.object({
       extraLarge: z.string().optional(),
     })
     .optional(),
-  industryIdentifiers: z
-    .array(z.object({ type: z.string(), identifier: z.string() }))
-    .optional(),
+  industryIdentifiers: z.array(z.object({ type: z.string(), identifier: z.string() })).optional(),
 });
 
 const Volume = z.object({

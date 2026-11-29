@@ -1,0 +1,103 @@
+appId: com.bookkeeprr.app
+# Tablet design-parity screenshot tour: the iPad / unfolded-foldable shell (sidebar,
+# Home, Library, Series, readers, Settings two-pane, Activity). Run by
+# `scripts/mobile-e2e-mac.sh --screenshots --tablet` (the harness picks this flow for
+# tablet and Duo passes; phones use scripts/mobile-e2e/screenshots.yaml). Seeded real
+# server: series 1 'Seed Ebook' (book series 1 / owned-book-1), 2 'Seed Comic',
+# 6 an audiobook, group 1. Not part of any CI suite.
+#
+# Every step past sign-in is optional so one moved testID costs a screenshot, not the
+# tour; check the shots (a skipped navigation repeats the previous screen). Compare
+# them with the approved tablet designs.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: subflows/connected-real-server.yaml }
+- tapOn: { id: 'btn-update-dismiss', optional: true }
+- setOrientation: PORTRAIT
+- waitForAnimationToEnd: { timeout: 5000 }
+
+# --- Library (portrait): toolbar, grid, then list ---
+- extendedWaitUntil: { visible: { id: 'grid-card-.*' }, timeout: 30000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: t01-library-portrait
+- tapOn: { id: 'btn-filter', optional: true }
+- extendedWaitUntil: { visible: { id: 'filter-sheet' }, timeout: 8000, optional: true }
+- takeScreenshot: t02-filter-sheet
+- tapOn: { id: 'sheet-close|sheet-done|sheet-cancel', optional: true }
+- tapOn: { id: 'library-view-list', optional: true }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: t03-library-list
+- tapOn: { id: 'library-view-grid', optional: true }
+
+# --- Series (split pane on tablet) ---
+- tapOn: { id: 'grid-card-2', optional: true }
+- extendedWaitUntil: { visible: { id: 'screen-series-overview' }, timeout: 15000, optional: true }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: t04-series-overview
+
+# --- Home, Calendar, Activity ---
+- tapOn: { id: 'tab-home', optional: true }
+- extendedWaitUntil: { visible: { id: 'screen-home' }, timeout: 15000, optional: true }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: t05-home
+- scrollUntilVisible: { element: { id: 'home-calendar' }, centerElement: true, timeout: 15000, optional: true }
+- tapOn: { id: 'home-calendar', optional: true }
+- extendedWaitUntil: { visible: { id: 'cal-grid' }, timeout: 10000, optional: true }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: t06-calendar
+- tapOn: { id: 'tab-home', optional: true }
+- tapOn: { id: 'shell-activity-button', optional: true }
+- extendedWaitUntil: { visible: { id: 'screen-activity' }, timeout: 15000, optional: true }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: t07-activity
+
+# --- Discover and Settings two-pane ---
+- tapOn: { id: 'tab-discover', optional: true }
+- extendedWaitUntil: { visible: { id: 'screen-discover' }, timeout: 15000, optional: true }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: t08-discover
+- tapOn: { id: 'tab-settings', optional: true }
+- extendedWaitUntil: { visible: { id: 'settings-split' }, timeout: 15000, optional: true }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: t09-settings-account
+- tapOn: { id: 'set-nav-appearance', optional: true }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: t10-settings-appearance
+
+# --- Readers (landscape, as the reader flows run) ---
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'tab-library', optional: true }
+- tapOn: { id: 'tab-library', optional: true }
+- scrollUntilVisible: { element: { id: 'book-series-row-1' }, centerElement: true, timeout: 15000, optional: true }
+- takeScreenshot: t11-library-landscape
+- tapOn: { id: 'book-series-row-1', optional: true }
+- scrollUntilVisible: { element: { id: 'owned-book-1' }, timeout: 10000, centerElement: true, optional: true }
+- tapOn: { id: 'owned-book-1', optional: true }
+- extendedWaitUntil: { visible: { id: 'screen-series-overview' }, timeout: 15000, optional: true }
+- takeScreenshot: t12-book-series-landscape
+- tapOn: { id: 'btn-primary-action', optional: true }
+- extendedWaitUntil: { visible: { id: 'reader-epub' }, timeout: 20000, optional: true }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: t13-reader-epub
+- tapOn: { id: 'reader-back', optional: true }
+- tapOn: { id: 'back-button', optional: true }
+- tapOn: { id: 'tab-library', optional: true }
+- scrollUntilVisible: { element: { id: 'grid-card-6' }, centerElement: true, timeout: 15000, optional: true }
+- tapOn: { id: 'grid-card-6', optional: true }
+- extendedWaitUntil: { visible: { id: 'screen-series-overview' }, timeout: 15000, optional: true }
+- tapOn: { id: 'btn-primary-action', optional: true }
+- extendedWaitUntil: { visible: { id: 'reader-audio-chapters' }, timeout: 20000, optional: true }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: t14-reader-audio
+
+# --- Sidebar (landscape) and Settings two-pane (landscape) ---
+- setOrientation: PORTRAIT
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'tab-settings', optional: true }
+- tapOn: { id: 'sidebar-toggle', optional: true }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: t15-sidebar

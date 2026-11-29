@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
+import { requestWith, sessionCookie } from '../helpers/sessions';
 import { expectShape } from '../../helpers/assert-spec';
 import { ErrorResponse, MessageResponse } from '@/server/openapi/schemas/common';
 import { MalSettingsResponse, SettingsOkResponse } from '@/server/openapi/schemas/settings';
@@ -40,14 +41,14 @@ async function userCookie(): Promise<string> {
 describe('GET/PUT /api/settings/mal', () => {
   it('GET returns redacted clientId when set', async () => {
     await malClientIdSetting.set('secret-id');
-    const res = await GET();
+    const res = await GET(requestWith(await sessionCookie('admin', 'reader-admin')));
     await expectShape(MalSettingsResponse, res, 'GET /api/settings/mal');
     const body = await res.json();
     expect(body.clientId).toBe('****');
   });
 
   it('GET returns empty string when not set', async () => {
-    const res = await GET();
+    const res = await GET(requestWith(await sessionCookie('admin', 'reader-admin')));
     const body = await res.json();
     expect(body.clientId).toBe('');
   });
@@ -130,5 +131,19 @@ describe('GET/PUT /api/settings/mal', () => {
     );
     expect(res.status).toBe(400);
     await expectShape(ErrorResponse, res, 'PUT /api/settings/mal (400)');
+  });
+});
+
+describe('GET /api/settings/mal is admin-only', () => {
+  it('401 without a session', async () => {
+    const res = await GET(requestWith(null));
+    expect(res.status).toBe(401);
+    await expectShape(MessageResponse, res, 'GET /api/settings/mal (401)');
+  });
+
+  it('403 for a member', async () => {
+    const res = await GET(requestWith(await sessionCookie('user', 'reader-member')));
+    expect(res.status).toBe(403);
+    await expectShape(MessageResponse, res, 'GET /api/settings/mal (403)');
   });
 });

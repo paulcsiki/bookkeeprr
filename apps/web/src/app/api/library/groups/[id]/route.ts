@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { countMisplacedFiles, seriesIdsInGroupTree } from '@/server/importer/misplaced';
 import { z } from 'zod';
 import { requireAdmin } from '@/server/auth/require-admin';
 import { recordAuditEvent } from '@/server/audit/record';
@@ -84,6 +85,9 @@ export async function PATCH(
     path: (await groupPath(updated.id)).join(' / '),
     seriesCount: counts.get(updated.id)?.seriesCount ?? 0,
     subgroupCount: counts.get(updated.id)?.subgroupCount ?? 0,
+    // The group path is part of every member's folder: report how many files
+    // a rename would move (nothing moves here).
+    misplacedFiles: await countMisplacedFiles(await seriesIdsInGroupTree(updated.id)),
   });
 }
 

@@ -17,7 +17,16 @@ describe('THEME_LABELS', () => {
   });
 
   it('keeps every theme key — rename is labels-only', () => {
-    expect([...ACCENT_THEMES]).toEqual(['violet', 'amber', 'rose', 'teal', 'sky', 'lime', 'mono', 'ink']);
+    expect([...ACCENT_THEMES]).toEqual([
+      'violet',
+      'amber',
+      'rose',
+      'teal',
+      'sky',
+      'lime',
+      'mono',
+      'ink',
+    ]);
   });
 
   it('preserves hue values (no token retune in this phase)', () => {

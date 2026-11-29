@@ -1,11 +1,14 @@
+import { NON_ADMIN_SETTINGS_HOME } from '@/components/shell/settings-nav';
 import { redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
 import { getSessionByToken } from '@/server/db/sessions';
 import { getUser } from '@/server/db/users';
-import { oidcConfigSetting } from '@/server/db/settings/oidc';
+import { oidcConfigSetting, isLocalLoginForcedOn } from '@/server/db/settings/oidc';
 import { forwardAuthConfigSetting } from '@/server/db/settings/forward-auth';
-import { PageHeader } from '@/components/shell/PageHeader';
+import { activeUntrustedProxyWarning } from '@/server/auth/forward-auth/peer';
+import { Cards, PageHead } from '@/components/settings/ui';
 import { OidcForm, type OidcFormConfig } from './OidcForm';
+import { PublicUrlForm } from './PublicUrlForm';
 import { ForwardAuthForm, type ForwardAuthFormConfig } from './ForwardAuthForm';
 
 export const dynamic = 'force-dynamic';
@@ -20,23 +23,35 @@ export default async function SettingsAuthPage(): Promise<React.JSX.Element> {
   if (session === null || session.expiresAt <= new Date()) redirect('/login?next=/settings/auth');
   const user = await getUser(session.userId);
   if (user === null || user.disabled) redirect('/login?next=/settings/auth');
-  if (user.role !== 'admin') redirect('/settings');
+  if (user.role !== 'admin') redirect(NON_ADMIN_SETTINGS_HOME);
 
   const oidc = await oidcConfigSetting.get();
   const fwd = await forwardAuthConfigSetting.get();
   const oidcInitial: OidcFormConfig = {
     ...oidc,
     clientSecret: oidc.clientSecret.length > 0 ? MASK : '',
+    localLoginDisabled: oidc.localLoginDisabled ?? false,
   };
-  const forwardInitial: ForwardAuthFormConfig = { ...fwd };
+  // Never send the shared secret to the browser.
+  const forwardInitial: ForwardAuthFormConfig = {
+    ...fwd,
+    secretHeaderName: fwd.secretHeaderName ?? '',
+    secretValue: (fwd.secretValue ?? '').length > 0 ? MASK : '',
+  };
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Authentication"
-        subtitle="Configure single sign-on providers. Local username and password sign-in always remains available as a fallback."
+    <>
+      <PageHead
+        title="Sign-in"
+        desc="Email and password sign-in works unless you turn it off. Add single sign-on through your identity provider, or reverse-proxy sign-in through your proxy."
       />
-      <OidcForm initial={oidcInitial} />
-      <ForwardAuthForm initial={forwardInitial} />
-    </div>
+      <Cards>
+        <PublicUrlForm />
+        <OidcForm initial={oidcInitial} localLoginForcedOn={isLocalLoginForcedOn()} />
+        <ForwardAuthForm
+          initial={forwardInitial}
+          proxyWarning={activeUntrustedProxyWarning(fwd.trustedProxies)}
+        />
+      </Cards>
+    </>
   );
 }

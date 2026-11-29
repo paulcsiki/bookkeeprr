@@ -1,0 +1,60 @@
+appId: com.bookkeeprr.app
+# Harness real-server flow: a member (non-admin) opens Settings >
+# Naming and gets the read-only page: templates and previews for every
+# content type under "Only an administrator can change naming.", with no
+# Reset, no token chips and no Save.
+# Sign-in mirrors ../onboarding/connected-real-server.yaml (the harness's
+# real-server marker) with the member's credentials.
+# Seed: member@example.com / member-password-1234 (role user) from
+# apps/web/scripts/e2e-seed-readables.ts.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow:
+    file: ../devcheck/subflows/sign-in.yaml
+    env:
+      BK_EMAIL: 'member@example.com'
+      BK_PASSWORD: 'member-password-1234'
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'row-naming' }
+    centerElement: true
+    timeout: 15000
+- tapOn: { id: 'row-naming' }
+- extendedWaitUntil:
+    visible: { id: 'naming-example' }
+    timeout: 15000
+- assertVisible: { id: 'naming-readonly-note' }
+- assertVisible: '.*Only an administrator can change naming.*'
+- assertNotVisible: { id: 'naming-reset' }
+- assertNotVisible: { id: 'naming-token-.*' }
+- takeScreenshot: naming-member-01-manga
+# Every content type shows its templates and a preview.
+- tapOn: { id: 'naming-ct-ebook' }
+- extendedWaitUntil:
+    visible: 'Book folder'
+    timeout: 10000
+- assertVisible: { id: 'naming-example-text' }
+- assertNotVisible: { id: 'naming-reset' }
+- takeScreenshot: naming-member-02-ebook
+# The type chips scroll sideways: bring Audiobooks in from the right.
+- swipe:
+    from: { id: 'naming-ct-ebook' }
+    direction: LEFT
+- tapOn: { id: 'naming-ct-audiobook' }
+- assertVisible: { id: 'naming-example-text' }
+- swipe:
+    from: { id: 'naming-ct-audiobook' }
+    direction: RIGHT
+- tapOn: { id: 'naming-ct-comic' }
+- assertVisible: { id: 'naming-example-text' }
+# A template field is read-only: tapping it opens no keyboard and no Save bar.
+- tapOn: { id: 'naming-input-.*', index: 0 }
+- assertNotVisible: 'Save'
+- assertNotVisible: { id: 'naming-token-.*' }
+- takeScreenshot: naming-member-03-comic

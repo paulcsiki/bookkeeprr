@@ -3,7 +3,7 @@ import { MatcherAutoReplayPatchBody } from '@/server/openapi/schemas/settings';
 import { requireAdmin } from '@/server/auth/require-admin';
 import { matcherAutoReplaySetting } from '@/server/db/settings/matcher';
 import { recordAuditEvent } from '@/server/audit/record';
-import { extractProxyIp, extractClientIp } from '@/server/auth/forward-auth/peer';
+import { extractPeerIp, extractClientIp } from '@/server/auth/forward-auth/peer';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,7 +36,7 @@ export async function PATCH(req: Request): Promise<NextResponse> {
     target: { kind: 'settings', id: 'matcher-auto-replay' },
     metadata: { from: prev, to: parsed.data.enabled },
     context: {
-      peerIp: extractProxyIp(req),
+      peerIp: extractPeerIp(req),
       clientIp: extractClientIp(req),
       userAgent: req.headers.get('user-agent'),
     },

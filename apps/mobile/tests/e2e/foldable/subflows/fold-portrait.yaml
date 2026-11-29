@@ -1,0 +1,6 @@
+appId: com.bookkeeprr.app
+# What a person does: turn the phone upright, then close it. The cover screen is a phone.
+---
+- setOrientation: PORTRAIT
+- waitForAnimationToEnd: { timeout: 5000 }
+- runFlow: { file: fold.yaml }

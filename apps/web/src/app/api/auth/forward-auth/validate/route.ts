@@ -2,14 +2,22 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireAdmin } from '@/server/auth/require-admin';
 import { isCidrValid, isIpInCidrList } from '@/server/auth/forward-auth/cidr';
-import { extractProxyIp, extractClientIp } from '@/server/auth/forward-auth/peer';
+import { extractPeerIp, extractClientIp } from '@/server/auth/forward-auth/peer';
+import { forwardAuthSecretMatches } from '@/server/auth/forward-auth/middleware';
+import { forwardAuthConfigSetting, hasForwardAuthSecret } from '@/server/db/settings/forward-auth';
 
 export const dynamic = 'force-dynamic';
 
 const Body = z.object({
   trustedProxies: z.array(z.string()),
   userHeader: z.string().min(1),
+  // Optional shared-secret header to check. A blank or masked value falls back
+  // to the stored secret, so the form can validate without re-typing it.
+  secretHeaderName: z.string().max(256).optional(),
+  secretValue: z.string().max(1024).optional(),
 });
+
+const MASK = '••••••••';
 
 export async function POST(req: Request): Promise<NextResponse> {
   const ctx = await requireAdmin(req);
@@ -36,20 +44,35 @@ export async function POST(req: Request): Promise<NextResponse> {
     );
   }
 
-  const peer = extractProxyIp(req);
-  const client = extractClientIp(req);
+  // The peer is the address that opened the TCP connection (stamped by the
+  // server wrapper). It must be the proxy's own address; X-Forwarded-For plays
+  // no part in the trust decision.
+  const peer = extractPeerIp(req);
+  const client = extractClientIp(req, parsed.data.trustedProxies);
   const headerValue = req.headers.get(parsed.data.userHeader);
 
   const peerInTrustedProxies = peer !== null && isIpInCidrList(peer, parsed.data.trustedProxies);
   const userHeaderPresent = headerValue !== null && headerValue.length > 0;
 
+  const stored = await forwardAuthConfigSetting.get();
+  const typed = parsed.data.secretValue ?? '';
+  const secretCfg = {
+    ...stored,
+    secretHeaderName: (parsed.data.secretHeaderName ?? stored.secretHeaderName ?? '').trim(),
+    secretValue: typed.length > 0 && typed !== MASK ? typed : (stored.secretValue ?? ''),
+  };
+  const secretHeaderRequired = hasForwardAuthSecret(secretCfg);
+  const secretHeaderMatches = forwardAuthSecretMatches(req, secretCfg);
+
   return NextResponse.json({
-    ready: peerInTrustedProxies && userHeaderPresent,
+    ready: peerInTrustedProxies && userHeaderPresent && secretHeaderMatches,
     peerIp: peer,
     clientIp: client,
     peerInTrustedProxies,
     userHeaderName: parsed.data.userHeader,
     userHeaderPresent,
     userHeaderValue: headerValue,
+    secretHeaderRequired,
+    secretHeaderMatches,
   });
 }

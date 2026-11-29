@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/auth/AuthContext';
 import { createApiClient } from '@/api/client';
+import { invalidateDiscover } from './invalidateDiscover';
 import type { SearchProviders } from '@/api/schemas';
 
 /**
@@ -18,6 +19,9 @@ export function useSaveSearchProviders() {
       const client = createApiClient(state.creds, { onAuthFail: () => signOut() });
       return client.put('/api/settings/search-providers', providers);
     },
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['search-providers'] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['search-providers'] });
+      invalidateDiscover(qc);
+    },
   });
 }

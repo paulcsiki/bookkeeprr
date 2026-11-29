@@ -6,6 +6,13 @@ import { qbtConnectionSetting } from '@/server/db/settings/qbt';
 import { qbtAdoptDescriptor } from '@/server/jobs/kinds/qbt-adopt';
 import { enqueueJob, listJobsByKind } from '@/server/db/jobs';
 import { runOnce } from '@/server/jobs/runner';
+import { ignoreClientRefs, ignoredClientRefs } from '@/server/downloads/adopt-ignore';
+import {
+  __resetTorrentClientForTests,
+  __setTorrentClientForTests,
+  type TorrentClient,
+  type TorrentInfo,
+} from '@/server/torrent-clients';
 import {
   __setQbtFetcherForTests,
   __resetQbtForTests,
@@ -47,7 +54,12 @@ function torrent(name: string, hash: string) {
 function mockQbt(ebookTorrents: ReturnType<typeof torrent>[]): void {
   __setQbtFetcherForTests(async (url) => {
     if (url.endsWith('/api/v2/auth/login')) {
-      return { ok: true, status: 200, headers: { 'set-cookie': 'SID=abc' }, text: async () => 'Ok.' };
+      return {
+        ok: true,
+        status: 200,
+        headers: { 'set-cookie': 'SID=abc' },
+        text: async () => 'Ok.',
+      };
     }
     const cat = new URL(url).searchParams.get('category');
     const body = cat === 'bookkeeprr-ebook' ? ebookTorrents : [];
@@ -73,7 +85,7 @@ describe('qbt_adopt job', () => {
     await runOnce(qbtAdoptDescriptor);
 
     const dls = await listDownloads();
-    const mine = dls.find((d) => d.qbtHash === 'adopthash1');
+    const mine = dls.find((d) => d.clientRef === 'adopthash1');
     expect(mine).toBeTruthy();
     expect(mine?.status).toBe('completed');
     // a completed adoption enqueues an import
@@ -99,7 +111,7 @@ describe('qbt_adopt job', () => {
     await runOnce(qbtAdoptDescriptor);
 
     const dls = await listDownloads();
-    expect(dls.find((d) => d.qbtHash === 'adopthash2')).toBeUndefined();
+    expect(dls.find((d) => d.clientRef === 'adopthash2')).toBeUndefined();
   });
 
   it('does not re-adopt a torrent that already has a download row', async () => {
@@ -120,8 +132,95 @@ describe('qbt_adopt job', () => {
     await enqueueJob('qbt_adopt', {});
     await runOnce(qbtAdoptDescriptor);
 
-    const dls = (await listDownloads()).filter((d) => d.qbtHash === 'adopthash3');
+    const dls = (await listDownloads()).filter((d) => d.clientRef === 'adopthash3');
     expect(dls).toHaveLength(1); // not duplicated
     void seriesId;
+  });
+});
+
+describe('qbt_adopt job on rTorrent', () => {
+  afterEach(() => __resetTorrentClientForTests());
+
+  it('adopt picks up an rTorrent torrent labelled bookkeeprr-ebook', async () => {
+    await insertSeries({
+      contentType: 'ebook',
+      anilistId: 4343,
+      status: 'finished',
+      rootPath: '/media/books/Atomic Habits',
+      qualityProfileId: h.qpId,
+      titleEnglish: 'Atomic Habits',
+      author: 'James Clear',
+      totalVolumes: 1,
+    });
+    const asked: string[] = [];
+    const t: TorrentInfo = {
+      hash: 'rthash1',
+      name: 'Atomic Habits by James Clear EPUB',
+      category: 'bookkeeprr-ebook',
+      status: 'completed',
+      progress: 1,
+      sizeBytes: 5_000_000,
+      completedBytes: 5_000_000,
+      downloadSpeed: 0,
+      eta: null,
+      seeds: 0,
+      addedAt: null,
+      contentRoot: '/x',
+      ratio: 0,
+      seedingSeconds: null,
+      rawState: 'started complete',
+    };
+    const c: TorrentClient = {
+      kind: 'rtorrent',
+      label: 'rTorrent',
+      test: async () => ({ version: '1' }),
+      add: async () => {},
+      listByCategory: async (cat) => {
+        asked.push(cat);
+        return cat === 'bookkeeprr-ebook' ? [t] : [];
+      },
+      listByHashes: async () => [],
+      files: async () => [],
+      pause: async () => {},
+      resume: async () => {},
+      pauseAll: async () => {},
+      remove: async () => {},
+      mapPath: (p) => p,
+    };
+    __setTorrentClientForTests(c);
+
+    await enqueueJob('qbt_adopt', {});
+    await runOnce(qbtAdoptDescriptor);
+
+    const mine = (await listDownloads()).find((d) => d.clientRef === 'rthash1');
+    expect(mine?.client).toBe('rtorrent');
+    expect(mine?.status).toBe('completed');
+    expect(asked).toContain('bookkeeprr-ebook');
+    expect((await listJobsByKind('import')).length).toBeGreaterThan(0);
+  });
+});
+
+describe('qbt_adopt job - cleared rows', () => {
+  it('never re-adopts a torrent whose download row the user cleared', async () => {
+    await insertSeries({
+      contentType: 'ebook',
+      anilistId: 4343,
+      status: 'finished',
+      rootPath: '/media/books/Atomic Habits',
+      qualityProfileId: h.qpId,
+      titleEnglish: 'Atomic Habits',
+      author: 'James Clear',
+      totalVolumes: 1,
+    });
+    await ignoreClientRefs([{ client: 'qbittorrent', clientRef: 'ClearedHash' }]);
+    await ignoreClientRefs([{ client: 'qbittorrent', clientRef: 'gonehash' }]);
+    mockQbt([torrent('Atomic Habits by James Clear EPUB', 'clearedhash')]);
+
+    await enqueueJob('qbt_adopt', {});
+    await runOnce(qbtAdoptDescriptor);
+
+    expect((await listDownloads()).find((d) => d.clientRef === 'clearedhash')).toBeUndefined();
+    // A cleared torrent the client no longer holds is forgotten.
+    expect([...(await ignoredClientRefs('qbittorrent'))]).toEqual(['clearedhash']);
   });
 });

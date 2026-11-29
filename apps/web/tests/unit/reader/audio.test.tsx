@@ -117,4 +117,34 @@ describe('AudioReader', () => {
     expect(screen.getAllByText('Chapter One').length).toBeGreaterThan(0);
     expect(screen.getByText('Chapter Two')).toBeTruthy();
   });
+
+  it('has a whole-book scrubber with elapsed and remaining that seeks across tracks', () => {
+    // Two 600s tracks, resumed at 700s of 1200s.
+    const manifest = audioManifest({ position: 700 / 1200, locator: { sec: 700 } });
+    manifest.tracks = [
+      { idx: 0, fileId: 9, durationSec: 600, title: 'Ch1' },
+      { idx: 1, fileId: 10, durationSec: 600, title: 'Ch2' },
+    ];
+    manifest.chapters = [];
+    manifest.totalSec = 1200;
+    const { container } = render(
+      <Wrapper>
+        <AudioReader manifest={manifest} />
+      </Wrapper>,
+    );
+    const book = screen.getByLabelText('Position in book') as HTMLInputElement;
+    expect(book.max).toBe('1200');
+    expect(book.value).toBe('700');
+    // Elapsed / remaining for the whole book.
+    expect(screen.getByTestId('audio-book-elapsed').textContent).toBe('11:40');
+    expect(screen.getByTestId('audio-book-remaining').textContent).toBe('-8:20');
+    // Dragging back into the first track swaps the file and seeks inside it.
+    fireEvent.change(book, { target: { value: '120' } });
+    const audio = container.querySelector('audio')!;
+    expect(audio.getAttribute('src') ?? '').toContain('/api/reader/audio/9');
+    fireEvent(audio, new Event('loadedmetadata'));
+    expect(audio.currentTime).toBe(120);
+    // The chapter position is still there alongside it.
+    expect(screen.getByLabelText('Position in chapter')).toBeTruthy();
+  });
 });

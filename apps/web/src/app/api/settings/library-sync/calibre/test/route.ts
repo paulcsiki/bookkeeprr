@@ -1,12 +1,16 @@
 import { NextResponse } from 'next/server';
-import { calibreSetting, isCalibreConfigured } from '@/server/db/settings/calibre';
+import { requireAdmin } from '@/server/auth/require-admin';
+import { calibreSetting, hasCalibreConnection } from '@/server/db/settings/calibre';
 import { refreshLibrary, CalibreError } from '@/server/library-sync/calibre';
 
 export const dynamic = 'force-dynamic';
 
-export async function POST(): Promise<NextResponse> {
+export async function POST(req: Request): Promise<NextResponse> {
+  const ctx = await requireAdmin(req);
+  if ('status' in ctx) return NextResponse.json({ message: ctx.message }, { status: ctx.status });
   const cfg = await calibreSetting.get();
-  if (!isCalibreConfigured(cfg)) {
+  // Testing works while turned off: off only means imports do not use it.
+  if (!hasCalibreConnection(cfg)) {
     return NextResponse.json({ error: 'not configured' }, { status: 503 });
   }
   try {

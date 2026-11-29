@@ -1,0 +1,42 @@
+appId: com.bookkeeprr.app
+# Real server. Once the screen has settled after the keyboard opens (iOS 27 keeps
+# a stale accessibility frame for the Save bar for a few seconds), one tap on the
+# floating Save bar's Save must save (the tap must not be spent dismissing the
+# keyboard): edit a Naming template, wait for the screen to settle, tap Save
+# once, and the bar clears. The template is reset at the end. Sign-in is
+# ../onboarding/connected-real-server.yaml.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 10000
+- scrollUntilVisible:
+    element: { id: 'row-naming' }
+    centerElement: true
+- tapOn: { id: 'row-naming' }
+- extendedWaitUntil:
+    visible: { id: 'naming-example' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'naming-input-series_folder' }
+    centerElement: true
+- tapOn: { id: 'naming-input-series_folder', point: '97%,50%' }
+- inputText: ' H'
+# Immediate tap, no settle wait: on iOS 27 the Save button's accessibility frame was
+# stale (the pre-keyboard position) for several seconds, so an id tap landed on the
+# keyboard. The Maestro log shows the frame it tapped; the screenshot the drawn one.
+- takeScreenshot: sbi-01-typed
+- tapOn: { id: 'save-bar-save' }
+- takeScreenshot: sbi-02-after-tap
+- extendedWaitUntil:
+    notVisible: { id: 'save-bar' }
+    timeout: 20000
+- takeScreenshot: sbi-03-saved

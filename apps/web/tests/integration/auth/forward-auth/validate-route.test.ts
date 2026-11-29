@@ -69,19 +69,25 @@ describe('POST /api/auth/forward-auth/validate', () => {
       mkRequest(
         cookie,
         { trustedProxies: ['10.0.0.0/8'], userHeader: 'Remote-User' },
-        { 'x-forwarded-for': '203.0.113.5, 10.0.0.42', 'remote-user': 'alice' },
+        {
+          'x-bookkeeprr-peer': '10.0.0.42',
+          'x-forwarded-for': '203.0.113.5',
+          'remote-user': 'alice',
+        },
       ),
     );
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       ready: boolean;
       peerIp: string;
+      clientIp: string;
       peerInTrustedProxies: boolean;
       userHeaderPresent: boolean;
       userHeaderValue: string;
     };
     expect(body.ready).toBe(true);
     expect(body.peerIp).toBe('10.0.0.42');
+    expect(body.clientIp).toBe('203.0.113.5');
     expect(body.peerInTrustedProxies).toBe(true);
     expect(body.userHeaderPresent).toBe(true);
     expect(body.userHeaderValue).toBe('alice');
@@ -93,10 +99,33 @@ describe('POST /api/auth/forward-auth/validate', () => {
       mkRequest(
         cookie,
         { trustedProxies: ['10.0.0.0/8'], userHeader: 'Remote-User' },
-        { 'x-forwarded-for': '203.0.113.5', 'remote-user': 'alice' },
+        { 'x-bookkeeprr-peer': '203.0.113.5', 'remote-user': 'alice' },
       ),
     );
     expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      ready: boolean;
+      peerIp: string;
+      peerInTrustedProxies: boolean;
+    };
+    expect(body.ready).toBe(false);
+    expect(body.peerIp).toBe('203.0.113.5');
+    expect(body.peerInTrustedProxies).toBe(false);
+  });
+
+  it('a forged X-Forwarded-For does not make an untrusted peer look trusted', async () => {
+    const cookie = await adminCookie();
+    const res = await POST(
+      mkRequest(
+        cookie,
+        { trustedProxies: ['10.0.0.0/8'], userHeader: 'Remote-User' },
+        {
+          'x-bookkeeprr-peer': '203.0.113.5',
+          'x-forwarded-for': '10.0.0.42',
+          'remote-user': 'alice',
+        },
+      ),
+    );
     const body = (await res.json()) as {
       ready: boolean;
       peerIp: string;
@@ -113,7 +142,7 @@ describe('POST /api/auth/forward-auth/validate', () => {
       mkRequest(
         cookie,
         { trustedProxies: ['10.0.0.0/8'], userHeader: 'Remote-User' },
-        { 'x-forwarded-for': '10.0.0.42' },
+        { 'x-bookkeeprr-peer': '10.0.0.42' },
       ),
     );
     expect(res.status).toBe(200);
@@ -128,7 +157,7 @@ describe('POST /api/auth/forward-auth/validate', () => {
       mkRequest(
         cookie,
         { trustedProxies: ['10.0.0.0/8', 'nonsense'], userHeader: 'Remote-User' },
-        { 'x-forwarded-for': '10.0.0.42', 'remote-user': 'alice' },
+        { 'x-bookkeeprr-peer': '10.0.0.42', 'remote-user': 'alice' },
       ),
     );
     expect(res.status).toBe(422);

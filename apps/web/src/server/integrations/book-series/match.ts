@@ -48,3 +48,11 @@ export function stripVolumeSuffix(title: string): StrippedTitle {
 export function nameMatch(a: string, b: string): boolean {
   return normalize(a) === normalize(b);
 }
+
+/**
+ * Strip the "(Unabridged)" / "(Abridged)" edition tag Audible and iTunes append
+ * to most audiobook titles, so "Sabriel (Unabridged)" name-matches "Sabriel".
+ */
+export function stripEditionTag(s: string): string {
+  return s.replace(/\s*\((?:un)?abridged\)\s*/gi, ' ').trim();
+}

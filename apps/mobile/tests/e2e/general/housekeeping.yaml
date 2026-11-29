@@ -1,8 +1,7 @@
-# M3 General group — Housekeeping flow.
-# AUTHORED ONLY (device-run optional): no emulator is wired into this checkout,
-# so this flow is committed for the Maestro suite but not yet exercised on a
-# device. Modeled on tests/e2e/system/cloud.yaml. Housekeeping is admin-gated, so
-# it relies on the AUTOAUTH admin session from the connected onboarding flow.
+# General group - Housekeeping flow.
+# AUTHORED ONLY (device-run optional): modeled on tests/e2e/system/cloud.yaml.
+# Housekeeping is admin-gated, so it relies on the AUTOAUTH admin session from
+# the connected onboarding flow.
 appId: com.bookkeeprr.app
 env:
   EXPO_PUBLIC_MOBILE_E2E: '1'
@@ -11,9 +10,19 @@ env:
 - launchApp: { clearState: true }
 - runFlow: { file: ../onboarding/connected.yaml }
 - tapOn: { id: 'btn-go-library' }
-- tapOn: { text: 'Settings' }
+- tapOn: { id: 'tab-settings' }
 - scrollUntilVisible:
     element: { id: 'row-housekeeping' }
     centerElement: true
 - tapOn: { id: 'row-housekeeping' }
 - assertVisible: { id: 'screen-housekeeping' }
+- extendedWaitUntil:
+    visible: { id: 'hk-backups' }
+    timeout: 10000
+# Run now answers with a toast; a stepper edit raises the save bar.
+- tapOn: { id: 'housekeeping-run' }
+- extendedWaitUntil:
+    visible: 'Housekeeping finished'
+    timeout: 10000
+- tapOn: { id: 'hk-backups-daily-inc' }
+- assertVisible: { id: 'save-bar' }

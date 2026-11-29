@@ -1,0 +1,19 @@
+appId: com.bookkeeprr.app
+# Device check (Android), part 2 of remove-sign-out-fast-1.yaml: open
+# Activity and download 1's Remove sheet.
+---
+- tapOn:
+    id: 'tab-home'
+    repeat: 2
+- extendedWaitUntil:
+    visible: { id: 'home-activity-button' }
+    timeout: 10000
+- tapOn: { id: 'home-activity-button' }
+- extendedWaitUntil:
+    visible: { id: 'queue-open-1' }
+    timeout: 15000
+- tapOn: { id: 'queue-open-1' }
+- tapOn: { id: 'queue-detail-remove' }
+- extendedWaitUntil:
+    visible: { id: 'remove-confirm' }
+    timeout: 5000

@@ -1,22 +1,6 @@
-import { PageHeader } from '@/components/shell/PageHeader';
-import { discoverTrendingSourceSetting } from '@/server/db/settings/discover';
-import { malClientIdSetting, isMalConfigured } from '@/server/db/settings/mal';
-import { DiscoverConfigForm } from './DiscoverConfigForm';
+import { redirect } from 'next/navigation';
 
-export const dynamic = 'force-dynamic';
-
-export default async function DiscoverSettingsPage(): Promise<React.JSX.Element> {
-  const [trendingSource, malConfigured] = await Promise.all([
-    discoverTrendingSourceSetting.get(),
-    malClientIdSetting.get().then(isMalConfigured),
-  ]);
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Discover"
-        subtitle={<>Choose where the Discover &ldquo;Trending now&rdquo; rail gets its titles.</>}
-      />
-      <DiscoverConfigForm initialTrendingSource={trendingSource} malConfigured={malConfigured} />
-    </div>
-  );
+// Moved: this setting now lives on /settings/metadata.
+export default function MovedSettingsPage(): never {
+  redirect('/settings/metadata#discover');
 }

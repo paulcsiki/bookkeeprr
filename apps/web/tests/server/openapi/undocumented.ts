@@ -19,6 +19,14 @@ export const UNDOCUMENTED: UndocumentedEntry[] = [
     reason: 'image proxy/cache for the bundled UI — internal, not part of the public spec',
   },
 
+  // iCalendar feed: a text/calendar body (the spec models JSON only) behind a
+  // query-string token instead of the documented credentials.
+  {
+    path: '/api/calendar/feed.ics',
+    reason:
+      'text/calendar body authenticated by a feed token in the query, which the JSON-only spec cannot model; documented in docs/api.md',
+  },
+
   // ─── Series subroutes that stay internal (the rest of /api/series is in the
   //     registry) ─────────────────────────────────────────────────────────────
   {
@@ -106,7 +114,7 @@ export const UNDOCUMENTED: UndocumentedEntry[] = [
   {
     path: '/api/first-run/media-root',
     reason:
-      'first-run wizard plumbing: persists the media-root choice before any user exists — UI-internal, not part of the curated public surface',
+      'first-run wizard plumbing: persists the media-root choice (open until the first account exists, then admin-only) — UI-internal, not part of the curated public surface',
   },
 
   // ─── UI-internal families (final triage, 2026-06-10) ─────────────────────────
@@ -134,14 +142,18 @@ export const UNDOCUMENTED: UndocumentedEntry[] = [
       'NovelUpdates slug resolver used by the add-series admin flow — depends on an upstream scraper (Byparr/FlareSolverr) and degrades to no-match; UI-internal, not part of the curated public surface',
   },
   {
+    path: '/api/mcp',
+    reason: 'MCP JSON-RPC endpoint, documented in docs/mcp.md',
+  },
+  {
     path: '/api/profile/**',
     reason:
-      'household-member profile dossier consumed by the web/mobile profile screens — session-gated per-user UI payload, not part of the curated public surface',
+      'own-profile dossier consumed by the web/mobile profile screens (other user ids answer 404) - session-gated per-user UI payload, not part of the curated public surface',
   },
   {
     path: '/api/reader/**',
     reason:
-      'in-app reader surface: manifests, binary page/audio/EPUB-resource streams, per-user progress/goals/stats heartbeats — session-gated reader plumbing whose contract is owned by @bookkeeprr/types, not the public spec',
+      'in-app reader surface: manifests, binary page/audio/EPUB-resource streams, per-user progress/bookmarks/goals/stats heartbeats — session-gated reader plumbing whose contract is owned by @bookkeeprr/types, not the public spec',
   },
   {
     path: '/api/updates/**',

@@ -11,11 +11,15 @@ import { insertLibraryFile } from '@/server/db/library-files.js';
 import { DELETE as seriesDelete } from '@/app/api/series/[id]/route.js';
 import { expectShape } from '../../helpers/assert-spec';
 import { ErrorResponse } from '@/server/openapi/schemas/common';
+import { insertUser } from '@/server/db/users';
+import { createSession } from '@/server/db/sessions';
 
 let tmp: string;
 let qpId: number;
 let root: string;
 let prevMediaRoot: string | undefined;
+
+let adminCookie: string;
 
 beforeEach(async () => {
   tmp = mkdtempSync(join(tmpdir(), 'bk-api-delfiles-'));
@@ -26,6 +30,15 @@ beforeEach(async () => {
   mkdirSync(root, { recursive: true });
   migrate(getDb(), { migrationsFolder: './drizzle' });
   qpId = await seedDefaultQualityProfile();
+  // DELETE /api/series/{id} is admin-only.
+  const admin = await insertUser({
+    username: 'admin',
+    passwordHash: 'x',
+    role: 'admin',
+    mustChangePassword: false,
+  });
+  const session = await createSession({ userId: admin.id, userAgent: null, ipAddress: null });
+  adminCookie = `bookkeeprr_session=${session.token}`;
 });
 
 afterEach(() => {
@@ -36,7 +49,10 @@ afterEach(() => {
 });
 
 function delReq(id: number, qs = ''): NextRequest {
-  return new NextRequest(`http://localhost/api/series/${id}${qs}`, { method: 'DELETE' });
+  return new NextRequest(`http://localhost/api/series/${id}${qs}`, {
+    method: 'DELETE',
+    headers: { cookie: adminCookie },
+  });
 }
 
 async function seedSeriesWithFile(anilistId: number): Promise<{ id: number; dir: string }> {

@@ -166,3 +166,38 @@ describe('indexer_poll — content-type filtering', () => {
     expect(stored).toHaveLength(0);
   });
 });
+
+describe('indexer_poll - overlapping runs', () => {
+  it('stamps lastRssAt when the poll starts and never runs twice for one indexer', async () => {
+    const { getIndexer } = await import('@/server/db/indexers');
+    const before = (await getIndexer(indexerId))?.lastRssAt ?? null;
+    let calls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    __setNyaaFetcherForTests(async () => {
+      calls++;
+      await gate;
+      return { ok: true, status: 200, text: async () => RSS('') };
+    });
+
+    const first = indexerPollDescriptor.handler({ indexerId }, 1);
+    // Let the first run reach the indexer query.
+    for (let i = 0; i < 50 && calls === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(calls).toBe(1);
+    const stamped = (await getIndexer(indexerId))?.lastRssAt ?? null;
+    expect(stamped).not.toBeNull();
+    expect(stamped?.getTime()).not.toBe(before?.getTime());
+
+    // A second run for the same indexer (timeout retry or the next fanout)
+    // while the first is still running does nothing.
+    const second = await Promise.race([
+      indexerPollDescriptor.handler({ indexerId }, 2),
+      new Promise((r) => setTimeout(() => r('blocked'), 500)),
+    ]);
+    expect(second).toMatchObject({ skipped: 'already-running', seriesProcessed: 0 });
+    expect(calls).toBe(1);
+
+    release();
+    await first;
+  });
+});

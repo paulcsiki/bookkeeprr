@@ -28,8 +28,7 @@ export function usePeers(
   selfDeviceId: string,
 ): { peers: PeerItem[]; isLoading: boolean } {
   const { state, signOut } = useAuth();
-  const enabled =
-    state.status === 'authenticated' && readableKey !== '' && selfDeviceId !== '';
+  const enabled = state.status === 'authenticated' && readableKey !== '' && selfDeviceId !== '';
 
   const { data, isLoading } = useQuery({
     enabled,

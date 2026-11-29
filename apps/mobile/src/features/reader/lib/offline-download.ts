@@ -7,9 +7,11 @@
 //   - mobi/azw3: the whole file (`/api/reader/ebook/<fileId>/download`) — foliate
 //               renders it client-side from the raw bytes, exactly like pdf.
 //   - audio:     each track file (`/api/reader/audio/<fileId>`)
-//   - epub:      DEFERRED — per-resource extraction (spine/CSS/fonts/images) is
-//               complex and not yet supported offline; `downloadReadable` returns
-//               `{ ok:false, reason:'epub-offline-unsupported' }`.
+//   - epub:      every entry of the archive, listed by
+//               `/api/reader/epub/<fileId>/entries` and fetched one by one from
+//               the resource route into `epub/<entry path>`, so the unchanged
+//               EPUB reader loads `file://…/<opfDir>/<href>` and relative CSS,
+//               images and fonts resolve natively (no unzip on the device).
 //
 // Every request carries the session bearer. Files land under
 // `<DocumentDir>/reader/<safe-readableKey>/…`. A small per-readable JSON
@@ -20,16 +22,40 @@
 // MOCKED in jest (`tests/mocks/blob-util.ts`). The orchestration here is the
 // unit-tested surface — the actual bytes-to-disk is device/CI-verified.
 
+import { isServerAssetUri } from '@/api/asset';
 import ReactNativeBlobUtil, { type ReactNativeBlobUtilConfig } from 'react-native-blob-util';
 import { Platform } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
-import { parseReadableKey, type ReaderManifest } from '@/api/schemas';
+import {
+  parseReadableKey,
+  ReaderManifest as ReaderManifestSchema,
+  type ReaderLocator,
+  type ReaderManifest,
+} from '@/api/schemas';
+import { epubEntryPath } from '@bookkeeprr/logic';
+import { progressAfterCommit } from './loc';
+import {
+  EPUB_CSP_META,
+  documentRoot,
+  documentText,
+  insertEpubCsp,
+  patchDocumentBase64,
+  epubPlaceholderXhtml,
+  IMAGE_PAGE,
+  svgWrapperPath,
+  svgWrapperXhtml,
+} from './epub-csp';
+
+export { EPUB_CSP_META, insertEpubCsp };
+import { currentBearer, getLiveCreds } from '@/auth/live-session';
+import { refreshSession } from '@/auth/session-refresh';
+import { downloadsRoot } from '@/state/downloadsOwner';
 
 const fs = ReactNativeBlobUtil.fs;
 
-/** Root under DocumentDir where offline readables live. */
+/** Root under DocumentDir where the current account's offline readables live (MP7-5). */
 function offlineRoot(): string {
-  return `${fs.dirs.DocumentDir}/reader`;
+  return downloadsRoot();
 }
 
 // ---------------------------------------------------------------------------
@@ -62,6 +88,51 @@ const KNOWN_RELATIVE_ROOTS = ['reader/', 'profile/'] as const;
  * any known stable root (`reader/` or `profile/`) is found in the path and
  * everything from that root onward is kept, regardless of the UUID prefix.
  */
+
+/**
+ * The download's Authorization header, read afresh each time a request is
+ * made (the getter), so a token refresh during a long download or before a
+ * resume is picked up instead of the token the download started with (MR-5).
+ */
+export function liveAuthHeaders(serverUrl: string, token: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  Object.defineProperty(headers, 'Authorization', {
+    enumerable: true,
+    get: () => `Bearer ${currentBearer(serverUrl, token)}`,
+  });
+  return headers;
+}
+
+/**
+ * Renew the signed-in session's token after a download request got a 401
+ * (ML6-1): a token that expired but can be refreshed must not stop the
+ * download with "Sign in again". True when there is now a fresh token for
+ * `serverUrl` (the headers read it through their getter).
+ */
+async function renewBearer(serverUrl: string): Promise<boolean> {
+  const live = getLiveCreds();
+  if (live === null || live.serverUrl !== serverUrl) return false;
+  const r = await refreshSession(live);
+  return r.kind === 'ok';
+}
+
+/** A fetch failure that was the server's 401 (`download failed: 401 for ...`). */
+function isUnauthorized(err: unknown): boolean {
+  return err instanceof Error && /failed: 401\b/.test(err.message);
+}
+
+/** `fetchFile` that renews the token once on a 401 and tries again. */
+export function withTokenRenewal(fetchFile: FetchFile, serverUrl: string): FetchFile {
+  return async (url, headers, savePath, onBytes, onTask) => {
+    try {
+      return await fetchFile(url, headers, savePath, onBytes, onTask);
+    } catch (err) {
+      if (!isUnauthorized(err) || !(await renewBearer(serverUrl))) throw err;
+      return fetchFile(url, headers, savePath, onBytes, onTask);
+    }
+  };
+}
+
 export function toRelative(absPath: string): string {
   if (!absPath.startsWith('/')) return absPath; // already relative
   // Fast path: strip current DocumentDir prefix.
@@ -115,12 +186,94 @@ export function offlineManifestPath(readableKey: string): string {
   return `${localReadableDir(readableKey)}/offline.json`;
 }
 
+/**
+ * Path of the stored reader manifest for an offline copy. The reader opens a
+ * downloaded readable from it when the manifest query can't reach the server.
+ */
+export function readerManifestPath(readableKey: string): string {
+  return `${localReadableDir(readableKey)}/reader-manifest.json`;
+}
+
+/** Store a readable's reader manifest next to its offline files (best-effort). */
+export async function writeStoredReaderManifest(manifest: ReaderManifest): Promise<void> {
+  try {
+    await fs.writeFile(readerManifestPath(manifest.readableKey), JSON.stringify(manifest), 'utf8');
+  } catch {
+    /* best-effort: the reader then needs the network for this copy */
+  }
+}
+
+/** The stored reader manifest for a readable, or null when absent / invalid. */
+export async function readStoredReaderManifest(
+  readableKey: string,
+): Promise<ReaderManifest | null> {
+  try {
+    const path = readerManifestPath(readableKey);
+    if (!(await fs.exists(path))) return null;
+    const parsed = ReaderManifestSchema.safeParse(JSON.parse(await fs.readFile(path, 'utf8')));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Mirror a committed reading position into the stored manifest, so reopening
+ * the offline copy resumes where it was left (a finish reopens at the start,
+ * like the server). No-op when the readable has no stored manifest or its
+ * download is gone (no offline.json).
+ */
+export async function updateStoredReaderProgress(
+  readableKey: string,
+  position: number,
+  locator: ReaderLocator,
+): Promise<void> {
+  const stored = await readStoredReaderManifest(readableKey);
+  if (!stored) return;
+  // The copy may have been removed while reading; writing now would recreate
+  // its folder. Only write while its offline.json is still there.
+  if (!(await fs.exists(offlineManifestPath(readableKey)).catch(() => false))) return;
+  await writeStoredReaderManifest({
+    ...stored,
+    progress: progressAfterCommit(stored.progress, position, locator),
+  });
+}
+
+/** Every stored reader manifest on disk (for opening a paged volume by volume id). */
+export async function listStoredReaderManifests(): Promise<ReaderManifest[]> {
+  let dirs: string[];
+  try {
+    dirs = (await fs.ls(offlineRoot())) ?? [];
+  } catch {
+    return [];
+  }
+  const out: ReaderManifest[] = [];
+  for (const dir of dirs) {
+    if (dir.startsWith('_')) continue;
+    try {
+      const path = `${offlineRoot()}/${dir}/reader-manifest.json`;
+      if (!(await fs.exists(path))) continue;
+      const parsed = ReaderManifestSchema.safeParse(JSON.parse(await fs.readFile(path, 'utf8')));
+      if (parsed.success) out.push(parsed.data);
+    } catch {
+      /* skip unreadable entries */
+    }
+  }
+  return out;
+}
+
 /** The persisted sidecar shape, used by the reader to resolve a local copy. */
 export interface OfflineManifest {
-  type: 'comics' | 'pdf' | 'audio' | 'ebook';
+  type: 'comics' | 'pdf' | 'audio' | 'ebook' | 'epub';
+  /** epub: one entry, the unpacked `reader/<key>/epub` directory. */
   localPaths: string[];
   pageCount?: number;
   trackCount?: number;
+  /** epub: how many archive entries were saved, and their total bytes. */
+  entryCount?: number;
+  totalBytes?: number;
+  /** epub: spine pages saved as a placeholder (read from the server online). */
+  skippedEntries?: string[];
   /** On-device path of the cached cover image, when one was downloaded. */
   coverPath?: string;
   /** The source cover URL (kept as a fallback if the local copy is missing). */
@@ -145,7 +298,12 @@ export interface OfflineManifest {
 }
 
 export type DownloadResult =
-  | { ok: true; localPaths: string[] }
+  | {
+      ok: true;
+      localPaths: string[];
+      /** EPUB: spine pages that couldn't be prepared offline (read online). */
+      skipped?: string[];
+    }
   | { ok: false; reason: string };
 
 export interface DownloadArgs {
@@ -169,6 +327,8 @@ export interface DownloadArgs {
   volumeLabel?: string;
   /** Aggregate progress callback: `pct` 0..100, `bytes` summed across files. */
   onProgress?: (pct: number, bytes: number) => void;
+  /** Injectable JSON fetch (the EPUB entries list). Defaults to global fetch. */
+  fetchJson?: FetchJson;
   /**
    * Injectable per-file fetch — fetch `url` (with `headers`) to `savePath`,
    * reporting per-file byte progress. Defaults to the rnbu-backed downloader.
@@ -231,10 +391,50 @@ export function rnbuDownloadConfig(path: string): ReactNativeBlobUtilConfig {
     : { path, timeout: PER_FILE_TIMEOUT_MS };
 }
 
+/**
+ * True when a response body is an error page rather than the file: any non-2xx
+ * status, or a JSON/HTML body (the API's error envelope, or a login page from
+ * an auth proxy answering 200). react-native-blob-util writes the body to the
+ * target path whatever the status, so callers must delete it.
+ */
+export function isErrorBody(status: number, contentType?: string | null): boolean {
+  if (status < 200 || status >= 300) return true;
+  const ct = (contentType ?? '').toLowerCase();
+  return ct.startsWith('application/json') || ct.startsWith('text/html');
+}
+
+/**
+ * The error test for one EPUB entry: a non-2xx status, or a JSON body (the
+ * API's error envelope) for an entry that isn't itself `.json`. A `text/html`
+ * 200 is a legitimate `.html` chapter here, so the content type alone never
+ * decides; the caller also checks the size against the listed one.
+ */
+export function isEpubEntryErrorBody(
+  status: number,
+  contentType: string | null | undefined,
+  entryPath: string,
+): boolean {
+  if (status < 200 || status >= 300) return true;
+  const ct = (contentType ?? '').toLowerCase();
+  return ct.startsWith('application/json') && !/\.json$/i.test(entryPath);
+}
+
+/** The Content-Type of a react-native-blob-util response's headers (any case). */
+export function contentTypeOf(headers: Record<string, string> | undefined): string | null {
+  if (!headers) return null;
+  const key = Object.keys(headers).find((k) => k.toLowerCase() === 'content-type');
+  return key ? (headers[key] ?? null) : null;
+}
+
+/**
+ * A partial smaller than this is not worth resuming, and is most likely an
+ * error body saved before downloads deleted them: start it over from 0.
+ */
+export const MIN_RESUME_BYTES = 16 * 1024;
+
 /** Default per-file downloader, backed by react-native-blob-util. */
 export const rnbuFetchFile: FetchFile = async (url, headers, savePath, onBytes, onTask) => {
-  const task = ReactNativeBlobUtil.config(rnbuDownloadConfig(savePath))
-    .fetch('GET', url, headers);
+  const task = ReactNativeBlobUtil.config(rnbuDownloadConfig(savePath)).fetch('GET', url, headers);
   // Expose this native task's cancel so the orchestrator can stop the transfer
   // (the partial stays on disk; iOS writes directly to `path`).
   onTask?.(() => {
@@ -245,8 +445,11 @@ export const rnbuFetchFile: FetchFile = async (url, headers, savePath, onBytes, 
     }
   });
   const res = await task.progress((received, total) => onBytes(Number(received), Number(total)));
-  const status = res.info().status;
-  if (status < 200 || status >= 300) {
+  const info = res.info();
+  const status = info.status;
+  if (isErrorBody(status, contentTypeOf(info.headers as Record<string, string> | undefined))) {
+    // The error body was written to savePath: never leave it as "the file".
+    await ReactNativeBlobUtil.fs.unlink(savePath).catch(() => undefined);
     throw new Error(`download failed: ${status} for ${url}`);
   }
   return res.path() || savePath;
@@ -263,7 +466,8 @@ export interface ResumeDeps {
   /** On-disk size of `path` after a write (for the post-append total check). */
   finalSize: (path: string) => Promise<number>;
   /** Fetch `url` (with `headers`) to `path`, reporting bytes; resolves the HTTP
-   *  status + the response's total size (from Content-Range total, else Content-Length).
+   *  status, the response's total size (from Content-Range total, else
+   *  Content-Length) and its Content-Type (to spot an error body).
    *  `onTask` (optional) registers the native task's cancel so a transfer can be
    *  stopped (e.g. on app background) instead of letting iOS restart it from 0. */
   fetchToPath: (
@@ -272,7 +476,9 @@ export interface ResumeDeps {
     path: string,
     onBytes: (received: number, total: number) => void,
     onTask?: OnTask,
-  ) => Promise<{ status: number; total: number }>;
+  ) => Promise<{ status: number; total: number; contentType?: string | null }>;
+  /** Which answers are error bodies (default `isErrorBody`). */
+  isError?: (status: number, contentType?: string | null) => boolean;
 }
 
 /** Parse the TOTAL from a `Content-Range: bytes A-B/TOTAL` header (case-insensitive). */
@@ -285,17 +491,32 @@ function parseContentRangeTotal(headers: Record<string, string>): number {
 
 const rnbuResumeDeps: ResumeDeps = {
   statSize: async (path) => {
-    try { return Number((await ReactNativeBlobUtil.fs.stat(path)).size) || 0; } catch { return 0; }
+    try {
+      return Number((await ReactNativeBlobUtil.fs.stat(path)).size) || 0;
+    } catch {
+      return 0;
+    }
   },
   exists: (path) => ReactNativeBlobUtil.fs.exists(path),
-  unlink: async (path) => { try { await ReactNativeBlobUtil.fs.unlink(path); } catch { /* gone */ } },
-  appendFile: async (dest, src) => { await ReactNativeBlobUtil.fs.appendFile(dest, src, 'uri'); },
+  unlink: async (path) => {
+    try {
+      await ReactNativeBlobUtil.fs.unlink(path);
+    } catch {
+      /* gone */
+    }
+  },
+  appendFile: async (dest, src) => {
+    await ReactNativeBlobUtil.fs.appendFile(dest, src, 'uri');
+  },
   finalSize: async (path) => {
-    try { return Number((await ReactNativeBlobUtil.fs.stat(path)).size) || 0; } catch { return 0; }
+    try {
+      return Number((await ReactNativeBlobUtil.fs.stat(path)).size) || 0;
+    } catch {
+      return 0;
+    }
   },
   fetchToPath: async (url, headers, path, onBytes, onTask) => {
-    const task = ReactNativeBlobUtil.config(rnbuDownloadConfig(path))
-      .fetch('GET', url, headers);
+    const task = ReactNativeBlobUtil.config(rnbuDownloadConfig(path)).fetch('GET', url, headers);
     onTask?.(() => {
       try {
         task.cancel();
@@ -307,9 +528,8 @@ const rnbuResumeDeps: ResumeDeps = {
     const info = res.info();
     const respHeaders = (info.headers ?? {}) as Record<string, string>;
     const clKey = Object.keys(respHeaders).find((k) => k.toLowerCase() === 'content-length');
-    const total = parseContentRangeTotal(respHeaders)
-      || Number(clKey ? respHeaders[clKey] : 0);
-    return { status: info.status, total };
+    const total = parseContentRangeTotal(respHeaders) || Number(clKey ? respHeaders[clKey] : 0);
+    return { status: info.status, total, contentType: contentTypeOf(respHeaders) };
   },
 };
 
@@ -331,24 +551,44 @@ export const resumableFetchFile = async (
   deps: ResumeDeps = rnbuResumeDeps,
 ): Promise<string> => {
   const partPath = `${savePath}.part`;
+  const isError = deps.isError ?? isErrorBody;
   // Clean any leftover .part from an append interrupted last run.
   if (await deps.exists(partPath)) await deps.unlink(partPath);
 
   const existing = await deps.statSize(savePath);
 
-  // Fresh download — straight to savePath (no Range), today's behavior.
+  // Fresh download — straight to savePath (no Range), today's behavior. An
+  // error answer leaves its body at savePath: delete it, so it is never taken
+  // for the file or resumed onto later.
   const fresh = async (): Promise<string> => {
-    const { status } = await deps.fetchToPath(url, headers, savePath, (r, t) => onBytes(r, t), onTask);
-    if (status < 200 || status >= 300) throw new Error(`download failed: ${status} for ${url}`);
+    const { status, contentType } = await deps.fetchToPath(
+      url,
+      headers,
+      savePath,
+      (r, t) => onBytes(r, t),
+      onTask,
+    );
+    if (isError(status, contentType)) {
+      await deps.unlink(savePath);
+      throw new Error(`download failed: ${status} for ${url}`);
+    }
     return savePath;
   };
 
   if (existing <= 0) return fresh();
+  if (existing < MIN_RESUME_BYTES) {
+    await deps.unlink(savePath);
+    return fresh();
+  }
 
   // Resume — request the remainder.
   const rangeHeaders = { ...headers, Range: `bytes=${existing}-` };
-  const { status, total } = await deps.fetchToPath(url, rangeHeaders, partPath, (r, t) =>
-    onBytes(existing + r, t > 0 ? t : 0), onTask,
+  const { status, total, contentType } = await deps.fetchToPath(
+    url,
+    rangeHeaders,
+    partPath,
+    (r, t) => onBytes(existing + r, t > 0 ? t : 0),
+    onTask,
   );
 
   if (status === 416) {
@@ -364,7 +604,7 @@ export const resumableFetchFile = async (
     await deps.unlink(partPath);
     return fresh();
   }
-  if (status === 206) {
+  if (status === 206 && !isError(status, contentType)) {
     await deps.appendFile(savePath, partPath);
     await deps.unlink(partPath);
     const finalSz = await deps.finalSize(savePath);
@@ -375,23 +615,191 @@ export const resumableFetchFile = async (
     }
     return savePath;
   }
+  // An error answer: the .part holds its body, never append it. The partial
+  // at savePath is real file bytes (error bodies are deleted on write), so it
+  // stays for the next resume.
+  await deps.unlink(partPath);
   throw new Error(`download failed: ${status} for ${url}`);
 };
 
 /** The set of files (url → save path) to fetch for a given readable. */
 interface DownloadPlan {
   type: OfflineManifest['type'];
-  files: { url: string; savePath: string }[];
+  files: { url: string; savePath: string; size?: number }[];
   pageCount?: number;
   trackCount?: number;
+}
+
+/**
+ * A failure with a reason the store and the UI act on (`unsafe-epub`,
+ * `size-mismatch`, `epub-server-outdated`, ...), as opposed to a transient
+ * fetch / IO error, which becomes `download-failed`.
+ */
+export class OfflineDownloadError extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+    this.name = 'OfflineDownloadError';
+  }
+}
+
+/** More entries than this and the EPUB is refused (a hostile or broken zip). */
+export const MAX_EPUB_ENTRIES = 5000;
+
+/** Free space must exceed the EPUB's total bytes by this factor. */
+export const EPUB_SPACE_FACTOR = 1.1;
+
+/**
+ * Whether an archive entry path is safe to write under the book's directory
+ * (zip-slip): relative, forward slashes only, no `.` / `..` / empty segment,
+ * no NUL, each segment at most 255 bytes. A hostile zip can list `../x`, and
+ * the server would serve it, so the whole download is refused on one bad path.
+ */
+export function isSafeEntryPath(path: string): boolean {
+  if (!path || path.startsWith('/') || path.includes('\\') || path.includes('\0')) return false;
+  if (/^[A-Za-z]:/.test(path)) return false;
+  for (const seg of path.split('/')) {
+    if (seg === '' || seg === '.' || seg === '..') return false;
+    if (utf8Length(seg) > 255) return false;
+  }
+  return true;
+}
+
+/**
+ * The archive entry a spine href names, or null when it isn't safe to use on
+ * the device. The name is resolved by the shared `epubEntryPath` (the server
+ * and the web reader use the same one, so all three agree: `opfDir` as
+ * written, each href segment percent-decoded unless it is malformed or would
+ * decode to a `/`). On top of it: a `..` that would climb above the book's
+ * root (also when spelled `%2e%2e`) or an unsafe result is refused, so an
+ * entry can't name a file outside the book's folder.
+ */
+export function spineEntryPath(opfDir: string | undefined, href: string): string | null {
+  const bare = href.split('#')[0] ?? '';
+  let depth = 0;
+  const step = (seg: string): boolean => {
+    if (seg === '' || seg === '.') return true;
+    if (seg === '..') {
+      if (depth === 0) return false;
+      depth -= 1;
+      return true;
+    }
+    depth += 1;
+    return true;
+  };
+  if (opfDir) for (const seg of opfDir.split('/')) if (!step(seg)) return null;
+  for (const seg of bare.split('/')) {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(seg);
+    } catch {
+      decoded = seg;
+    }
+    if (!step(decoded.includes('/') ? seg : decoded)) return null;
+  }
+  const path = epubEntryPath(opfDir, bare);
+  return isSafeEntryPath(path) ? path : null;
+}
+
+function utf8Length(str: string): number {
+  let n = 0;
+  for (const ch of str) {
+    const c = ch.codePointAt(0) ?? 0;
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+  }
+  return n;
+}
+
+/** One entry of `GET /api/reader/epub/<fileId>/entries`. */
+export interface EpubEntry {
+  path: string;
+  size: number;
+}
+
+/** Fetch JSON with headers; resolves the status and the parsed body (or null). */
+export type FetchJson = (
+  url: string,
+  headers: Record<string, string>,
+) => Promise<{ status: number; body: unknown }>;
+
+const defaultFetchJson: FetchJson = async (url, headers) => {
+  const res = await fetch(url, { headers: { ...headers, Accept: 'application/json' } });
+  const body: unknown = await res.json().catch(() => null);
+  return { status: res.status, body };
+};
+
+/**
+ * List an EPUB's entries, validated. Maps the route's answers to reasons:
+ * a JSON 404 (`{ error }`, the file is gone from the server) is
+ * `epub-file-missing`; any other 404 (an older server's page, without the
+ * route) is `epub-server-outdated`; 403 `forbidden`, 415 `unsupported-readable`; a
+ * malformed list, too many entries or an unsafe path is `unsafe-epub`. Any
+ * other failure throws a plain error (transient: retried, then paused).
+ */
+export async function fetchEpubEntries(
+  base: string,
+  fileId: number,
+  headers: Record<string, string>,
+  fetchJson: FetchJson = defaultFetchJson,
+  renew?: () => Promise<boolean>,
+): Promise<{ entries: EpubEntry[]; totalBytes: number }> {
+  const url = `${base}/api/reader/epub/${fileId}/entries`;
+  let { status, body } = await fetchJson(url, headers);
+  // An expired but refreshable token: renew once and ask again (ML6-1).
+  if (status === 401 && renew && (await renew()))
+    ({ status, body } = await fetchJson(url, headers));
+  if (status === 404) {
+    const json = body !== null && typeof body === 'object' && 'error' in body;
+    throw new OfflineDownloadError(json ? 'epub-file-missing' : 'epub-server-outdated');
+  }
+  if (status === 403) throw new OfflineDownloadError('forbidden');
+  if (status === 401) throw new OfflineDownloadError('unauthorized');
+  if (status === 415) throw new OfflineDownloadError('unsupported-readable');
+  if (status < 200 || status >= 300) throw new Error(`entries failed: ${status}`);
+  const raw = (body ?? {}) as { entries?: unknown };
+  if (!Array.isArray(raw.entries)) throw new OfflineDownloadError('unsafe-epub');
+  if (raw.entries.length > MAX_EPUB_ENTRIES) throw new OfflineDownloadError('unsafe-epub');
+  const entries: EpubEntry[] = [];
+  const seen = new Set<string>();
+  for (const e of raw.entries as unknown[]) {
+    const path = (e as { path?: unknown })?.path;
+    const size = (e as { size?: unknown })?.size;
+    if (typeof path !== 'string' || typeof size !== 'number') {
+      throw new OfflineDownloadError('unsafe-epub');
+    }
+    if (!Number.isInteger(size) || size < 0 || !isSafeEntryPath(path)) {
+      throw new OfflineDownloadError('unsafe-epub');
+    }
+    if (seen.has(path)) continue;
+    seen.add(path);
+    entries.push({ path, size });
+  }
+  const totalBytes = entries.reduce((a, e) => a + e.size, 0);
+  return { entries, totalBytes };
+}
+
+/** Entries that are book documents by name; `.html`/`.htm` are parsed as HTML. */
+const HTML_ENTRY = /\.(x?html?|xht)$/i;
+const HTML_PARSED = /\.html?$/i;
+
+/** The entry paths of the spine items (unsafe hrefs are left out). */
+function spineEntryPaths(manifest: ReaderManifest): Set<string> {
+  const out = new Set<string>();
+  for (const item of manifest.spine ?? []) {
+    const path = spineEntryPath(manifest.opfDir, item.href);
+    if (path !== null) out.add(path);
+  }
+  return out;
+}
+
+/** The relative directory an offline EPUB is unpacked into. */
+export function epubDirFor(readableKey: string): string {
+  return `${localReadableDir(readableKey)}/epub`;
 }
 
 /** Build the download plan for a manifest, or null if offline is unsupported. */
 function planFor(manifest: ReaderManifest, serverUrl: string): DownloadPlan | null {
   const dir = localReadableDir(manifest.readableKey);
   const base = serverUrl.replace(/\/$/, '');
-
-  if (manifest.format === 'epub') return null;
 
   if (manifest.format === 'pdf') {
     const parsed = parseReadableKey(manifest.readableKey);
@@ -453,17 +861,14 @@ function planFor(manifest: ReaderManifest, serverUrl: string): DownloadPlan | nu
  */
 export async function downloadReadable(args: DownloadArgs): Promise<DownloadResult> {
   const { manifest, serverUrl, token, onProgress } = args;
-  const fetchFile: FetchFile = args.fetchFile ?? resumableFetchFile;
+  const fetchFile: FetchFile = withTokenRenewal(args.fetchFile ?? resumableFetchFile, serverUrl);
+
+  if (manifest.format === 'epub') return downloadEpub(args, args.fetchFile);
 
   const plan = planFor(manifest, serverUrl);
-  if (plan === null) {
-    if (manifest.format === 'epub') {
-      return { ok: false, reason: 'epub-offline-unsupported' };
-    }
-    return { ok: false, reason: 'unsupported-readable' };
-  }
+  if (plan === null) return { ok: false, reason: 'unsupported-readable' };
 
-  const headers = { Authorization: `Bearer ${token}` };
+  const headers = liveAuthHeaders(serverUrl, token);
   const total = plan.files.length;
   const localPaths: string[] = [];
 
@@ -476,10 +881,16 @@ export async function downloadReadable(args: DownloadArgs): Promise<DownloadResu
 
     for (let i = 0; i < plan.files.length; i++) {
       const { url, savePath } = plan.files[i]!;
-      const path = await fetchFile(url, headers, savePath, (received) => {
-        fileBytes[i] = received;
-        report(onProgress, i, total, fileBytes);
-      }, args.onTask);
+      const path = await fetchFile(
+        url,
+        headers,
+        savePath,
+        (received) => {
+          fileBytes[i] = received;
+          report(onProgress, i, total, fileBytes);
+        },
+        args.onTask,
+      );
       // Store relative paths so the sidecar survives container UUID rotation on
       // app updates. The actual bytes are at the same relative location under any
       // DocumentDir, so resolveOffline(relPath) always yields the live path.
@@ -488,54 +899,269 @@ export async function downloadReadable(args: DownloadArgs): Promise<DownloadResu
       report(onProgress, i + 1, total, fileBytes);
     }
 
-    // Cache the cover image so the Downloads list shows real art offline.
-    // Best-effort: a missing/blocked cover must never fail the whole download.
-    // No auth header — server covers are served by the public `/api/img` proxy
-    // (no bearer needed), and an absolute external CDN URL (MangaDex / Google
-    // Books / …) must never receive the server token. A server-relative path is
-    // just prefixed with the server URL.
-    let coverPath: string | undefined;
-    if (args.coverUrl) {
-      const dir = localReadableDir(manifest.readableKey);
-      const base = serverUrl.replace(/\/$/, '');
-      const coverFetchUrl = args.coverUrl.startsWith('/') ? `${base}${args.coverUrl}` : args.coverUrl;
-      try {
-        const rawCoverPath = await fetchFile(coverFetchUrl, {}, `${dir}/cover.img`, () => {});
-        coverPath = toRelative(rawCoverPath);
-      } catch {
-        coverPath = undefined;
-      }
-    }
+    const coverPath = await fetchCover(args, fetchFile, headers);
 
     // Always emit a terminal 100% (covers zero-byte / no-progress fetches).
     const bytes = fileBytes.reduce((a, b) => a + b, 0);
     onProgress?.(100, bytes);
 
-    // Persist the sidecar so the reader can resolve the local copy later, and so
-    // the Downloads manager can render the cover + title/type without a network
-    // round-trip or a library join.
-    // NOTE: localPaths and coverPath are stored as RELATIVE paths (relative to
-    // fs.dirs.DocumentDir). Use resolveOffline() to get the live absolute path.
-    const sidecar: OfflineManifest = {
+    await writeSidecarLast(args, {
       type: plan.type,
       localPaths,
       ...(plan.pageCount !== undefined ? { pageCount: plan.pageCount } : {}),
       ...(plan.trackCount !== undefined ? { trackCount: plan.trackCount } : {}),
       ...(coverPath !== undefined ? { coverPath } : {}),
-      ...(args.coverUrl ? { coverUrl: args.coverUrl } : {}),
-      ...(args.title ? { title: args.title } : {}),
-      ...(args.contentType ? { contentType: args.contentType } : {}),
-      ...(args.seriesName ? { seriesName: args.seriesName } : {}),
-      ...(args.volumeLabel ? { volumeLabel: args.volumeLabel } : {}),
-      seriesId: manifest.seriesId,
-      ...(manifest.volumeId != null ? { volumeId: manifest.volumeId } : {}),
-      downloadedAt: Date.now(),
-    };
-    await fs.writeFile(offlineManifestPath(manifest.readableKey), JSON.stringify(sidecar), 'utf8');
+    });
 
     return { ok: true, localPaths };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err instanceof OfflineDownloadError ? err.reason : 'download-failed',
+    };
+  }
+}
+
+/**
+ * Cache the cover image so the Downloads list shows real art offline.
+ * Best-effort: a missing/blocked cover must never fail the whole download.
+ * Server covers (the `/api/img` proxy, `/api/covers/...`) sit behind the auth
+ * gate, so a server-relative path or an absolute URL on the server's own
+ * origin is fetched WITH the bearer. An external CDN URL (MangaDex / Google
+ * Books / ...) must never receive the server token.
+ */
+async function fetchCover(
+  args: DownloadArgs,
+  fetchFile: FetchFile,
+  headers: Record<string, string>,
+): Promise<string | undefined> {
+  if (!args.coverUrl) return undefined;
+  const dir = localReadableDir(args.manifest.readableKey);
+  const base = args.serverUrl.replace(/\/$/, '');
+  const relative = args.coverUrl.startsWith('/') && !args.coverUrl.startsWith('//');
+  const coverFetchUrl = relative ? `${base}${args.coverUrl}` : args.coverUrl;
+  const sameOrigin = relative || isServerAssetUri(base, coverFetchUrl);
+  try {
+    const rawCoverPath = await fetchFile(
+      coverFetchUrl,
+      sameOrigin ? headers : {},
+      `${dir}/cover.img`,
+      () => {},
+    );
+    return toRelative(rawCoverPath);
   } catch {
-    return { ok: false, reason: 'download-failed' };
+    return undefined;
+  }
+}
+
+/**
+ * Store the reader manifest (so the copy opens with no network), then the
+ * sidecar LAST: a crash before it leaves a partial that never looks complete.
+ * localPaths and coverPath are RELATIVE to fs.dirs.DocumentDir; use
+ * resolveOffline() for the live absolute path.
+ */
+async function writeSidecarLast(
+  args: DownloadArgs,
+  layout: Pick<
+    OfflineManifest,
+    | 'type'
+    | 'localPaths'
+    | 'pageCount'
+    | 'trackCount'
+    | 'coverPath'
+    | 'entryCount'
+    | 'totalBytes'
+    | 'skippedEntries'
+  >,
+): Promise<void> {
+  const { manifest } = args;
+  await writeStoredReaderManifest(manifest);
+  const sidecar: OfflineManifest = {
+    ...layout,
+    ...(args.coverUrl ? { coverUrl: args.coverUrl } : {}),
+    ...(args.title ? { title: args.title } : {}),
+    ...(args.contentType ? { contentType: args.contentType } : {}),
+    ...(args.seriesName ? { seriesName: args.seriesName } : {}),
+    ...(args.volumeLabel ? { volumeLabel: args.volumeLabel } : {}),
+    seriesId: manifest.seriesId,
+    ...(manifest.volumeId != null ? { volumeId: manifest.volumeId } : {}),
+    downloadedAt: Date.now(),
+  };
+  await fs.writeFile(offlineManifestPath(manifest.readableKey), JSON.stringify(sidecar), 'utf8');
+}
+
+/** On-disk size of a file, or -1 when it doesn't exist / can't be read. */
+async function sizeOnDisk(path: string): Promise<number> {
+  try {
+    if (!(await fs.exists(path))) return -1;
+    return Number((await fs.stat(path)).size);
+  } catch {
+    return -1;
+  }
+}
+
+/**
+ * The EPUB download: list the entries, refuse unsafe layouts and books that
+ * don't fit (counting only the bytes still missing, so a resume isn't refused
+ * for space it already used), then fetch every entry from the resource route
+ * into `epub/<path>` (an entry already on disk at its listed size is skipped,
+ * so a paused book resumes per entry). An entry is judged by its status, a
+ * JSON error body and its size against the list (`size-mismatch` otherwise,
+ * and the bad file is deleted), never by its content type: `.html` chapters
+ * are served as `text/html`. Book documents then get the script-blocking CSP
+ * meta (a document that can't take it refuses the book), SVG spine items get
+ * their image wrapper page, and the sidecar is written last.
+ */
+async function downloadEpub(
+  args: DownloadArgs,
+  injectedFetch: FetchFile | undefined,
+): Promise<DownloadResult> {
+  const { manifest, serverUrl, token, onProgress } = args;
+  const parsed = parseReadableKey(manifest.readableKey);
+  if (parsed.kind !== 'page') return { ok: false, reason: 'unsupported-readable' };
+  const base = serverUrl.replace(/\/$/, '');
+  const headers = liveAuthHeaders(serverUrl, token);
+  const root = epubDirFor(manifest.readableKey);
+  const fetchFile: FetchFile = withTokenRenewal(injectedFetch ?? resumableFetchFile, serverUrl);
+  const fetchEntry = (entryPath: string): FetchFile =>
+    withTokenRenewal(
+      injectedFetch ??
+        ((url, h, savePath, onBytes, onTask) =>
+          resumableFetchFile(url, h, savePath, onBytes, onTask, {
+            ...rnbuResumeDeps,
+            isError: (status, ct) => isEpubEntryErrorBody(status, ct, entryPath),
+          })),
+      serverUrl,
+    );
+
+  try {
+    const { entries, totalBytes } = await fetchEpubEntries(
+      base,
+      parsed.fileId,
+      headers,
+      args.fetchJson,
+      () => renewBearer(serverUrl),
+    );
+
+    // Disk is the source of truth: entries already saved at their listed size
+    // are done, and only the rest needs room.
+    const done = new Set<string>();
+    let doneBytes = 0;
+    for (const entry of entries) {
+      if ((await sizeOnDisk(`${root}/${entry.path}`)) === entry.size) {
+        done.add(entry.path);
+        doneBytes += entry.size;
+      }
+    }
+    const space = await diskSpace();
+    if (space && space.free < (totalBytes - doneBytes) * EPUB_SPACE_FACTOR) {
+      throw new OfflineDownloadError('insufficient-storage');
+    }
+
+    await fs.mkdir(localReadableDir(manifest.readableKey)).catch(() => undefined);
+    const made = new Set<string>();
+    const ensureDir = async (dir: string) => {
+      if (made.has(dir)) return;
+      made.add(dir);
+      await fs.mkdir(dir).catch(() => undefined);
+    };
+
+    const emit = (inFlight: number) => {
+      if (!onProgress) return;
+      const bytes = doneBytes + inFlight;
+      const pct = totalBytes === 0 ? 100 : Math.min(99, Math.floor((bytes / totalBytes) * 100));
+      onProgress(pct, bytes);
+    };
+    emit(0);
+
+    for (const entry of entries) {
+      if (done.has(entry.path)) continue;
+      const savePath = `${root}/${entry.path}`;
+      const slash = savePath.lastIndexOf('/');
+      await ensureDir(savePath.slice(0, slash));
+      if (entry.size === 0) {
+        await fs.writeFile(savePath, '', 'utf8');
+        continue;
+      }
+      // Bigger than listed (a page patched by an earlier run, then the book
+      // changed): start it over rather than ask for bytes past its end.
+      if ((await sizeOnDisk(savePath)) > entry.size)
+        await fs.unlink(savePath).catch(() => undefined);
+      await fetchEntry(entry.path)(
+        `${base}/api/reader/epub/${parsed.fileId}/resource?path=${encodeURIComponent(entry.path)}`,
+        headers,
+        savePath,
+        (received) => emit(Math.min(received, entry.size)),
+        args.onTask,
+      );
+      if ((await sizeOnDisk(savePath)) !== entry.size) {
+        await fs.unlink(savePath).catch(() => undefined);
+        throw new OfflineDownloadError('size-mismatch');
+      }
+      doneBytes += entry.size;
+      emit(0);
+    }
+
+    // File loads drop the server's CSP header: pin it in every document that
+    // can become the reader's page. A spine page that can't take it (no
+    // anchor, an image, an empty file) is replaced by a placeholder and read
+    // from the server online; other documents are patched where they can be
+    // (offline the reader never navigates to them). Only a book with no
+    // protectable spine page at all is refused.
+    const spine = spineEntryPaths(manifest);
+    const skipped: string[] = [];
+    let protectedPages = 0;
+    for (const entry of entries) {
+      const isSpine = spine.has(entry.path);
+      if (!HTML_ENTRY.test(entry.path) && !isSpine) continue;
+      const path = `${root}/${entry.path}`;
+      if (IMAGE_PAGE.test(entry.path)) {
+        // An image page (SVG or raster) can't take the meta: the reader shows
+        // it as an <img> inside a wrapper page.
+        await fs.writeFile(
+          `${root}/${svgWrapperPath(entry.path)}`,
+          svgWrapperXhtml(entry.path),
+          'utf8',
+        );
+        if (isSpine) protectedPages += 1;
+        continue;
+      }
+      const raw = await fs.readFile(path, 'base64');
+      const b64 = typeof raw === 'string' ? raw : '';
+      const root0 = documentRoot(documentText(b64));
+      const next =
+        root0 === 'svg'
+          ? null
+          : patchDocumentBase64(b64, HTML_PARSED.test(entry.path) ? 'html' : 'xml');
+      if (next !== null) {
+        if (next !== b64) await fs.writeFile(path, next, 'base64');
+        if (isSpine) protectedPages += 1;
+        continue;
+      }
+      if (isSpine) {
+        await fs.writeFile(path, epubPlaceholderXhtml(), 'utf8');
+        skipped.push(entry.path);
+      }
+    }
+    if (spine.size > 0 && protectedPages === 0) throw new OfflineDownloadError('unsafe-epub');
+
+    const coverPath = await fetchCover(args, fetchFile, headers);
+    onProgress?.(100, totalBytes);
+    const localPaths = [toRelative(root)];
+    await writeSidecarLast(args, {
+      type: 'epub',
+      localPaths,
+      entryCount: entries.length,
+      totalBytes,
+      ...(skipped.length > 0 ? { skippedEntries: skipped } : {}),
+      ...(coverPath !== undefined ? { coverPath } : {}),
+    });
+    return { ok: true, localPaths, ...(skipped.length > 0 ? { skipped } : {}) };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err instanceof OfflineDownloadError ? err.reason : 'download-failed',
+    };
   }
 }
 
@@ -580,8 +1206,12 @@ export interface OfflineEntry {
  * are silently skipped — the manager UI never refuses to render because
  * one stale folder is corrupt.
  */
-export async function enumerateOfflineReadables(): Promise<OfflineEntry[]> {
-  const root = offlineRoot();
+export function enumerateOfflineReadables(): Promise<OfflineEntry[]> {
+  return enumerateOfflineReadablesIn(offlineRoot());
+}
+
+/** `enumerateOfflineReadables` for another root (another account's, MP7-5). */
+export async function enumerateOfflineReadablesIn(root: string): Promise<OfflineEntry[]> {
   let dirs: string[];
   try {
     dirs = (await fs.ls(root)) ?? [];
@@ -590,6 +1220,8 @@ export async function enumerateOfflineReadables(): Promise<OfflineEntry[]> {
   }
   const entries: OfflineEntry[] = [];
   for (const dirname of dirs) {
+    // `_runtime` (and any `_` folder) holds app files, never a download.
+    if (dirname.startsWith('_')) continue;
     const dir = `${root}/${dirname}`;
     const sidecarPath = `${dir}/offline.json`;
     let manifest: OfflineManifest;
@@ -612,9 +1244,7 @@ export async function enumerateOfflineReadables(): Promise<OfflineEntry[]> {
       manifest = {
         ...manifest,
         localPaths: manifest.localPaths.map(toRelative),
-        ...(manifest.coverPath !== undefined
-          ? { coverPath: toRelative(manifest.coverPath) }
-          : {}),
+        ...(manifest.coverPath !== undefined ? { coverPath: toRelative(manifest.coverPath) } : {}),
       };
       // Persist the migrated sidecar so this only happens once.
       try {
@@ -629,9 +1259,10 @@ export async function enumerateOfflineReadables(): Promise<OfflineEntry[]> {
     // Sum the content files plus the cached cover (when present) so the size
     // readout reflects everything on disk for this readable.
     // IMPORTANT: resolve stored (relative) paths to absolute before stat.
-    const sizedPaths = manifest.coverPath
-      ? [...manifest.localPaths, manifest.coverPath]
-      : manifest.localPaths;
+    // An EPUB's one local path is its directory: its size is the listed total.
+    const contentPaths = manifest.type === 'epub' ? [] : manifest.localPaths;
+    if (manifest.type === 'epub') bytes += Number(manifest.totalBytes ?? 0) || 0;
+    const sizedPaths = manifest.coverPath ? [...contentPaths, manifest.coverPath] : contentPaths;
     for (const p of sizedPaths) {
       try {
         const resolved = resolveOffline(p);
@@ -667,6 +1298,79 @@ export async function removeOfflineReadable(readableKey: string): Promise<void> 
   } catch {
     /* directory may already be gone; intentionally lenient */
   }
+}
+
+/**
+ * Remove download folders nobody owns: no `offline.json` (never finished) and
+ * no entry in the download store (`liveSafeKeys`, the safe-key dirnames of
+ * every known download, finished or not). They are left by a crash
+ * mid-download after the store was cleared, or a failed wipe, and are
+ * otherwise invisible to Downloads and the expiry sweep. Also drops the
+ * `_runtime` folder older builds wrote. Returns the dirnames removed.
+ */
+export async function sweepOrphanOfflineDirs(
+  liveSafeKeys: ReadonlySet<string> | (() => ReadonlySet<string>),
+  now: number = Date.now(),
+): Promise<string[]> {
+  const live = typeof liveSafeKeys === 'function' ? liveSafeKeys : () => liveSafeKeys;
+  const root = offlineRoot();
+  let dirs: string[];
+  try {
+    dirs = (await fs.ls(root)) ?? [];
+  } catch {
+    return [];
+  }
+  const removed: string[] = [];
+  for (const dir of dirs) {
+    if (dir === '_runtime') {
+      await fs.unlink(`${root}/${dir}`).catch(() => undefined);
+      removed.push(dir);
+      continue;
+    }
+    if (dir.startsWith('_')) continue;
+    if (await fs.exists(`${root}/${dir}/offline.json`).catch(() => true)) continue;
+    // A folder touched in the last minutes may belong to a download that
+    // started while this ran; the store is read again right before removing.
+    const mtime = await fs
+      .stat(`${root}/${dir}`)
+      .then((st) => Number(st?.lastModified ?? 0))
+      .catch(() => now);
+    if (!Number.isFinite(mtime) || now - mtime < ORPHAN_GRACE_MS) continue;
+    if (live().has(dir)) continue;
+    await fs.unlink(`${root}/${dir}`).catch(() => undefined);
+    removed.push(dir);
+  }
+  return removed;
+}
+
+/** A sidecar-less folder younger than this is left alone by the orphan sweep. */
+export const ORPHAN_GRACE_MS = 10 * 60 * 1000;
+
+/**
+ * Delete stream chunk files (`bk-book-chunk-*`) the MOBI reader left in the
+ * cache when the app died mid-stream; a file from the last minutes may belong
+ * to a reader that is open, so it stays.
+ */
+export async function sweepChunkLeftovers(now: number = Date.now()): Promise<number> {
+  const dir = fs.dirs.CacheDir;
+  let names: string[];
+  try {
+    names = (await fs.ls(dir)) ?? [];
+  } catch {
+    return 0;
+  }
+  let n = 0;
+  for (const name of names) {
+    if (!name.startsWith('bk-book-chunk-')) continue;
+    const mtime = await fs
+      .stat(`${dir}/${name}`)
+      .then((st) => Number(st?.lastModified ?? 0))
+      .catch(() => now);
+    if (now - mtime < ORPHAN_GRACE_MS) continue;
+    await fs.unlink(`${dir}/${name}`).catch(() => undefined);
+    n += 1;
+  }
+  return n;
 }
 
 /** How long offline content is kept before the expiry sweep removes it. */
@@ -712,15 +1416,28 @@ export async function networkAllowsDownload(wifiOnly: boolean): Promise<boolean>
   }
 }
 
+/** Free and total device storage in bytes, or null if it can't be read. */
+export async function diskSpace(): Promise<{ free: number; total: number } | null> {
+  try {
+    const d = (await fs.df()) as Record<string, number | string | undefined>;
+    // iOS reports { free, total }; Android { internal_free, internal_total, ... }.
+    const f = Number(d.free ?? d.internal_free);
+    const tot = Number(d.total ?? d.internal_total);
+    if (!Number.isFinite(f) || !Number.isFinite(tot) || tot <= 0) return null;
+    return { free: f, total: tot };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Fraction of device storage that is free (0..1), or null if it can't be read.
  * Used to refuse a download when space is critically low.
  */
 export async function freeDiskFraction(): Promise<number | null> {
   try {
-    const { free, total } = (await fs.df()) as { free: number; total: number };
-    if (!total || total <= 0) return null;
-    return free / total;
+    const d = await diskSpace();
+    return d ? d.free / d.total : null;
   } catch {
     return null;
   }

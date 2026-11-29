@@ -33,7 +33,9 @@ function mkNextReq(headers: Record<string, string> = {}): NextRequest {
 
 describe('generateApiKey', () => {
   let h: SeedHandle;
-  beforeEach(async () => { h = await seedDb({ skipDefaultSeries: true }); });
+  beforeEach(async () => {
+    h = await seedDb({ skipDefaultSeries: true });
+  });
   afterEach(() => h.cleanup());
 
   it('returns a plaintext key with bkr_ prefix', async () => {
@@ -55,7 +57,9 @@ describe('generateApiKey', () => {
 
 describe('listApiKeysForUser', () => {
   let h: SeedHandle;
-  beforeEach(async () => { h = await seedDb({ skipDefaultSeries: true }); });
+  beforeEach(async () => {
+    h = await seedDb({ skipDefaultSeries: true });
+  });
   afterEach(() => h.cleanup());
 
   it('returns empty array when no keys exist', async () => {
@@ -85,7 +89,9 @@ describe('listApiKeysForUser', () => {
 
 describe('revokeApiKey', () => {
   let h: SeedHandle;
-  beforeEach(async () => { h = await seedDb({ skipDefaultSeries: true }); });
+  beforeEach(async () => {
+    h = await seedDb({ skipDefaultSeries: true });
+  });
   afterEach(() => h.cleanup());
 
   it('revokes an existing key', async () => {
@@ -103,7 +109,7 @@ describe('revokeApiKey', () => {
     expect(result.ok).toBe(false);
   });
 
-  it('cannot revoke another user\'s key', async () => {
+  it("cannot revoke another user's key", async () => {
     const userId1 = await makeUser('owner');
     const userId2 = await makeUser('attacker');
     const { id } = await generateApiKey(userId1, 'owned');
@@ -117,7 +123,9 @@ describe('revokeApiKey', () => {
 
 describe('findUserByBearer', () => {
   let h: SeedHandle;
-  beforeEach(async () => { h = await seedDb({ skipDefaultSeries: true }); });
+  beforeEach(async () => {
+    h = await seedDb({ skipDefaultSeries: true });
+  });
   afterEach(() => h.cleanup());
 
   it('returns null for an unknown key', async () => {
@@ -141,7 +149,9 @@ describe('findUserByBearer', () => {
 
 describe('markApiKeyUsed', () => {
   let h: SeedHandle;
-  beforeEach(async () => { h = await seedDb({ skipDefaultSeries: true }); });
+  beforeEach(async () => {
+    h = await seedDb({ skipDefaultSeries: true });
+  });
   afterEach(() => h.cleanup());
 
   it('updates lastUsedAt on the key', async () => {
@@ -157,7 +167,9 @@ describe('markApiKeyUsed', () => {
 
 describe('authenticateRequest with personal API key', () => {
   let h: SeedHandle;
-  beforeEach(async () => { h = await seedDb({ skipDefaultSeries: true }); });
+  beforeEach(async () => {
+    h = await seedDb({ skipDefaultSeries: true });
+  });
   afterEach(() => h.cleanup());
 
   it('authenticates a valid bkr_ bearer token', async () => {

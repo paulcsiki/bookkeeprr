@@ -39,43 +39,78 @@ async function renderScreen() {
   return utils;
 }
 
-it('renders the Appearance screen with theme controls', async () => {
+it('renders the Appearance screen with mode cards and labelled accents', async () => {
   await renderScreen();
   expect(screen.getByTestId('screen-appearance')).toBeTruthy();
-  // Both a scheme toggle and accent swatches are present (parity with the old sheet).
-  expect(screen.getByTestId('scheme-light')).toBeTruthy();
-  expect(screen.getByTestId('scheme-dark')).toBeTruthy();
-  expect(screen.getByTestId('swatch-sakura')).toBeTruthy();
+  for (const id of ['mode-light', 'mode-dark', 'mode-system']) {
+    expect(screen.getByTestId(id)).toBeTruthy();
+  }
+  expect(screen.getByText('Match system')).toBeTruthy();
+  for (const label of ['Tsundoku', 'Kohaku', 'Sakura', 'Asagi', 'Sora', 'Moegi', 'Shiro', 'Sumi']) {
+    expect(screen.getByText(label)).toBeTruthy();
+  }
+  // The default is a fixed dark scheme.
+  expect(screen.getByTestId('mode-dark').props.accessibilityState.selected).toBe(true);
 });
 
 it('selecting an accent swatch marks it active', async () => {
   await renderScreen();
-  const swatch = screen.getByTestId('swatch-sakura');
   await act(async () => {
-    fireEvent.press(swatch);
+    await fireEvent.press(screen.getByTestId('swatch-sakura'));
   });
-  // The pressed swatch becomes the selected accent (active border width = 2).
   await waitFor(() => {
     expect(screen.getByTestId('swatch-sakura').props.accessibilityState?.selected).toBe(true);
   });
 });
 
-it('toggling the scheme updates the active scheme control', async () => {
+it('light mode enables Sumi and disables Shiro, with a note', async () => {
   await renderScreen();
+  expect(screen.getByTestId('swatch-sumi').props.accessibilityState?.disabled).toBe(true);
+  expect(screen.getByText('Sumi only works in light mode.')).toBeTruthy();
   await act(async () => {
-    fireEvent.press(screen.getByTestId('scheme-light'));
+    await fireEvent.press(screen.getByTestId('mode-light'));
   });
-  // After switching to light, Sumi becomes selectable and Galley is disabled.
   await waitFor(() => {
     expect(screen.getByTestId('swatch-galley').props.accessibilityState?.disabled).toBe(true);
     expect(screen.getByTestId('swatch-sumi').props.accessibilityState?.disabled).toBe(false);
   });
+  expect(screen.getByText('Shiro only works in dark mode.')).toBeTruthy();
 });
 
-it('back arrow calls goBack', async () => {
+it('Match system selects that card and follows the phone', async () => {
   await renderScreen();
   await act(async () => {
-    fireEvent.press(screen.getByTestId('btn-back-appearance'));
+    await fireEvent.press(screen.getByTestId('mode-system'));
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId('mode-system').props.accessibilityState?.selected).toBe(true),
+  );
+  expect(screen.getByTestId('mode-dark').props.accessibilityState?.selected).toBe(false);
+});
+
+it('switching to dark while on Sumi moves the accent back to Tsundoku', async () => {
+  await renderScreen();
+  await act(async () => {
+    await fireEvent.press(screen.getByTestId('mode-light'));
+  });
+  await act(async () => {
+    await fireEvent.press(screen.getByTestId('swatch-sumi'));
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId('swatch-sumi').props.accessibilityState?.selected).toBe(true),
+  );
+  await act(async () => {
+    await fireEvent.press(screen.getByTestId('mode-dark'));
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId('swatch-tsundoku').props.accessibilityState?.selected).toBe(true),
+  );
+});
+
+it('back calls goBack', async () => {
+  await renderScreen();
+  await act(async () => {
+    await fireEvent.press(screen.getByTestId('back-button'));
   });
   expect(mockGoBack).toHaveBeenCalled();
 });

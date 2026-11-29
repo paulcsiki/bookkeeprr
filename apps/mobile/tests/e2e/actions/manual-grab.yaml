@@ -1,39 +1,62 @@
 appId: com.bookkeeprr.app
-# Manual magnet grab: paste your own magnet link on the Interactive search
-# screen. Runs against the in-app fetch mock (POST /api/series/:id/manual-grab
-# → 201 in src/lib/e2e-fetch-mock.ts).
+# Manual magnet grab: More actions -> "Add a download manually" on the series
+# screen (iOS action sheet, Android overflow menu). Runs against the in-app
+# fetch mock (POST /api/series/:id/manual-grab -> 201 in src/lib/e2e-fetch-mock.ts).
 env:
   EXPO_PUBLIC_MOBILE_E2E: '1'
   EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
 ---
-- launchApp: { clearState: true }
 - runFlow: { file: ../onboarding/connected.yaml }
 - tapOn: { id: 'btn-go-library' }
-- tapOn: { id: 'grid-card-1' }
-- tapOn: { id: 'btn-interactive-search' }
-- assertVisible: { id: 'screen-interactive-search' }
-# The affordance sits under the release list — scroll it into view.
+# Wait for the mock library to load (the groups strip renders with it) before
+# scrolling: a scroll started on the still-empty screen overshoots and the
+# card is then tapped off-screen.
+- extendedWaitUntil:
+    visible: { id: 'group-row-1' }
+    timeout: 10000
 - scrollUntilVisible:
-    element: { id: 'btn-manual-grab' }
+    element: { id: 'grid-card-1' }
     centerElement: true
-- assertVisible: { id: 'btn-manual-grab' }
-- tapOn: { id: 'btn-manual-grab' }
-- assertVisible: { id: 'manual-grab-submit' }
+- tapOn: { id: 'grid-card-1' }
+- assertVisible: { id: 'screen-series-overview' }
+- tapOn: { id: 'btn-series-more' }
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'more-magnet' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn: { id: 'menu-magnet' }
+- extendedWaitUntil:
+    visible: { id: 'input-magnet' }
+    timeout: 10000
 - tapOn: { id: 'input-magnet' }
 - inputText: 'magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a'
-# iOS: skip hideKeyboard. Its mid-screen dismissal tap lands on the sheet's
-# keyboard-avoided buttons and submits early (seen in CI debug artifacts:
-# "Magnet added." already on screen when the next assert ran). The
-# KeyboardAvoidingView keeps the submit button visible above the keyboard, so
-# no dismissal is needed. Android: the sheet sits behind the keyboard until
-# it's dismissed, and hideKeyboard (back-equivalent) is reliable there.
+# iOS: skip hideKeyboard (its mid-screen dismissal tap can land on the sheet);
+# the sheet's KeyboardAvoidingView keeps the submit button above the keyboard.
 - runFlow:
     when:
       platform: Android
     commands:
       - hideKeyboard
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      # iOS 27 reports a stale accessibility frame for views lifted above the
+      # keyboard for several seconds; an id tap after about 13 s lands (probed).
+      - waitForAnimationToEnd: { timeout: 5000 }
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 8000
+          optional: true
 - assertVisible: { id: 'manual-grab-submit' }
 - tapOn: { id: 'manual-grab-submit' }
-# Sheet closes; the screen confirms inline and points at Activity.
-- assertNotVisible: { id: 'manual-grab-submit' }
-- assertVisible: { text: 'Magnet added.*' }
+# Success closes the sheet.
+- extendedWaitUntil:
+    notVisible: { id: 'manual-grab-submit' }
+    timeout: 10000
+- assertVisible: { id: 'screen-series-overview' }

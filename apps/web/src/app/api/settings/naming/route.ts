@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { countMisplacedFiles, seriesIdsOfContentType } from '@/server/importer/misplaced';
 import { NamingPutBody } from '@/server/openapi/schemas/settings';
 import {
   NAMING_KEYS_BY_TYPE,
@@ -11,7 +12,7 @@ import { validateTemplate, type ContentType as ValidateContentType } from '@/ser
 import { requireAdmin } from '@/server/auth/require-admin';
 import { recordAuditEvent } from '@/server/audit/record';
 import { shallowDiff } from '@/server/audit/diff';
-import { extractProxyIp, extractClientIp } from '@/server/auth/forward-auth/peer';
+import { extractPeerIp, extractClientIp } from '@/server/auth/forward-auth/peer';
 
 function readContentTypeFromUrl(url: string): ContentType | null {
   const u = new URL(url, 'http://x');
@@ -83,10 +84,12 @@ export async function PUT(req: Request): Promise<Response> {
       ),
     },
     context: {
-      peerIp: extractProxyIp(req),
+      peerIp: extractPeerIp(req),
       clientIp: extractClientIp(req),
       userAgent: req.headers.get('user-agent'),
     },
   });
-  return NextResponse.json({ ok: true });
+  // Report how many files of this content type a rename would now move.
+  const misplacedFiles = await countMisplacedFiles(await seriesIdsOfContentType(ct));
+  return NextResponse.json({ ok: true, misplacedFiles });
 }

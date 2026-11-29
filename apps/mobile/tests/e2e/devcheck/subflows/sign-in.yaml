@@ -1,0 +1,50 @@
+appId: com.bookkeeprr.app
+# Shared real-server sign-in (same steps as
+# ../../onboarding/connected-real-server.yaml) for any account: pass
+# BK_EMAIL / BK_PASSWORD (default: the seeded admin e2e / e2e-password-1234)
+# and optionally BK_SERVER_URL (default BOOKKEEPRR_E2E_SERVER_URL). Ends on
+# the Library grid with the update banner dismissed.
+---
+- launchApp: { clearState: true }
+- extendedWaitUntil:
+    visible: { id: 'btn-get-started' }
+    timeout: 15000
+- tapOn: { id: 'btn-get-started' }
+- runFlow:
+    when:
+      notVisible: { id: 'screen-server-url' }
+    commands:
+      - tapOn: { id: 'btn-get-started' }
+- extendedWaitUntil:
+    visible: { id: 'screen-server-url' }
+    timeout: 10000
+- tapOn: { id: 'input-server-url' }
+- inputText: '${typeof BK_SERVER_URL !== "undefined" ? BK_SERVER_URL : BOOKKEEPRR_E2E_SERVER_URL}'
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: { id: 'screen-sign-in' }
+    timeout: 20000
+- tapOn: { id: 'input-email' }
+- inputText: '${typeof BK_EMAIL !== "undefined" ? BK_EMAIL : "e2e"}'
+- pressKey: Enter
+- inputText: '${typeof BK_PASSWORD !== "undefined" ? BK_PASSWORD : "e2e-password-1234"}'
+- pressKey: Enter
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible: { id: 'never-present' }
+          timeout: 4000
+          optional: true
+      - tapOn: { point: '32%,63%' }
+- extendedWaitUntil:
+    visible: { id: 'screen-connected' }
+    timeout: 20000
+- tapOn: { id: 'btn-go-library' }
+- extendedWaitUntil:
+    visible: { id: 'screen-library-grid' }
+    timeout: 15000
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true

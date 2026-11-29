@@ -73,6 +73,18 @@ describe('RenameDialog', () => {
     await waitFor(() => expect(refresh).toHaveBeenCalled());
   });
 
+  it('pluralizes the success toast', async () => {
+    const { toast } = await import('sonner');
+    apiFetch.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return json({ renamed: 3, errors: [] });
+      return json(PLAN);
+    });
+    renderDialog();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Rename' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Renamed 3 files'));
+  });
+
   it('shows the no-op message when nothing needs renaming', async () => {
     apiFetch.mockImplementation(async () =>
       json({ seriesId: 7, folder: { current: '/a', proposed: '/a', changed: false }, files: [] }),

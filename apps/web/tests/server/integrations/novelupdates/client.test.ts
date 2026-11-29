@@ -12,7 +12,10 @@ const { flaresolverrGet, solveGetMock } = vi.hoisted(() => ({
 }));
 vi.mock('@/server/db/settings/flaresolverr', async (importOriginal) => {
   const actual = await importOriginal<typeof FlaresolverrSettingMod>();
-  return { ...actual, flaresolverrSetting: { ...actual.flaresolverrSetting, get: flaresolverrGet } };
+  return {
+    ...actual,
+    flaresolverrSetting: { ...actual.flaresolverrSetting, get: flaresolverrGet },
+  };
 });
 
 vi.mock('@/server/integrations/flaresolverr/client', async (importOriginal) => {
@@ -76,9 +79,7 @@ describe('searchNovelUpdates', () => {
     await searchNovelUpdates('solo leveling');
     expect(fetchSpy).toHaveBeenCalledOnce();
     const calledUrl = fetchSpy.mock.calls[0]![0] as string;
-    expect(calledUrl).toBe(
-      'https://www.novelupdates.com/series-finder/?sf=1&sh=solo%20leveling',
-    );
+    expect(calledUrl).toBe('https://www.novelupdates.com/series-finder/?sf=1&sh=solo%20leveling');
   });
 
   it('returns [] for empty query', async () => {

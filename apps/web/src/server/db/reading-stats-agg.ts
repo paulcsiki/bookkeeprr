@@ -2,7 +2,7 @@ import { and, eq, gte, lt, lte, sql } from 'drizzle-orm';
 import type { ContentType } from '@/server/content-type';
 import { getDb } from './client';
 import { readingProgress, readingStatsDaily } from './schema';
-import { computeStreak, getDailyStats } from './reading-stats';
+import { getCurrentStreak, getDailyStats } from './reading-stats';
 import { shiftDay, utcDayString } from './reading-stats-util';
 
 /**
@@ -168,10 +168,8 @@ async function periodStatsForWindow(
     sumWindow(userId, startDay, endDay),
     countBooksFinished(userId, startDay, endDay),
   ]);
-  // Streak is "current as of today", not window-scoped; pull a wide-enough
-  // daily history to look back through any gaps.
-  const dailyRows = await getDailyStats(userId, shiftDay(today, -370));
-  const streakDays = computeStreak(dailyRows, today);
+  // Streak is "current as of today", not window-scoped.
+  const streakDays = await getCurrentStreak(userId, today);
   return { minutes, units, booksFinished, streakDays };
 }
 

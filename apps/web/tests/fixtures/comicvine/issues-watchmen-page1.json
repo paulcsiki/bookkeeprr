@@ -12,7 +12,13 @@
       "name": "At Midnight, All the Agents...",
       "cover_date": "1986-09-01"
     },
-    { "id": 1002, "issue_number": "2", "name": "Absent Friends", "cover_date": "1986-10-01" },
+    {
+      "id": 1002,
+      "issue_number": "2",
+      "name": "Absent Friends",
+      "cover_date": "1986-10-01",
+      "store_date": "1986-08-12"
+    },
     {
       "id": 1003,
       "issue_number": "3",

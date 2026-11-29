@@ -7,10 +7,7 @@ import {
 } from '@/server/openapi/schemas/settings';
 import { malClientIdSetting } from '@/server/db/settings/mal';
 import { POST } from '@/app/api/settings/mal/test/route';
-import {
-  __setMalFetcherForTests,
-  __resetMalForTests,
-} from '@/server/integrations/mal/client';
+import { __setMalFetcherForTests, __resetMalForTests } from '@/server/integrations/mal/client';
 import { insertUser } from '@/server/db/users';
 import { createSession } from '@/server/db/sessions';
 import { hashPassword } from '@/server/auth/password';

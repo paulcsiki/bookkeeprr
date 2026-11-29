@@ -22,7 +22,7 @@ const ul = { color: 'var(--muted)', lineHeight: 1.7, paddingLeft: 22, marginBott
 
 export default function Privacy(): React.JSX.Element {
   return (
-    <>
+    <div className="legacy-page">
       <Topbar />
       <main>
         <section className="section">
@@ -31,7 +31,7 @@ export default function Privacy(): React.JSX.Element {
             <h1 className="section-title">
               Privacy <em>Policy</em>
             </h1>
-            <p style={{ ...muted, marginTop: 8 }}>Last updated 28 June 2026</p>
+            <p style={{ ...muted, marginTop: 8 }}>Last updated 22 November 2026</p>
 
             <h2 style={h2}>The short version</h2>
             <p style={p}>
@@ -51,10 +51,8 @@ export default function Privacy(): React.JSX.Element {
                 forms, or contact forms here.
               </li>
               <li>
-                The interactive demo loads book-cover images directly from Open Library
-                (openlibrary.org) in your browser to illustrate the product. Those requests go to
-                Open Library, not to us, and carry nothing about you beyond what any web request
-                already includes.
+                The book-cover images used to illustrate the product are served from this site
+                itself. The page loads nothing from third-party image hosts.
               </li>
               <li>
                 To display the current version, the site&apos;s server checks GitHub&apos;s public
@@ -122,6 +120,6 @@ export default function Privacy(): React.JSX.Element {
         </section>
       </main>
       <Footer />
-    </>
+    </div>
   );
 }

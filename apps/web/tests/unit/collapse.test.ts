@@ -4,7 +4,13 @@ import type { SeriesRow } from '@/server/db/schema';
 import type { BookSeriesRow } from '@/server/db/schema';
 
 /** Minimal SeriesRow factory — only the fields collapseForView cares about. */
-function makeSeries(overrides: Partial<SeriesRow> & { id: number; titleEnglish: string; contentType: SeriesRow['contentType'] }): SeriesRow {
+function makeSeries(
+  overrides: Partial<SeriesRow> & {
+    id: number;
+    titleEnglish: string;
+    contentType: SeriesRow['contentType'];
+  },
+): SeriesRow {
   return {
     titleRomaji: null,
     titleNative: null,
@@ -61,12 +67,10 @@ const MEMBERSHIPS = [
 
 describe('collapseForView', () => {
   it('empty search: collapses member titles into a single book-series card', () => {
-    const { cards } = collapseForView(
-      [NL, SK, STANDALONE],
-      MEMBERSHIPS,
-      [HDM],
-      { search: '', typeFilter: 'all' },
-    );
+    const { cards } = collapseForView([NL, SK, STANDALONE], MEMBERSHIPS, [HDM], {
+      search: '',
+      typeFilter: 'all',
+    });
 
     // Should have the book-series card + standalone; NL and SK are NOT rendered individually
     const kinds = cards.map((c) => c.kind);
@@ -85,7 +89,10 @@ describe('collapseForView', () => {
   });
 
   it('empty search: matchedTitle is undefined on book-series card', () => {
-    const { cards } = collapseForView([NL, SK], MEMBERSHIPS, [HDM], { search: '', typeFilter: 'all' });
+    const { cards } = collapseForView([NL, SK], MEMBERSHIPS, [HDM], {
+      search: '',
+      typeFilter: 'all',
+    });
     const bsCard = cards.find((c) => c.kind === 'bookSeries');
     expect(bsCard).toBeDefined();
     if (bsCard?.kind === 'bookSeries') {
@@ -94,12 +101,10 @@ describe('collapseForView', () => {
   });
 
   it('search for member title ("subtle") surfaces the book-series card with matchedTitle set', () => {
-    const { cards } = collapseForView(
-      [NL, SK, STANDALONE],
-      MEMBERSHIPS,
-      [HDM],
-      { search: 'subtle', typeFilter: 'all' },
-    );
+    const { cards } = collapseForView([NL, SK, STANDALONE], MEMBERSHIPS, [HDM], {
+      search: 'subtle',
+      typeFilter: 'all',
+    });
 
     // STANDALONE does not match "subtle" — only the book series does via SK
     expect(cards).toHaveLength(1);
@@ -112,12 +117,10 @@ describe('collapseForView', () => {
   });
 
   it('search for book-series name surfaces it', () => {
-    const { cards } = collapseForView(
-      [NL, SK, STANDALONE],
-      MEMBERSHIPS,
-      [HDM],
-      { search: 'dark materials', typeFilter: 'all' },
-    );
+    const { cards } = collapseForView([NL, SK, STANDALONE], MEMBERSHIPS, [HDM], {
+      search: 'dark materials',
+      typeFilter: 'all',
+    });
 
     expect(cards).toHaveLength(1);
     const card = cards[0]!;
@@ -129,22 +132,18 @@ describe('collapseForView', () => {
   });
 
   it('search for something not in any title hides everything', () => {
-    const { cards } = collapseForView(
-      [NL, SK, STANDALONE],
-      MEMBERSHIPS,
-      [HDM],
-      { search: 'zzzznotfound', typeFilter: 'all' },
-    );
+    const { cards } = collapseForView([NL, SK, STANDALONE], MEMBERSHIPS, [HDM], {
+      search: 'zzzznotfound',
+      typeFilter: 'all',
+    });
     expect(cards).toHaveLength(0);
   });
 
   it('content-type filter applies: manga filter hides ebook book-series', () => {
-    const { cards } = collapseForView(
-      [NL, SK, STANDALONE, MANGA_SERIES],
-      MEMBERSHIPS,
-      [HDM],
-      { search: '', typeFilter: 'manga' },
-    );
+    const { cards } = collapseForView([NL, SK, STANDALONE, MANGA_SERIES], MEMBERSHIPS, [HDM], {
+      search: '',
+      typeFilter: 'manga',
+    });
 
     // HDM is ebook — filtered out; MANGA_SERIES is manga — shown
     const bsCards = cards.filter((c) => c.kind === 'bookSeries');
@@ -157,28 +156,23 @@ describe('collapseForView', () => {
   });
 
   it('content-type filter: ebook filter shows book-series and hides manga', () => {
-    const { cards } = collapseForView(
-      [NL, SK, STANDALONE, MANGA_SERIES],
-      MEMBERSHIPS,
-      [HDM],
-      { search: '', typeFilter: 'ebook' },
-    );
+    const { cards } = collapseForView([NL, SK, STANDALONE, MANGA_SERIES], MEMBERSHIPS, [HDM], {
+      search: '',
+      typeFilter: 'ebook',
+    });
 
     const bsCards = cards.filter((c) => c.kind === 'bookSeries');
     expect(bsCards).toHaveLength(1);
     const seriesCards = cards.filter((c) => c.kind === 'series');
     // STANDALONE is ebook, MANGA_SERIES is filtered out
-    expect(seriesCards.every((c) => c.kind === 'series' && c.series.contentType === 'ebook')).toBe(true);
+    expect(seriesCards.every((c) => c.kind === 'series' && c.series.contentType === 'ebook')).toBe(
+      true,
+    );
     expect(cards.some((c) => c.kind === 'series' && c.series.id === MANGA_SERIES.id)).toBe(false);
   });
 
   it('a series not belonging to any book series is rendered as kind:series', () => {
-    const { cards } = collapseForView(
-      [STANDALONE],
-      [],
-      [],
-      { search: '', typeFilter: 'all' },
-    );
+    const { cards } = collapseForView([STANDALONE], [], [], { search: '', typeFilter: 'all' });
     expect(cards).toHaveLength(1);
     expect(cards[0]!.kind).toBe('series');
     if (cards[0]!.kind === 'series') {
@@ -199,12 +193,10 @@ describe('collapseForView', () => {
     // Query matches "His Dark Materials" (the book-series name) but does NOT
     // match "Northern Lights", "The Subtle Knife", or "Standalone Ebook".
     // The full series list is passed (no pre-text-filtering by the caller).
-    const { cards } = collapseForView(
-      [NL, SK, STANDALONE],
-      MEMBERSHIPS,
-      [HDM],
-      { search: 'his dark materials', typeFilter: 'all' },
-    );
+    const { cards } = collapseForView([NL, SK, STANDALONE], MEMBERSHIPS, [HDM], {
+      search: 'his dark materials',
+      typeFilter: 'all',
+    });
 
     // HDM book-series card MUST appear.
     const bsCards = cards.filter((c) => c.kind === 'bookSeries');
@@ -220,12 +212,10 @@ describe('collapseForView', () => {
 
   it('C1-regression: standalone title search still returns the standalone card via collapseForView (full list passed)', () => {
     // Query matches "Standalone Ebook" but not the book-series name or members.
-    const { cards } = collapseForView(
-      [NL, SK, STANDALONE],
-      MEMBERSHIPS,
-      [HDM],
-      { search: 'standalone', typeFilter: 'all' },
-    );
+    const { cards } = collapseForView([NL, SK, STANDALONE], MEMBERSHIPS, [HDM], {
+      search: 'standalone',
+      typeFilter: 'all',
+    });
 
     // STANDALONE must appear as a series card.
     const seriesCards = cards.filter((c) => c.kind === 'series');

@@ -5,6 +5,7 @@ import { ThemeProvider } from '@/theme/ThemeProvider';
 import { AuthProvider } from '@/auth/AuthContext';
 import { server } from '../../mocks/server';
 import { http, HttpResponse } from 'msw';
+import { useToasts } from '@/state/toastStore';
 
 jest.mock('@/auth/token-store', () => ({
   tokenStore: {
@@ -20,26 +21,38 @@ jest.mock('@/auth/token-store', () => ({
   },
 }));
 
+const mockGoBack = jest.fn();
+const mockNavigate = jest.fn();
+jest.mock('@react-navigation/native', () => {
+  const actual = jest.requireActual('@react-navigation/native');
+  return {
+    ...actual,
+    useNavigation: () => ({
+      navigate: mockNavigate,
+      goBack: mockGoBack,
+      reset: jest.fn(),
+      replace: jest.fn(),
+      push: jest.fn(),
+      pop: jest.fn(),
+      setOptions: jest.fn(),
+      setParams: jest.fn(),
+      getParent: jest.fn(() => ({ navigate: jest.fn(), goBack: jest.fn(), reset: jest.fn() })),
+      addListener: jest.fn(() => () => undefined),
+      removeListener: jest.fn(),
+      isFocused: () => true,
+    }),
+    useRoute: () => ({ params: {}, key: 'mock-route', name: 'MockRoute' }),
+    useFocusEffect: (cb: () => void | (() => void)) => {
+      cb();
+    },
+    useNavigationState: () => undefined,
+    useIsFocused: () => true,
+  };
+});
+
 const adminMe = () =>
   http.get('https://srv/api/mobile/me', () =>
     HttpResponse.json({ id: 1, username: 'admin', email: null, displayName: null, role: 'admin' }),
-  );
-
-// Combined GET returns { weights, adultFilter }.
-const matcherGet = () =>
-  http.get('https://srv/api/settings/matcher', () =>
-    HttpResponse.json({
-      weights: {
-        groupTopWeight: 100,
-        groupStepDown: 10,
-        batchBonus: 50,
-        seederMultiplier: 5,
-        trustedBonus: 25,
-        remakePenalty: -30,
-        minSeeders: 1,
-      },
-      adultFilter: { enabled: false, blockedCategories: ['hentai'] },
-    }),
   );
 
 function renderScreen() {
@@ -57,184 +70,272 @@ function renderScreen() {
   );
 }
 
-it('edits groupTopWeight and PATCHes /weights with the parsed number', async () => {
-  let patchBody: Record<string, unknown> | null = null;
-  server.use(
-    adminMe(),
-    matcherGet(),
-    http.patch('https://srv/api/settings/matcher/weights', async ({ request }) => {
-      patchBody = (await request.json()) as Record<string, unknown>;
-      return HttpResponse.json({
-        config: {
-          groupTopWeight: 200,
-          groupStepDown: 10,
-          batchBonus: 50,
-          seederMultiplier: 5,
-          trustedBonus: 25,
-          remakePenalty: -30,
-        },
-      });
+const matcherGet = (over: Record<string, unknown> = {}) =>
+  http.get('https://srv/api/settings/matcher', () =>
+    HttpResponse.json({
+      weights: {
+        groupTopWeight: 100,
+        groupStepDown: 10,
+        batchBonus: 30,
+        seederMultiplier: 5,
+        trustedBonus: 10,
+        remakePenalty: -15,
+        minSeeders: 1,
+      },
+      adultFilter: { enabled: true, blockedCategories: ['4_1', '4_2'] },
+      autoReplay: false,
+      ...over,
     }),
   );
 
+async function mount() {
+  server.use(adminMe());
   await act(async () => {
-    renderScreen();
+    await renderScreen();
   });
+  await waitFor(() => expect(screen.getByTestId('matcher-scoring')).toBeTruthy());
+}
 
-  await waitFor(() => expect(screen.getByTestId('screen-matcher')).toBeTruthy());
-  await waitFor(() => expect(screen.getByTestId('matcher-weight-groupTopWeight')).toBeTruthy());
-
-  // Seeded from the GET.
-  expect(screen.getByTestId('matcher-weight-groupTopWeight').props.value).toBe('100');
-
+const press = async (id: string) => {
   await act(async () => {
-    fireEvent.changeText(screen.getByTestId('matcher-weight-groupTopWeight'), '200');
+    await fireEvent.press(screen.getByTestId(id));
   });
-  await act(async () => {
-    fireEvent.press(screen.getByTestId('matcher-weights-save'));
-  });
+};
 
-  await waitFor(() => expect(patchBody).not.toBeNull());
-  expect(patchBody).toEqual({
-    groupTopWeight: 200,
+beforeEach(() => {
+  mockNavigate.mockClear();
+  mockGoBack.mockClear();
+});
+
+it('renders scoring, adult content and replay cards from the server values', async () => {
+  server.use(matcherGet());
+  await mount();
+  expect(screen.getByTestId('matcher-weight-groupTopWeight-input').props.value).toBe('100');
+  expect(screen.getByTestId('matcher-weight-remakePenalty-input').props.value).toBe('-15');
+  expect(screen.getByTestId('matcher-adult-categories-chip-4_1')).toBeTruthy();
+  expect(screen.getByTestId('matcher-adult-categories-chip-4_2')).toBeTruthy();
+  expect(screen.queryByTestId('save-bar')).toBeNull();
+  // The newest completed fixture run is offered as the latest results.
+  await waitFor(() => expect(screen.getByTestId('matcher-latest-run')).toBeTruthy());
+  expect(screen.getByTestId('matcher-latest-run')).toHaveTextContent(/Run #12/);
+  expect(screen.getByTestId('matcher-latest-run')).toHaveTextContent(/3 flipped/);
+  // The grabbing summary row.
+  await waitFor(() =>
+    expect(screen.getByTestId('matcher-row-auto-grab')).toHaveTextContent(/Dry run off/),
+  );
+});
+
+it('saving a changed weight PATCHes the full weights and reports the started replay', async () => {
+  const cap: { body: Record<string, unknown> | null } = { body: null };
+  server.use(
+    matcherGet(),
+    http.patch('https://srv/api/settings/matcher/weights', async ({ request }) => {
+      cap.body = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({ config: cap.body, autoReplayEnqueued: { runId: 13 } });
+    }),
+  );
+  await mount();
+
+  await press('matcher-weight-batchBonus-inc');
+  expect(screen.getByTestId('matcher-weight-batchBonus-input').props.value).toBe('35');
+  await press('save-bar-save');
+
+  await waitFor(() => expect(cap.body).not.toBeNull());
+  expect(cap.body).toEqual({
+    groupTopWeight: 100,
     groupStepDown: 10,
-    batchBonus: 50,
+    batchBonus: 35,
     seederMultiplier: 5,
-    trustedBonus: 25,
-    remakePenalty: -30,
+    trustedBonus: 10,
+    remakePenalty: -15,
     minSeeders: 1,
   });
+  await waitFor(() =>
+    expect(useToasts.getState().toasts.some((x) => x.sub === 'Replay #13 started')).toBe(true),
+  );
 });
 
-it('blocks the weights save and shows a field error when a value is out of range', async () => {
-  let patched = false;
+it('Reset puts the scoring defaults back and marks the form unsaved', async () => {
   server.use(
-    adminMe(),
+    matcherGet({
+      weights: {
+        groupTopWeight: 40,
+        groupStepDown: 2,
+        batchBonus: 1,
+        seederMultiplier: 9,
+        trustedBonus: 0,
+        remakePenalty: 0,
+        minSeeders: 1,
+      },
+    }),
+  );
+  await mount();
+  await press('matcher-scoring-reset');
+  expect(screen.getByTestId('matcher-weight-groupTopWeight-input').props.value).toBe('100');
+  expect(screen.getByTestId('matcher-weight-remakePenalty-input').props.value).toBe('-15');
+  expect(screen.getByTestId('save-bar')).toBeTruthy();
+});
+
+it('the adult filter saves its switch and categories only when they change', async () => {
+  let weights = 0;
+  const cap: { body: Record<string, unknown> | null } = { body: null };
+  server.use(
     matcherGet(),
     http.patch('https://srv/api/settings/matcher/weights', () => {
-      patched = true;
+      weights += 1;
       return HttpResponse.json({ config: {} });
     }),
-  );
-
-  await act(async () => {
-    renderScreen();
-  });
-
-  await waitFor(() => expect(screen.getByTestId('matcher-weight-groupTopWeight')).toBeTruthy());
-
-  // 5000 is above the [0, 1000] range for groupTopWeight.
-  await act(async () => {
-    fireEvent.changeText(screen.getByTestId('matcher-weight-groupTopWeight'), '5000');
-  });
-  await act(async () => {
-    fireEvent.press(screen.getByTestId('matcher-weights-save'));
-  });
-
-  await waitFor(() =>
-    expect(screen.getByTestId('matcher-weight-groupTopWeight-error')).toBeTruthy(),
-  );
-  expect(patched).toBe(false);
-});
-
-it('accepts a negative remakePenalty and saves it', async () => {
-  let patchBody: Record<string, unknown> | null = null;
-  server.use(
-    adminMe(),
-    matcherGet(),
-    http.patch('https://srv/api/settings/matcher/weights', async ({ request }) => {
-      patchBody = (await request.json()) as Record<string, unknown>;
-      return HttpResponse.json({
-        config: {
-          groupTopWeight: 100,
-          groupStepDown: 10,
-          batchBonus: 50,
-          seederMultiplier: 5,
-          trustedBonus: 25,
-          remakePenalty: -20,
-        },
-      });
+    http.patch('https://srv/api/settings/matcher/adult-filter', async ({ request }) => {
+      cap.body = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({ config: cap.body });
     }),
   );
+  await mount();
 
+  await press('matcher-adult-categories-remove-4_1');
   await act(async () => {
-    renderScreen();
+    await fireEvent.changeText(screen.getByTestId('matcher-adult-categories-input'), '4_9,');
   });
+  await press('save-bar-save');
 
-  await waitFor(() => expect(screen.getByTestId('matcher-weight-remakePenalty')).toBeTruthy());
-  expect(screen.getByTestId('matcher-weight-remakePenalty').props.value).toBe('-30');
-
-  await act(async () => {
-    fireEvent.changeText(screen.getByTestId('matcher-weight-remakePenalty'), '-20');
-  });
-  await act(async () => {
-    fireEvent.press(screen.getByTestId('matcher-weights-save'));
-  });
-
-  await waitFor(() => expect(patchBody).not.toBeNull());
-  expect(patchBody).toMatchObject({ remakePenalty: -20 });
+  await waitFor(() => expect(cap.body).not.toBeNull());
+  expect(cap.body).toEqual({ enabled: true, blockedCategories: ['4_2', '4_9'] });
+  expect(weights).toBe(0);
 });
 
-it('saves the adult filter PATCHing /adult-filter with { enabled, blockedCategories }', async () => {
-  let patchBody: Record<string, unknown> | null = null;
+it('switching the adult filter off dims the category list and saves enabled false', async () => {
+  const cap: { body: Record<string, unknown> | null } = { body: null };
   server.use(
-    adminMe(),
     matcherGet(),
     http.patch('https://srv/api/settings/matcher/adult-filter', async ({ request }) => {
-      patchBody = (await request.json()) as Record<string, unknown>;
-      return HttpResponse.json({ config: { enabled: true, blockedCategories: ['hentai'] } });
+      cap.body = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({ config: cap.body });
     }),
   );
-
-  await act(async () => {
-    renderScreen();
-  });
-
-  await waitFor(() => expect(screen.getByTestId('matcher-adult-enabled')).toBeTruthy());
-
-  await act(async () => {
-    fireEvent.press(screen.getByTestId('matcher-adult-enabled'));
-  });
-  await act(async () => {
-    fireEvent.press(screen.getByTestId('matcher-adult-save'));
-  });
-
-  await waitFor(() => expect(patchBody).not.toBeNull());
-  expect(patchBody).toEqual({ enabled: true, blockedCategories: ['hentai'] });
+  await mount();
+  await press('matcher-adult-enabled');
+  await press('save-bar-save');
+  await waitFor(() => expect(cap.body).not.toBeNull());
+  expect(cap.body).toEqual({ enabled: false, blockedCategories: ['4_1', '4_2'] });
 });
 
-it('surfaces an auto-replay run id after saving weights', async () => {
+it('Replay after saving saves immediately', async () => {
+  const cap: { body: Record<string, unknown> | null } = { body: null };
   server.use(
-    adminMe(),
+    matcherGet(),
+    http.patch('https://srv/api/settings/matcher/auto-replay', async ({ request }) => {
+      cap.body = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({ enabled: true });
+    }),
+  );
+  await mount();
+  await press('matcher-auto-replay');
+  await waitFor(() => expect(cap.body).toEqual({ enabled: true }));
+  // Not part of the unsaved changes.
+  expect(screen.queryByTestId('save-bar')).toBeNull();
+});
+
+it('Run replay posts the chosen window', async () => {
+  const cap: { body: Record<string, unknown> | null } = { body: null };
+  server.use(
+    matcherGet(),
+    http.post('https://srv/api/settings/matcher/replays', async ({ request }) => {
+      cap.body = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({ runId: 14 });
+    }),
+  );
+  await mount();
+  await press('matcher-look-30');
+  await press('matcher-run-replay');
+  await waitFor(() => expect(cap.body).toEqual({ windowDays: 30 }));
+  await waitFor(() =>
+    expect(useToasts.getState().toasts.some((x) => x.message === 'Replay started')).toBe(true),
+  );
+});
+
+it('Run replay with All posts a null window and says when one is already running', async () => {
+  const cap: { body: Record<string, unknown> | null } = { body: null };
+  server.use(
+    matcherGet(),
+    http.post('https://srv/api/settings/matcher/replays', async ({ request }) => {
+      cap.body = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({ error: 'run-in-progress', runId: 9 }, { status: 409 });
+    }),
+  );
+  await mount();
+  await press('matcher-look-all');
+  await press('matcher-run-replay');
+  await waitFor(() => expect(cap.body).toEqual({ windowDays: null }));
+  await waitFor(() =>
+    expect(
+      useToasts.getState().toasts.some((x) => x.message === 'A replay is already running'),
+    ).toBe(true),
+  );
+});
+
+it('Run replay is off while there are unsaved changes', async () => {
+  server.use(matcherGet());
+  await mount();
+  await press('matcher-weight-groupTopWeight-inc');
+  expect(screen.getByTestId('matcher-run-replay').props.accessibilityState.disabled).toBe(true);
+  expect(
+    screen.getByText('A replay uses the saved settings. Save your changes first.'),
+  ).toBeTruthy();
+});
+
+it('links to history, the latest run and Automatic grabbing', async () => {
+  server.use(matcherGet());
+  await mount();
+  await press('matcher-replay-history');
+  expect(mockNavigate).toHaveBeenCalledWith('MatcherReplays');
+  await waitFor(() => expect(screen.getByTestId('matcher-latest-run')).toBeTruthy());
+  await press('matcher-latest-run');
+  expect(mockNavigate).toHaveBeenCalledWith('MatcherRun', { runId: 12 });
+  await press('matcher-row-auto-grab');
+  expect(mockNavigate).toHaveBeenCalledWith('AutoGrab');
+});
+
+it('a rejected save keeps the form and toasts the server message', async () => {
+  server.use(
     matcherGet(),
     http.patch('https://srv/api/settings/matcher/weights', () =>
-      HttpResponse.json({
-        config: {
-          groupTopWeight: 200,
-          groupStepDown: 10,
-          batchBonus: 50,
-          seederMultiplier: 5,
-          trustedBonus: 25,
-          remakePenalty: -30,
-        },
-        autoReplayEnqueued: { runId: 5 },
-      }),
+      HttpResponse.json({ error: 'remakePenalty must be <= 0' }, { status: 422 }),
     ),
   );
+  await mount();
+  await press('matcher-weight-trustedBonus-inc');
+  await press('save-bar-save');
+  await waitFor(() => expect(useToasts.getState().toasts.some((x) => x.tone === 'err')).toBe(true));
+  expect(screen.getByTestId('save-bar')).toBeTruthy();
+});
 
+it('non-admin sees the read-only note', async () => {
+  server.use(
+    http.get('https://srv/api/mobile/me', () =>
+      HttpResponse.json({
+        id: 2,
+        username: 'reader',
+        email: null,
+        displayName: null,
+        role: 'user',
+      }),
+    ),
+    matcherGet(),
+  );
   await act(async () => {
-    renderScreen();
+    await renderScreen();
   });
+  await waitFor(() => expect(screen.getByTestId('matcher-readonly-note')).toBeTruthy());
+  expect(screen.queryByTestId('matcher-scoring')).toBeNull();
+});
 
-  await waitFor(() => expect(screen.getByTestId('matcher-weight-groupTopWeight')).toBeTruthy());
-
+it('shows a retry when the settings cannot load', async () => {
+  server.use(
+    adminMe(),
+    http.get('https://srv/api/settings/matcher', () => HttpResponse.json({}, { status: 500 })),
+  );
   await act(async () => {
-    fireEvent.changeText(screen.getByTestId('matcher-weight-groupTopWeight'), '200');
+    await renderScreen();
   });
-  await act(async () => {
-    fireEvent.press(screen.getByTestId('matcher-weights-save'));
-  });
-
-  await waitFor(() => expect(screen.getByTestId('matcher-replay-result')).toBeTruthy());
-  expect(screen.getByTestId('matcher-replay-result')).toHaveTextContent('Replay queued (#5)');
+  await waitFor(() => expect(screen.getByTestId('matcher-error')).toBeTruthy());
 });

@@ -132,30 +132,54 @@ test.describe('Housekeeping settings', () => {
     await bobCtx.close();
   });
 
-  test('Page renders for admin and redirects non-admin to /settings', async ({ browser, page }) => {
+  test('Page renders for admin and redirects non-admin to their settings home', async ({
+    browser,
+    page,
+  }) => {
     await signIn(page, 'admin', 'hunter22');
     await page.goto('/settings/housekeeping');
     await expect(page).toHaveURL(/\/settings\/housekeeping$/);
     await expect(page.getByRole('heading', { name: /Housekeeping/i })).toBeVisible();
-    await expect(page.getByText('Jobs', { exact: true })).toBeVisible();
-    await expect(page.getByText('Database backups', { exact: true })).toBeVisible();
-    await expect(page.getByText('Audit + logs', { exact: true })).toBeVisible();
-    await expect(page.getByText('Releases', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Database backups' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Background tasks' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Audit log and log files' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Cached releases' })).toBeVisible();
 
-    // Sign in as bob (created in the previous test); navigate to /settings/housekeeping → /settings.
+    // Sign in as bob (created in the previous test); navigate to /settings/housekeeping → /settings/naming (their settings home).
     const bobCtx = await browser.newContext();
     const bobPage = await bobCtx.newPage();
     await signIn(bobPage, 'bob', 'hunter22');
     await bobPage.goto('/settings/housekeeping');
-    await expect(bobPage).toHaveURL(/\/settings\/?$/);
+    await expect(bobPage).toHaveURL(/\/settings\/naming$/);
+    // Members may read the naming templates but not change them.
+    await expect(bobPage.getByText('Only admins can change this.')).toBeVisible();
+    await expect(bobPage.getByLabel('Series folder')).toBeDisabled();
+    // Metadata sources and Notifications are admin-only: members never see
+    // them in the rail, and their pages (and the old pages that forward to
+    // them) send members to their settings home.
+    const rail = bobPage.getByRole('navigation', { name: 'Settings', exact: true });
+    await expect(rail.getByRole('link', { name: 'Naming' })).toBeVisible();
+    await expect(rail.getByRole('link', { name: 'Metadata sources' })).toHaveCount(0);
+    await expect(rail.getByRole('link', { name: 'Notifications' })).toHaveCount(0);
+    for (const path of ['/settings/metadata', '/settings/notifications', '/settings/comicvine']) {
+      await bobPage.goto(path);
+      await expect(bobPage).toHaveURL(/\/settings\/naming$/);
+    }
+    // The connection and notification tests are admin-only too.
+    const notifTest = await bobPage.request.post('/api/settings/notifications/test');
+    expect(notifTest.status()).toBe(403);
+    const qbtTest = await bobPage.request.post('/api/qbt/test-connection', {
+      data: { host: 'qbt', port: 8080, username: 'u', password: '', useHttps: false },
+    });
+    expect(qbtTest.status()).toBe(403);
     await bobCtx.close();
   });
 
-  test('UI Save round-trip on the Releases card', async ({ page }) => {
+  test('UI Save round-trip on the Cached releases card', async ({ page }) => {
     await signIn(page, 'admin', 'hunter22');
     await page.goto('/settings/housekeeping');
     await page.locator('#hk-rel-keep').fill('50');
-    await page.getByRole('button', { name: /^Save releases$/i }).click();
+    await page.getByRole('button', { name: /^Save changes$/i }).click();
     await expect(page.getByText(/Saved releases retention/i)).toBeVisible({
       timeout: 10_000,
     });

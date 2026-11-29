@@ -15,7 +15,9 @@ import { insertRelease } from '@/server/db/releases';
 import { insertDownload, getDownload } from '@/server/db/downloads';
 import { qbtConnectionSetting } from '@/server/db/settings/qbt';
 import { getDb } from '@/server/db/client';
-import { libraryFiles } from '@/server/db/schema';
+import { libraryFiles, volumes } from '@/server/db/schema';
+import { eq } from 'drizzle-orm';
+import { insertChapter } from '@/server/db/chapters';
 import type * as QbtModuleType from '@/server/integrations/qbittorrent';
 
 // Spy on deleteTorrent.
@@ -87,7 +89,7 @@ async function makeDownloadForVolume(
     seeders: 5,
     publishedAt: new Date(),
   });
-  return insertDownload({ releaseId, qbtHash: hash, status });
+  return insertDownload({ releaseId, client: 'qbittorrent', clientRef: hash, status });
 }
 
 describe('cancel-siblings: two grabs for same single-target series, one finishes', () => {
@@ -181,15 +183,17 @@ describe('cancel-siblings: two grabs for same single-target series, one finishes
     await updateSeries(seriesId, { granularity: 'volume', totalVolumes: 2 });
     // Own vol 1 only.
     const volumeId = await insertVolume({ seriesId, number: 1 });
-    await getDb().insert(libraryFiles).values({
-      seriesId,
-      volumeId,
-      chapterId: null,
-      path: `/media/manga/${seriesId}/v1.cbz`,
-      sizeBytes: 100,
-      hashSha1: null,
-      sourceReleaseId: null,
-    });
+    await getDb()
+      .insert(libraryFiles)
+      .values({
+        seriesId,
+        volumeId,
+        chapterId: null,
+        path: `/media/manga/${seriesId}/v1.cbz`,
+        sizeBytes: 100,
+        hashSha1: null,
+        sourceReleaseId: null,
+      });
 
     const importedId = await makeDownloadForVolume(seriesId, 1, 'imported', 'fin-hash-5');
     // A batch download covering v1-v2: still covers unowned v2 → must NOT be superseded.
@@ -209,7 +213,8 @@ describe('cancel-siblings: two grabs for same single-target series, one finishes
     });
     const batchId = await insertDownload({
       releaseId: batchReleaseId,
-      qbtHash: 'batch-hash-5',
+      client: 'qbittorrent',
+      clientRef: 'batch-hash-5',
       status: 'downloading',
     });
 
@@ -218,5 +223,41 @@ describe('cancel-siblings: two grabs for same single-target series, one finishes
     expect(res).toEqual({ superseded: 0 });
     expect((await getDownload(batchId))?.status).toBe('downloading');
     expect(deleteTorrentMock).not.toHaveBeenCalled();
+  });
+
+  it('volume series: a chapter download is compared with owned chapters, not owned volume numbers', async () => {
+    // Volume 3 is owned (a volume file); chapters 3 and 25 are active downloads.
+    // Chapter 3 belongs to unowned volume 1, chapter 25 to the owned volume 3.
+    const seriesId = await makeSeriesWithOwnedVolume(3);
+    const [vol3] = await getDb()
+      .select({ id: volumes.id })
+      .from(volumes)
+      .where(eq(volumes.seriesId, seriesId));
+    const vol1 = await insertVolume({ seriesId, number: 1 });
+    await insertChapter({ seriesId, volumeId: vol1, numberText: '3', numberSort: 3 });
+    await insertChapter({ seriesId, volumeId: vol3!.id, numberText: '25', numberSort: 25 });
+    const chapterDownload = async (n: number, ref: string): Promise<number> => {
+      const releaseId = await insertRelease({
+        seriesId,
+        indexerId: h.indexerId,
+        indexerGuid: `ch-${ref}`,
+        title: `Ch. ${n}`,
+        link: `suwayomi:1:${n}`,
+        targetKind: 'chapter',
+        targetLow: n,
+        targetHigh: n,
+        sizeBytes: 0,
+        publishedAt: new Date(),
+      });
+      return insertDownload({ releaseId, client: 'suwayomi', clientRef: ref, status: 'queued' });
+    };
+    const ch3 = await chapterDownload(3, '1:3');
+    const ch25 = await chapterDownload(25, '1:25');
+    const imported = await makeDownloadForVolume(seriesId, 3, 'imported', 'c'.repeat(40));
+
+    await cancelRedundantSiblingDownloads(imported, seriesId);
+
+    expect((await getDownload(ch3))?.status).toBe('queued');
+    expect((await getDownload(ch25))?.status).toBe('superseded');
   });
 });

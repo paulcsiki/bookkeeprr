@@ -58,10 +58,28 @@ describe('period windows (pure)', () => {
 describe('getPeriodStats', () => {
   it('aggregates minutes + units over the week window', async () => {
     // Inside the week (last 7 days): 5 + 5 minutes worth of seconds.
-    await addReadingTime({ userId, day: '2026-06-05', seconds: 300, units: 10, contentType: 'manga' });
-    await addReadingTime({ userId, day: '2026-06-01', seconds: 300, units: 5, contentType: 'ebook' });
+    await addReadingTime({
+      userId,
+      day: '2026-06-05',
+      seconds: 300,
+      units: 10,
+      contentType: 'manga',
+    });
+    await addReadingTime({
+      userId,
+      day: '2026-06-01',
+      seconds: 300,
+      units: 5,
+      contentType: 'ebook',
+    });
     // Outside the week (prior week) — must not count toward "week".
-    await addReadingTime({ userId, day: '2026-05-20', seconds: 600, units: 99, contentType: 'manga' });
+    await addReadingTime({
+      userId,
+      day: '2026-05-20',
+      seconds: 600,
+      units: 99,
+      contentType: 'manga',
+    });
 
     const week = await getPeriodStats(userId, 'week', TODAY);
     expect(week.minutes).toBe(10);

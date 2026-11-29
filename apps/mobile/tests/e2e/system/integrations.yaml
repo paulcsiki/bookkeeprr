@@ -7,11 +7,16 @@ env:
 # Android and flakes iOS (see library-list.yaml / calendar.yaml).
 - runFlow: { file: ../onboarding/connected.yaml }
 - tapOn: { id: 'btn-go-library' }
-- tapOn: { text: 'Settings' }
+- tapOn: { id: 'tab-settings' }
 - scrollUntilVisible:
     element: { id: 'row-integrations' }
     centerElement: true
 - tapOn: { id: 'row-integrations' }
 - assertVisible: { id: 'screen-notifications' }
-- assertVisible: { id: 'notif-discord-url' }
-- assertVisible: { id: 'notif-apprise-url' }
+- assertVisible: { id: 'notif-discord-url-stored' }
+- scrollUntilVisible:
+    element: { id: 'notif-apprise-url-stored' }
+    centerElement: true
+- scrollUntilVisible:
+    element: { id: 'notif-test' }
+    centerElement: true

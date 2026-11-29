@@ -1,13 +1,16 @@
 import { redirect } from 'next/navigation';
 import { getActor } from '@/server/auth/get-actor';
-import { AccountNav } from './components/AccountNav';
+import { getUser, isLastEnabledAdmin } from '@/server/db/users';
+import { AccountMeProvider, type AccountMe } from './account-me';
+import { AccountRail } from './components/AccountRail';
+import { avatarUrlFor } from '@/lib/avatar-url';
 
 export const dynamic = 'force-dynamic';
 
 /**
- * Two-column account shell: a left rail of section routes + the content pane.
- * The frame is pinned to the viewport height and only the content pane scrolls,
- * so the border and nav stay put. Wraps every /account/* route.
+ * Account shell: a sticky left rail (user card + section links) beside the
+ * page content; below `lg` a select replaces the rail. The signed-in user is
+ * loaded here once and shared with every account page.
  */
 export default async function AccountLayout({
   children,
@@ -16,13 +19,31 @@ export default async function AccountLayout({
 }): Promise<React.JSX.Element> {
   const actor = await getActor();
   if (actor === null) redirect('/login?next=/account');
+  const user = await getUser(actor.userId);
+  if (user === null) redirect('/login?next=/account');
+
+  const me: AccountMe = {
+    id: user.id,
+    username: user.username,
+    email: user.email ?? null,
+    displayName: user.displayName ?? null,
+    role: user.role,
+    avatarUrl: avatarUrlFor(user),
+    authSource: user.authSource,
+    hasPassword: user.passwordHash !== null,
+    totpEnabledAt: user.totpEnabledAt ? user.totpEnabledAt.getTime() : null,
+    soleAdmin: await isLastEnabledAdmin(user),
+    createdAt: user.createdAt.getTime(),
+  };
 
   return (
-    <div className="flex h-[calc(100dvh-104px)] overflow-hidden rounded-xl border border-border bg-background">
-      <div className="w-[220px] shrink-0 overflow-y-auto border-r border-border bg-card p-3">
-        <AccountNav />
+    <AccountMeProvider me={me}>
+      <div className="mx-auto flex w-full max-w-[1680px] flex-col pb-24 pt-2 lg:flex-row lg:gap-8">
+        <AccountRail />
+        <div className="min-w-0 flex-1">
+          <div className="mx-auto max-w-[1120px]">{children}</div>
+        </div>
       </div>
-      <div className="min-w-0 flex-1 overflow-y-auto px-6 py-7 md:px-8">{children}</div>
-    </div>
+    </AccountMeProvider>
   );
 }

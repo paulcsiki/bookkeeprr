@@ -19,8 +19,11 @@ export function useSyncProwlarr() {
       const client = createApiClient(state.creds, { onAuthFail: () => signOut() });
       return ProwlarrSyncResult.parse(await client.post('/api/indexers/prowlarr/sync', vars));
     },
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['indexers'] });
-    },
+    onSuccess: (_r, vars) =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: ['indexers'] }),
+        // The server stores the connection when both values were sent.
+        vars.url && vars.apiKey ? qc.invalidateQueries({ queryKey: ['prowlarr'] }) : null,
+      ]),
   });
 }

@@ -65,17 +65,22 @@ test.describe('Auto-grab settings', () => {
     await bobCtx.close();
   });
 
-  test('Page renders for admin and redirects non-admin to /settings', async ({ browser, page }) => {
+  test('Page renders for admin and redirects non-admin to their settings home', async ({
+    browser,
+    page,
+  }) => {
     await signIn(page, 'admin', 'hunter22');
-    await page.goto('/settings/auto-grab');
-    await expect(page).toHaveURL(/\/settings\/auto-grab$/);
-    await expect(page.getByText('Dry-run mode', { exact: true })).toBeVisible();
+    await page.goto('/settings/matching');
+    await expect(page).toHaveURL(/\/settings\/matching$/);
+    await expect(
+      page.getByRole('heading', { name: 'Automatic grabbing', exact: true }),
+    ).toBeVisible();
 
     const bobCtx = await browser.newContext();
     const bobPage = await bobCtx.newPage();
     await signIn(bobPage, 'bob', 'hunter22');
-    await bobPage.goto('/settings/auto-grab');
-    await expect(bobPage).toHaveURL(/\/settings\/?$/);
+    await bobPage.goto('/settings/matching');
+    await expect(bobPage).toHaveURL(/\/settings\/naming$/);
     await bobCtx.close();
   });
 
@@ -84,11 +89,11 @@ test.describe('Auto-grab settings', () => {
     // Reset to a known starting state via API (prior tests may have left dryRun=true).
     await page.request.patch('/api/settings/auto-grab', { data: { dryRun: false } });
 
-    await page.goto('/settings/auto-grab');
-    // Starting state: unchecked. Click to check, save, reload, verify checked.
+    await page.goto('/settings/matching');
+    // Starting state: off. Flip the switch, save, reload, verify on.
     await expect(page.locator('#ag-dryrun')).not.toBeChecked();
     await page.locator('#ag-dryrun').click();
-    await page.getByRole('button', { name: /^Save$/i }).click();
+    await page.getByRole('button', { name: /^Save changes$/i }).click();
     await expect(page.getByText(/Saved auto-grab settings/i)).toBeVisible({
       timeout: 10_000,
     });

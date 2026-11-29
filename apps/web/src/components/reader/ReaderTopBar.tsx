@@ -1,351 +1,275 @@
 'use client';
 
-import { useEffect, useState, type CSSProperties } from 'react';
-import type { ChapterMark, ReaderManifest } from '@bookkeeprr/types';
-import { RIcon } from './icons';
-import { inkA, accentA } from './lib/colors';
-import { ensureReaderKeyframes } from './anim';
+import type { ReactNode } from 'react';
+import {
+  ArrowLeft,
+  BookOpen,
+  Bookmark,
+  BookmarkCheck,
+  ChevronLeft,
+  Cloud,
+  CloudOff,
+  Loader2,
+  Maximize,
+  Minimize,
+  SlidersHorizontal,
+  Type,
+} from 'lucide-react';
+import type { ReaderManifest } from '@bookkeeprr/types';
+import { ChromeIconButton } from './chrome-kit';
 
-/**
- * Round chrome icon button, tinted from `--reader-*` tokens.
- *
- * All siblings share one shape/size/hover. `active` indicates a toggled-on
- * state with a *subtle* accent tint + accent-colored glyph (NOT a solid blob);
- * `fill` paints the glyph filled (used for the active bookmark). Idle glyphs use
- * the full-strength `--reader-ink` for legibility on the dim reader chrome.
- */
-function CBtn({
-  name,
-  onClick,
-  active,
-  fill,
-  badge,
-  size = 19,
-  label,
-  stroke = 1.7,
-}: {
-  name: string;
-  onClick?: () => void;
-  active?: boolean;
-  fill?: boolean;
-  badge?: boolean;
-  size?: number;
-  label?: string;
-  stroke?: number;
-}) {
-  const [hover, setHover] = useState(false);
+/** Which player family the chrome is dressed for. */
+export type ChromeKind = 'comics' | 'text' | 'audio';
 
-  const background = active
-    ? accentA(0.16)
-    : hover
-      ? inkA(0.1)
-      : 'transparent';
-  const color = active ? 'var(--reader-accent)' : 'var(--reader-ink)';
+/** Progress-sync state shown in the top bar. */
+export type SaveState = 'saved' | 'saving' | 'offline';
 
+/** "Saved" / "Saving" / solid "Offline" pill. */
+export function SaveIndicator({ state }: { state: SaveState }): React.JSX.Element {
+  if (state === 'saving')
+    return (
+      <span
+        data-testid="reader-save-state"
+        data-state="saving"
+        className="hidden items-center gap-1.5 font-mono text-[11px] text-[var(--reader-ink-soft)] md:inline-flex"
+      >
+        <Loader2 className="size-3.5 animate-spin" aria-hidden /> Saving
+      </span>
+    );
+  if (state === 'offline')
+    return (
+      <span
+        data-testid="reader-save-state"
+        data-state="offline"
+        className="inline-flex h-7 items-center gap-1.5 rounded-full bg-warn px-2.5 font-mono text-[11px] font-semibold text-warn-foreground"
+        title="Your place is kept on this device and syncs when you're back online."
+      >
+        <CloudOff className="size-3.5" aria-hidden /> Offline
+      </span>
+    );
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={label}
-      aria-pressed={active}
-      onPointerEnter={() => setHover(true)}
-      onPointerLeave={() => setHover(false)}
-      onBlur={() => setHover(false)}
-      style={{
-        width: 38,
-        height: 38,
-        borderRadius: 11,
-        border: 'none',
-        cursor: 'pointer',
-        background,
-        position: 'relative',
-        color,
-        display: 'grid',
-        placeItems: 'center',
-        transition: 'background .15s, color .15s',
-      }}
+    <span
+      data-testid="reader-save-state"
+      data-state="saved"
+      className="hidden items-center gap-1.5 font-mono text-[11px] text-[var(--reader-faint)] md:inline-flex"
+      title="Your place is saved"
     >
-      <RIcon name={name} size={size} stroke={stroke} fill={fill} />
-      {badge && (
-        <span
-          style={{
-            position: 'absolute',
-            top: 7,
-            right: 7,
-            width: 6,
-            height: 6,
-            borderRadius: 99,
-            background: 'var(--reader-accent)',
-          }}
-        />
-      )}
-    </button>
+      <Cloud className="size-3.5" aria-hidden /> Saved
+    </span>
+  );
+}
+
+function panelLabel(kind: ChromeKind): string {
+  if (kind === 'comics') return 'Pages and bookmarks';
+  if (kind === 'audio') return 'Chapters and bookmarks';
+  return 'Contents and bookmarks';
+}
+
+function bookmarkLabel(kind: ChromeKind, bookmarked: boolean): string {
+  if (bookmarked) return 'Remove bookmark';
+  if (kind === 'audio') return 'Bookmark this moment';
+  if (kind === 'comics') return 'Bookmark this page';
+  return 'Bookmark this spot';
+}
+
+/** The book title with the volume label in a softer tone. */
+export function ReaderTitle({ manifest }: { manifest: ReaderManifest }): ReactNode {
+  return (
+    <>
+      {manifest.title}
+      {manifest.volumeLabel ? (
+        <span className="font-normal text-[var(--reader-ink-soft)]"> · {manifest.volumeLabel}</span>
+      ) : null}
+    </>
   );
 }
 
 export interface ReaderTopBarProps {
   manifest: ReaderManifest;
-  /** The current chapter mark (for the subtitle line). */
-  chapter?: ChapterMark;
-  /** Leave the reader (the back chevron). Usually routes to /library. */
-  onBack?: () => void;
-  onTOC?: () => void;
-  onSettings?: () => void;
-  onBookmark?: () => void;
-  onFullscreen?: () => void;
+  kind: ChromeKind;
+  /** Second line: current chapter (or author / page context). */
+  sub: string;
+  save: SaveState;
+  /** Comics: `R→L · Two pages` chip that opens the display panel. */
+  modeLabel?: string;
   bookmarked: boolean;
-  /** Hidden in immersive mode — fades + lifts out. */
-  hidden?: boolean;
-  /** Compact (mobile) layout. */
-  compact?: boolean;
-  /** Top safe-area inset in px (overrides the default top padding). */
-  topInset?: number;
-  /** Whether the app is fullscreen (toggles the expand/shrink glyph). */
+  onBookmark?: () => void;
+  onBack?: () => void;
+  onPanel?: () => void;
+  onDisplay?: () => void;
+  panelOpen?: boolean;
+  displayOpen?: boolean;
   fullscreen?: boolean;
-  /**
-   * Floating chrome mode — hides the bar and renders a top-centre title chip
-   * plus a bottom-centre action cluster instead.
-   */
-  floating?: boolean;
+  onFullscreen?: () => void;
 }
 
 /**
- * Reader top bar — back · centred title/chapter · actions. Hides in immersive
- * mode. When `floating` is true, renders the design's two-piece floating chrome:
- * a top-centre title chip and a bottom-centre action cluster, both with pill
- * styling and fade+translate transitions. Bar mode (default) renders the
- * gradient-backed horizontal bar. All colors come from `--reader-*` tokens.
+ * The reader's top bar: Back · centred title + chapter · save state, mode chip,
+ * bookmark, contents panel, display (or playback) panel, fullscreen.
  */
 export function ReaderTopBar({
   manifest,
-  chapter,
-  onBack,
-  onTOC,
-  onSettings,
-  onBookmark,
-  onFullscreen,
+  kind,
+  sub,
+  save,
+  modeLabel,
   bookmarked,
-  hidden = false,
-  compact = false,
-  topInset,
+  onBookmark,
+  onBack,
+  onPanel,
+  onDisplay,
+  panelOpen = false,
+  displayOpen = false,
   fullscreen = false,
-  floating = false,
-}: ReaderTopBarProps) {
-  useEffect(() => {
-    ensureReaderKeyframes();
-  }, []);
-
-  const padTop = topInset != null ? topInset : compact ? 46 : 12;
-
-  // Audiobooks open a playback-options sheet (speed / sleep / auto-scroll), not
-  // a text-display sheet — so the `aa` glyph (text size) is wrong there. Use the
-  // sliders glyph + "Playback" label for audio; keep `aa`/"Display" otherwise.
-  const isAudio = manifest.reader === 'audio';
-  const settingsIcon = isAudio ? 'sliders' : 'aa';
-  const settingsLabel = isAudio ? 'Playback' : 'Display';
-
-  if (floating) {
-    // Chapter name: strip any leading separators and take the first segment
-    const chapterName = chapter
-      ? chapter.title.split(/[·.:]/).map((s) => s.trim()).filter(Boolean)[0] ?? ''
-      : '';
-
-    return (
-      <>
-        {/* Top-centre title chip */}
-        <div
-          style={{
-            position: 'absolute',
-            top: padTop + 4,
-            left: 0,
-            right: 0,
-            zIndex: 30,
-            display: 'flex',
-            justifyContent: 'center',
-            transition: 'opacity .28s, transform .28s',
-            opacity: hidden ? 0 : 1,
-            transform: hidden ? 'translateY(-10px)' : 'none',
-            pointerEvents: hidden ? 'none' : 'auto',
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              background: 'var(--reader-chrome-2)',
-              border: '1px solid var(--reader-line)',
-              borderRadius: 99,
-              padding: '6px 14px',
-              boxShadow: '0 6px 18px color-mix(in srgb, var(--reader-ink) 16%, transparent)',
-              maxWidth: '76%',
-            }}
-          >
-            <CBtn name="chevL" size={16} label="Back" onClick={onBack} />
-            <span
-              style={{
-                fontSize: 12.5,
-                fontWeight: 600,
-                color: 'var(--reader-ink)',
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-              }}
-            >
-              {manifest.title}
-            </span>
-            {chapterName && (
-              <span
-                className="font-mono"
-                style={{
-                  fontSize: 10,
-                  color: 'var(--reader-faint)',
-                  whiteSpace: 'nowrap',
-                  flexShrink: 0,
-                }}
-              >
-                · {chapterName}
-              </span>
-            )}
-          </div>
-        </div>
-        {/* Bottom-centre action cluster (above the rail) */}
-        <div
-          style={{
-            position: 'absolute',
-            bottom: compact ? 74 : 64,
-            left: 0,
-            right: 0,
-            zIndex: 31,
-            display: 'flex',
-            justifyContent: 'center',
-            transition: 'opacity .28s, transform .28s',
-            opacity: hidden ? 0 : 1,
-            transform: hidden ? 'translateY(12px)' : 'none',
-            pointerEvents: hidden ? 'none' : 'auto',
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 2,
-              background: 'var(--reader-chrome-2)',
-              border: '1px solid var(--reader-line)',
-              borderRadius: 99,
-              padding: 4,
-              boxShadow: '0 10px 28px color-mix(in srgb, var(--reader-ink) 22%, transparent)',
-            }}
-          >
-            <CBtn
-              name="bookmark"
-              onClick={onBookmark}
-              active={bookmarked}
-              fill={bookmarked}
-              size={17}
-              label="Bookmark"
-            />
-            <CBtn name="list" onClick={onTOC} size={19} label="Contents" />
-            <CBtn name={settingsIcon} onClick={onSettings} size={20} label={settingsLabel} />
-            {!compact && (
-              <CBtn
-                name={fullscreen ? 'shrink' : 'expand'}
-                onClick={onFullscreen}
-                size={18}
-                label="Fullscreen"
-              />
-            )}
-          </div>
-        </div>
-      </>
-    );
-  }
-
-  const containerStyle: CSSProperties = {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 30,
-    paddingTop: padTop,
-    background:
-      'linear-gradient(var(--reader-chrome) 62%, transparent)',
-    transition: 'opacity .28s ease, transform .28s ease',
-    opacity: hidden ? 0 : 1,
-    transform: hidden ? 'translateY(-12px)' : 'none',
-    pointerEvents: hidden ? 'none' : 'auto',
-  };
-
-  const subtitle = chapter ? chapter.title : manifest.author ?? '';
-
+  onFullscreen,
+}: ReaderTopBarProps): React.JSX.Element {
+  const audio = kind === 'audio';
   return (
-    <div style={containerStyle}>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 6,
-          padding: compact ? '0 10px 12px' : '0 14px 12px',
-        }}
+    <header
+      data-testid="reader-topbar"
+      className="relative z-30 flex h-16 shrink-0 items-center gap-2 border-b border-[var(--reader-line)] bg-[var(--reader-chrome)] px-3 md:px-4"
+    >
+      <button
+        type="button"
+        onClick={onBack}
+        aria-label="Back"
+        title="Back"
+        className="flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-[14px] font-medium text-[var(--reader-ink-soft)] hover:bg-[var(--reader-chrome-2)] hover:text-[var(--reader-ink)]"
       >
-        <CBtn name="chevL" size={22} label="Back" onClick={onBack} />
-        <div style={{ flex: 1, minWidth: 0, textAlign: 'center', padding: '0 4px' }}>
-          <div
-            className="font-display"
-            style={{
-              fontWeight: 600,
-              fontSize: compact ? 14 : 15,
-              color: 'var(--reader-ink)',
-              letterSpacing: '-0.01em',
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-            }}
-          >
-            {manifest.title}
-            {manifest.volumeLabel ? (
-              <span style={{ color: 'var(--reader-ink-soft)', fontWeight: 500 }}>
-                {' '}
-                · {manifest.volumeLabel}
-              </span>
-            ) : null}
-          </div>
-          <div
-            className="font-mono"
-            style={{
-              fontSize: 10,
-              color: 'var(--reader-ink-soft)',
-              letterSpacing: '0.04em',
-              marginTop: 2,
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-            }}
-          >
-            {subtitle}
-          </div>
+        <ArrowLeft className="size-[19px]" aria-hidden />
+        <span className="hidden lg:inline">Back</span>
+      </button>
+      <div className="min-w-0 flex-1 text-center">
+        <div className="truncate text-[15px] font-semibold text-[var(--reader-ink)]">
+          <ReaderTitle manifest={manifest} />
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-          <CBtn
-            name="bookmark"
-            onClick={onBookmark}
-            active={bookmarked}
-            fill={bookmarked}
-            size={17}
-            label="Bookmark"
+        <div className="truncate font-mono text-[11.5px] text-[var(--reader-ink-soft)]">{sub}</div>
+      </div>
+      <div className="flex items-center gap-1">
+        <SaveIndicator state={save} />
+        {modeLabel && (
+          <button
+            type="button"
+            onClick={onDisplay}
+            data-testid="reader-mode-chip"
+            className="ml-2 hidden h-8 items-center rounded-lg border border-[var(--reader-line-2)] px-2.5 font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--reader-ink-soft)] hover:text-[var(--reader-ink)] md:flex"
+          >
+            {modeLabel}
+          </button>
+        )}
+        <span className="mx-1 hidden h-6 w-px bg-[var(--reader-line)] md:block" />
+        <ChromeIconButton
+          icon={bookmarked ? BookmarkCheck : Bookmark}
+          label={bookmarkLabel(kind, bookmarked)}
+          on={bookmarked}
+          fillOn
+          onClick={onBookmark}
+        />
+        <ChromeIconButton
+          icon={BookOpen}
+          label={panelLabel(kind)}
+          on={panelOpen}
+          onClick={onPanel}
+        />
+        <ChromeIconButton
+          icon={audio ? SlidersHorizontal : Type}
+          label={audio ? 'Playback settings' : 'Display settings'}
+          on={displayOpen}
+          onClick={onDisplay}
+        />
+        <span className="hidden md:block">
+          <ChromeIconButton
+            icon={fullscreen ? Minimize : Maximize}
+            label={fullscreen ? 'Exit full screen' : 'Full screen'}
+            onClick={onFullscreen}
           />
-          {!compact && <CBtn name="list" onClick={onTOC} size={19} label="Contents" />}
-          <CBtn name={settingsIcon} onClick={onSettings} size={20} label={settingsLabel} />
-          {!compact && (
-            <CBtn
-              name={fullscreen ? 'shrink' : 'expand'}
-              onClick={onFullscreen}
-              size={18}
-              label="Fullscreen"
-            />
-          )}
-          {compact && <CBtn name="list" onClick={onTOC} size={19} label="Contents" />}
+        </span>
+      </div>
+    </header>
+  );
+}
+
+/**
+ * Floating chrome: a title pill at the top, an action pill at the bottom and a
+ * 3px progress line along the bottom edge. Used when the reader picks
+ * "Floating" controls in the display panel.
+ */
+export function FloatingChrome({
+  shown = true,
+  manifest,
+  kind,
+  position,
+  bookmarked,
+  onBookmark,
+  onBack,
+  onPanel,
+  onDisplay,
+}: {
+  /** Visual state: false fades the pieces out and slides them off. */
+  shown?: boolean;
+  manifest: ReaderManifest;
+  kind: ChromeKind;
+  position: number;
+  bookmarked: boolean;
+  onBookmark?: () => void;
+  onBack?: () => void;
+  onPanel?: () => void;
+  onDisplay?: () => void;
+}): React.JSX.Element {
+  const pct = Math.round(Math.max(0, Math.min(1, position)) * 100);
+  const slide = (off: string): React.CSSProperties => ({
+    opacity: shown ? 1 : 0,
+    transform: shown ? 'none' : off,
+    pointerEvents: shown ? undefined : 'none',
+    transition: 'opacity 280ms ease, transform 280ms ease',
+  });
+  const motion = 'motion-reduce:!transition-none';
+  return (
+    <div
+      data-testid="reader-floating-chrome"
+      data-shown={shown ? 'true' : 'false'}
+      aria-hidden={!shown}
+      inert={!shown}
+    >
+      <div
+        className={`pointer-events-none absolute inset-x-0 top-4 z-30 flex justify-center ${motion}`}
+        style={slide('translateY(-10px)')}
+      >
+        <div className="pointer-events-auto flex h-11 items-center gap-1 rounded-full border border-[var(--reader-line-2)] bg-[var(--reader-chrome)] pl-1 pr-4 shadow-2xl">
+          <ChromeIconButton icon={ChevronLeft} label="Back" onClick={onBack} />
+          <span className="max-w-[46vw] truncate text-[14px] font-semibold text-[var(--reader-ink)]">
+            <ReaderTitle manifest={manifest} />
+          </span>
         </div>
+      </div>
+      <div
+        className={`pointer-events-none absolute inset-x-0 bottom-5 z-30 flex justify-center ${motion}`}
+        style={slide('translateY(12px)')}
+      >
+        <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-[var(--reader-line-2)] bg-[var(--reader-chrome)] px-1.5 py-1 shadow-2xl">
+          <ChromeIconButton
+            icon={bookmarked ? BookmarkCheck : Bookmark}
+            label={bookmarkLabel(kind, bookmarked)}
+            on={bookmarked}
+            fillOn
+            onClick={onBookmark}
+          />
+          <ChromeIconButton icon={BookOpen} label={panelLabel(kind)} onClick={onPanel} />
+          <ChromeIconButton
+            icon={kind === 'audio' ? SlidersHorizontal : Type}
+            label={kind === 'audio' ? 'Playback settings' : 'Display settings'}
+            onClick={onDisplay}
+          />
+          <span className="ml-1 mr-2 font-mono text-[12px] tabular-nums text-[var(--reader-ink-soft)]">
+            {pct}%
+          </span>
+        </div>
+      </div>
+      <div
+        className={`absolute inset-x-0 bottom-0 z-30 h-[3px] bg-[var(--reader-line)] ${motion}`}
+        style={slide('translateY(100%)')}
+      >
+        <div className="h-full bg-[var(--reader-accent)]" style={{ width: `${pct}%` }} />
       </div>
     </div>
   );

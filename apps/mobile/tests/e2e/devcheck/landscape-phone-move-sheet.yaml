@@ -1,0 +1,41 @@
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+# Device check, phone only (fetch mock): Move to group is a sheet with its own
+# scrolling list, a pinned Move button and a new-group field. In landscape with
+# the keyboard up the field and the Move button must both stay reachable.
+# Look at the lmv-* screenshots.
+- runFlow: { file: ../onboarding/connected.yaml }
+- tapOn: { id: 'btn-go-library' }
+- extendedWaitUntil:
+    visible: { id: 'group-row-1' }
+    timeout: 10000
+- scrollUntilVisible:
+    element: { id: 'grid-card-1' }
+    centerElement: true
+- longPressOn: { id: 'grid-card-1' }
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'series-action-move' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertVisible: { id: 'selection-bar' }
+      - tapOn: { id: 'selection-move' }
+- extendedWaitUntil:
+    visible: { id: 'move-row-root' }
+    timeout: 5000
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd
+- takeScreenshot: lmv-01-move-landscape
+- tapOn: { id: 'move-new-group' }
+- waitForAnimationToEnd
+- takeScreenshot: lmv-02-move-new-group-keyboard
+- assertVisible: { id: 'move-new-group-input' }
+- assertVisible: { id: 'move-confirm' }
+- setOrientation: PORTRAIT

@@ -1,0 +1,72 @@
+appId: com.bookkeeprr.app
+# Harness real-server flow: a manga with only chapter files (no volumes).
+# Read opens the first chapter, and "Download all" offers the chapter choices
+# and downloads both chapter files.
+# Seed: series 8 'Seed Chapters' (granularity chapter), chapters 1, 2 (ids 1,
+# 2) owned as chapter files 8, 9 (3-page CBZ each).
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- scrollUntilVisible:
+    element: { id: 'grid-card-8' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-8' }
+- extendedWaitUntil:
+    visible: { id: 'btn-primary-action' }
+    timeout: 15000
+- assertVisible: '.*Ch\. 1.*'
+- takeScreenshot: chapter-files-01-detail
+
+# Read opens chapter 1.
+- tapOn: { id: 'btn-primary-action' }
+- extendedWaitUntil:
+    visible: { id: 'reader-comics' }
+    timeout: 20000
+- extendedWaitUntil:
+    visible: 'Page . of 3'
+    timeout: 20000
+- assertNotVisible: { id: 'reader-error' }
+- tapOn: { id: 'reader-back' }
+- extendedWaitUntil:
+    visible: { id: 'btn-download-phone' }
+    timeout: 15000
+
+# Download all: chapter choices, then both files land in Downloads.
+- assertVisible: '.*Download all.*'
+- tapOn: { id: 'btn-download-phone' }
+- extendedWaitUntil:
+    visible: { id: 'download-sheet' }
+    timeout: 10000
+- assertVisible: '.*Next 3 unread.*'
+- assertVisible: '.*Everything on disk.*'
+- takeScreenshot: chapter-files-02-download-sheet
+- tapOn: '.*Everything on disk.*'
+- extendedWaitUntil:
+    notVisible: { id: 'download-sheet' }
+    timeout: 10000
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'row-downloads' }
+    centerElement: true
+- tapOn: { id: 'row-downloads' }
+- extendedWaitUntil:
+    visible: { id: 'download-group-s-8' }
+    timeout: 20000
+- tapOn: { id: 'download-group-toggle-s-8' }
+- extendedWaitUntil:
+    visible: { id: 'download-unit-open-.*[_-]8' }
+    timeout: 90000
+- extendedWaitUntil:
+    visible: { id: 'download-unit-open-.*[_-]9' }
+    timeout: 90000
+- takeScreenshot: chapter-files-03-downloaded

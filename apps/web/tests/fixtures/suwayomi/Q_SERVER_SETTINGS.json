@@ -1,0 +1,9 @@
+{
+  "data": {
+    "settings": {
+      "downloadAsCbz": false,
+      "maxSourcesInParallel": 6,
+      "authMode": "NONE"
+    }
+  }
+}

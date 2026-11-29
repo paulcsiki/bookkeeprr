@@ -10,6 +10,7 @@ import {
 } from '@/server/integrations/qbittorrent/client';
 import { insertDownload, updateDownload, listDownloads } from '@/server/db/downloads';
 import { upsertReleaseByGuid } from '@/server/db/releases';
+import { ignoredClientRefs } from '@/server/downloads/adopt-ignore';
 import { POST as pauseAllPost } from '@/app/api/downloads/pause-all/route';
 import { DELETE as historyDelete } from '@/app/api/downloads/history/route';
 import { expectShape } from '../../helpers/assert-spec';
@@ -124,14 +125,12 @@ describe('DELETE /api/downloads/history', () => {
   });
 
   it('returns 403 for non-admin', async () => {
-    const res = await historyDelete(
-      mkReq('DELETE', '/api/downloads/history', await userCookie()),
-    );
+    const res = await historyDelete(mkReq('DELETE', '/api/downloads/history', await userCookie()));
     expect(res.status).toBe(403);
     await expectShape(MessageResponse, res, 'DELETE /api/downloads/history');
   });
 
-  it('deletes completed/imported/failed rows but not active ones', async () => {
+  it('deletes imported/failed rows but keeps active and completed (awaiting import) ones', async () => {
     // Seed releases and downloads in various states
     const r1 = await upsertReleaseByGuid({
       indexerId: h.indexerId,
@@ -182,29 +181,29 @@ describe('DELETE /api/downloads/history', () => {
       publishedAt: new Date(),
     });
 
-    const d1 = await insertDownload({ releaseId: r1, qbtHash: 'hash-c1' });
-    const d2 = await insertDownload({ releaseId: r2, qbtHash: 'hash-c2' });
-    const d3 = await insertDownload({ releaseId: r3, qbtHash: 'hash-c3' });
-    const d4 = await insertDownload({ releaseId: r4, qbtHash: 'hash-c4' });
+    const d1 = await insertDownload({ releaseId: r1, client: 'qbittorrent', clientRef: 'hash-c1' });
+    const d2 = await insertDownload({ releaseId: r2, client: 'qbittorrent', clientRef: 'hash-c2' });
+    const d3 = await insertDownload({ releaseId: r3, client: 'qbittorrent', clientRef: 'hash-c3' });
+    const d4 = await insertDownload({ releaseId: r4, client: 'qbittorrent', clientRef: 'hash-c4' });
 
     await updateDownload(d1, { status: 'completed' });
     await updateDownload(d2, { status: 'imported' });
     await updateDownload(d3, { status: 'failed' });
     await updateDownload(d4, { status: 'downloading' });
 
-    const res = await historyDelete(
-      mkReq('DELETE', '/api/downloads/history', await adminCookie()),
-    );
+    const res = await historyDelete(mkReq('DELETE', '/api/downloads/history', await adminCookie()));
     expect(res.status).toBe(200);
     await expectShape(HistoryClearResponse, res, 'DELETE /api/downloads/history');
     const body = await res.json();
     expect(body.ok).toBe(true);
-    expect(body.deleted).toBe(3); // completed, imported, failed
+    expect(body.deleted).toBe(2); // imported, failed
 
-    // Only the downloading row should remain
+    // The downloading row and the completed row (still waiting for its import) remain.
     const remaining = await listDownloads();
-    expect(remaining).toHaveLength(1);
-    expect(remaining[0]?.id).toBe(d4);
-    expect(remaining[0]?.status).toBe('downloading');
+    expect(remaining.map((d) => d.id).sort()).toEqual([d1, d4].sort());
+
+    // The cleared torrents are still in the client: adopt must not pick them up again.
+    const ignored = await ignoredClientRefs('qbittorrent');
+    expect([...ignored].sort()).toEqual(['hash-c2', 'hash-c3']);
   });
 });

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { seedDb, type SeedHandle } from '../../helpers/seed';
-import { POST } from '@/app/api/auth/oidc/start/route';
+import { GET, POST } from '@/app/api/auth/oidc/start/route';
 import { oidcConfigSetting } from '@/server/db/settings/oidc';
 import { createTestIdp, mockOpenIdClient } from '@/server/auth/oidc/test-harness';
 import { __resetDiscoveryCacheForTests } from '@/server/auth/oidc/discovery';
@@ -55,6 +55,31 @@ describe('POST /api/auth/oidc/start', () => {
     expect(setCookie).toMatch(/bookkeeprr_oidc_pending=/);
     expect(setCookie).toMatch(/HttpOnly/i);
     expect(setCookie).toMatch(/Max-Age=600/);
+  });
+
+  it('GET starts the same flow (mobile in-app browser) and accepts a bookkeeprr:// return_to', async () => {
+    await configureOidc();
+    const harness = await createTestIdp({ issuer: 'https://idp.example.com/', clientId: 'cid' });
+    mockOpenIdClient(harness);
+    const res = await GET(
+      new Request(
+        'http://localhost:3000/api/auth/oidc/start?return_to=' +
+          encodeURIComponent('bookkeeprr://auth/callback'),
+      ),
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location') ?? '').toContain('https://idp.example.com/authorize');
+    expect(res.headers.get('set-cookie') ?? '').toMatch(/bookkeeprr_oidc_pending=/);
+  });
+
+  it('GET rejects a non-bookkeeprr return_to', async () => {
+    await configureOidc();
+    const harness = await createTestIdp({ issuer: 'https://idp.example.com/', clientId: 'cid' });
+    mockOpenIdClient(harness);
+    const res = await GET(
+      new Request('http://localhost:3000/api/auth/oidc/start?return_to=https%3A%2F%2Fevil.example'),
+    );
+    expect(res.status).toBe(400);
   });
 
   it('forwards ?next=/somewhere into the pending cookie payload', async () => {

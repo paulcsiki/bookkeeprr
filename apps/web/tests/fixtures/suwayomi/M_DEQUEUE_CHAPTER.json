@@ -1,0 +1,29 @@
+{
+  "_synthetic": true,
+  "data": {
+    "dequeueChapterDownload": {
+      "downloadStatus": {
+        "state": "STARTED",
+        "queue": [
+          {
+            "position": 0,
+            "progress": 0.4,
+            "state": "DOWNLOADING",
+            "tries": 0,
+            "chapter": {
+              "id": 1,
+              "mangaId": 1,
+              "chapterNumber": 1,
+              "isDownloaded": false,
+              "pageCount": 3
+            },
+            "manga": {
+              "id": 1,
+              "title": "Test Manga"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

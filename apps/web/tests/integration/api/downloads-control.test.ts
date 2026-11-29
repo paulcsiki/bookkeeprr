@@ -11,8 +11,16 @@ import {
 import { POST as pausePost } from '@/app/api/downloads/[hash]/pause/route';
 import { POST as resumePost } from '@/app/api/downloads/[hash]/resume/route';
 import { DELETE as hashDelete } from '@/app/api/downloads/[hash]/route';
+import { seedDefaultIndexer } from '@/server/db/indexers';
+import { upsertReleaseByGuid } from '@/server/db/releases';
+import { insertDownload } from '@/server/db/downloads';
+import { insertSeries } from '@/server/db/series';
 import { expectShape } from '../../helpers/assert-spec';
-import { MessageResponse, OkResponse } from '@/server/openapi/schemas/downloads';
+import {
+  MessageResponse,
+  NotSupportedResponse,
+  OkResponse,
+} from '@/server/openapi/schemas/downloads';
 
 let h: SeedHandle;
 
@@ -199,7 +207,7 @@ describe('DELETE /api/downloads/[hash]', () => {
 
   it('deletes the download row so it leaves the activity feed', async () => {
     const { insertSeries } = await import('@/server/db/series');
-    const { insertDownload, getDownloadByQbtHash } = await import('@/server/db/downloads');
+    const { insertDownload, getDownloadByClientRef } = await import('@/server/db/downloads');
     const { upsertReleaseByGuid } = await import('@/server/db/releases');
     const { seedDefaultIndexer } = await import('@/server/db/indexers');
     const idx = await seedDefaultIndexer();
@@ -222,15 +230,20 @@ describe('DELETE /api/downloads/[hash]', () => {
       sizeBytes: 0,
       publishedAt: new Date(),
     });
-    await insertDownload({ releaseId, qbtHash: 'cafe1234', status: 'queued' });
+    await insertDownload({
+      releaseId,
+      client: 'qbittorrent',
+      clientRef: 'cafe1234',
+      status: 'queued',
+    });
     const res = await hashDelete(deleteReq('cafe1234', await adminCookie()), PARAMS('cafe1234'));
     expect(res.status).toBe(200);
-    expect(await getDownloadByQbtHash('cafe1234')).toBeNull();
+    expect(await getDownloadByClientRef('qbittorrent', 'cafe1234')).toBeNull();
   });
 
   it('still clears the row (200) when the qbt delete fails — cancel is best-effort', async () => {
     const { insertSeries } = await import('@/server/db/series');
-    const { insertDownload, getDownloadByQbtHash } = await import('@/server/db/downloads');
+    const { insertDownload, getDownloadByClientRef } = await import('@/server/db/downloads');
     const { upsertReleaseByGuid } = await import('@/server/db/releases');
     const { seedDefaultIndexer } = await import('@/server/db/indexers');
     const idx = await seedDefaultIndexer();
@@ -253,14 +266,81 @@ describe('DELETE /api/downloads/[hash]', () => {
       sizeBytes: 0,
       publishedAt: new Date(),
     });
-    await insertDownload({ releaseId, qbtHash: 'beef9999', status: 'queued' });
+    await insertDownload({
+      releaseId,
+      client: 'qbittorrent',
+      clientRef: 'beef9999',
+      status: 'queued',
+    });
     __setQbtFetcherForTests(async (url) => {
       if (url.endsWith('/api/v2/auth/login'))
-        return { ok: true, status: 200, headers: { 'set-cookie': 'SID=abc' }, text: async () => 'Ok.' };
+        return {
+          ok: true,
+          status: 200,
+          headers: { 'set-cookie': 'SID=abc' },
+          text: async () => 'Ok.',
+        };
       return { ok: false, status: 500, headers: {}, text: async () => 'error' };
     });
     const res = await hashDelete(deleteReq('beef9999', await adminCookie()), PARAMS('beef9999'));
     expect(res.status).toBe(200); // qbt delete failed but the row is still cleared
-    expect(await getDownloadByQbtHash('beef9999')).toBeNull();
+    expect(await getDownloadByClientRef('qbittorrent', 'beef9999')).toBeNull();
+  });
+});
+
+describe('pause/resume on a Suwayomi download', () => {
+  let qbtCalls: string[];
+
+  beforeEach(async () => {
+    await seedDefaultIndexer();
+    qbtCalls = [];
+    __setQbtFetcherForTests(async (url) => {
+      qbtCalls.push(url);
+      return {
+        ok: true,
+        status: 200,
+        headers: { 'set-cookie': 'SID=abc' },
+        text: async () => 'Ok.',
+      };
+    });
+    const seriesId = await insertSeries({
+      contentType: 'manga',
+      status: 'releasing',
+      rootPath: '/media/manga/x',
+      qualityProfileId: h.qpId,
+      titleEnglish: 'X',
+      granularity: 'chapter',
+      monitoring: 'all',
+    });
+    const releaseId = await upsertReleaseByGuid({
+      indexerId: 1,
+      indexerGuid: 'suwayomi:1:10',
+      seriesId,
+      title: 'Ch. 10',
+      link: 'suwayomi:1:10',
+      targetKind: 'chapter',
+      targetLow: 10,
+      targetHigh: 10,
+      sizeBytes: 0,
+      publishedAt: new Date(),
+    });
+    await insertDownload({ releaseId, client: 'suwayomi', clientRef: '1:10' });
+  });
+
+  it('pause returns 409 not-supported without calling qBittorrent', async () => {
+    const ref = encodeURIComponent('1:10');
+    const res = await pausePost(pauseReq(ref, await adminCookie()), PARAMS(ref));
+    expect(res.status).toBe(409);
+    const body = await expectShape(NotSupportedResponse, res, 'POST /api/downloads/{hash}/pause');
+    expect(body.error).toBe('Suwayomi downloads cannot be paused or resumed');
+    expect(qbtCalls).toEqual([]);
+  });
+
+  it('resume returns 409 not-supported without calling qBittorrent', async () => {
+    const ref = encodeURIComponent('1:10');
+    const res = await resumePost(resumeReq(ref, await adminCookie()), PARAMS(ref));
+    expect(res.status).toBe(409);
+    await expectShape(NotSupportedResponse, res, 'POST /api/downloads/{hash}/resume');
+    expect(qbtCalls).toEqual([]);
   });
 });

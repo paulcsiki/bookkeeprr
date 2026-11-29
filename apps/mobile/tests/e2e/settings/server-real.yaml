@@ -1,0 +1,191 @@
+appId: com.bookkeeprr.app
+# Harness real-server flow: the admin Server pages on a live server. Sign-in
+# (public address saved through the floating bar), API access (generate,
+# regenerate, test), Updates (check now), Audit (filters, search), Logs and
+# server Notifications (save). Sign-in is ../onboarding/connected-real-server.yaml.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 10000
+
+# ---- Sign-in
+- scrollUntilVisible:
+    element: { id: 'row-auth' }
+    centerElement: true
+- tapOn: { id: 'row-auth' }
+- extendedWaitUntil:
+    visible: { id: 'screen-auth' }
+    timeout: 15000
+- takeScreenshot: server-01-signin-top
+- scrollUntilVisible:
+    element: { id: 'public-url' }
+    centerElement: true
+- tapOn: { id: 'public-url' }
+# A retry finds the value the last attempt saved: clear it first.
+- eraseText: 80
+- inputText: 'https://books.example.com'
+- assertVisible: { id: 'save-bar' }
+- takeScreenshot: server-02-signin-savebar-keyboard
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'save-bar-save' }
+- extendedWaitUntil:
+    notVisible: { id: 'save-bar' }
+    timeout: 15000
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+# iOS: Maestro cannot hide the keyboard here; Return puts it away.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+- scrollUntilVisible:
+    element: { id: 'auth-forward-card' }
+    centerElement: true
+- takeScreenshot: server-03-signin-forward
+- tapOn: { id: 'back-button' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 10000
+
+# ---- API access
+- scrollUntilVisible:
+    element: { id: 'row-api' }
+    centerElement: true
+- tapOn: { id: 'row-api' }
+- extendedWaitUntil:
+    visible: { id: 'screen-api-access' }
+    timeout: 15000
+- takeScreenshot: server-04-api-before
+- tapOn: { id: 'apikey-generate' }
+- extendedWaitUntil:
+    visible: { id: 'apikey-value' }
+    timeout: 15000
+- takeScreenshot: server-05-api-generated
+- tapOn: { id: 'apikey-generate' }
+- extendedWaitUntil:
+    visible: { id: 'apikey-regenerate-sheet-confirm' }
+    timeout: 10000
+- takeScreenshot: server-06-api-regenerate-confirm
+- tapOn: { id: 'apikey-regenerate-sheet-confirm' }
+- extendedWaitUntil:
+    notVisible: { id: 'apikey-regenerate-sheet-confirm' }
+    timeout: 15000
+- tapOn: { id: 'apikey-test' }
+- extendedWaitUntil:
+    visible: { id: 'apikey-test-result' }
+    timeout: 15000
+- takeScreenshot: server-07-api-tested
+- tapOn: { id: 'back-button' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 10000
+
+# ---- Updates
+- scrollUntilVisible:
+    element: { id: 'row-updates' }
+    centerElement: true
+- tapOn: { id: 'row-updates' }
+- extendedWaitUntil:
+    visible: { id: 'screen-updates' }
+    timeout: 15000
+- takeScreenshot: server-08-updates
+- tapOn: { id: 'updates-check-now' }
+- waitForAnimationToEnd: { timeout: 8000 }
+- assertVisible: { id: 'screen-updates' }
+- takeScreenshot: server-09-updates-checked
+- scrollUntilVisible:
+    element: { id: 'updates-behavior' }
+    centerElement: true
+- takeScreenshot: server-10-updates-behavior
+- tapOn: { id: 'back-button' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 10000
+
+# ---- Audit log
+- scrollUntilVisible:
+    element: { id: 'row-audit' }
+    centerElement: true
+- tapOn: { id: 'row-audit' }
+- extendedWaitUntil:
+    visible: { id: 'screen-audit' }
+    timeout: 15000
+- takeScreenshot: server-11-audit-all
+- tapOn: { id: 'audit-filter-writes' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: server-12-audit-writes
+- tapOn: { id: 'audit-filter-logins' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: server-13-audit-signins
+- tapOn: { id: 'audit-filter-errors' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: server-14-audit-errors
+- tapOn: { id: 'audit-filter-all' }
+- tapOn: { id: 'audit-search' }
+- inputText: 'zzz-no-such-event'
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+# iOS: Maestro cannot hide the keyboard here; Return puts it away.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+- takeScreenshot: server-15-audit-search-empty
+- tapOn: { id: 'back-button' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 10000
+
+# ---- Logs
+- scrollUntilVisible:
+    element: { id: 'row-logs' }
+    centerElement: true
+- tapOn: { id: 'row-logs' }
+- extendedWaitUntil:
+    visible: { id: 'screen-logs' }
+    timeout: 15000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: server-16-logs
+- tapOn: { id: 'back-button' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 10000
+
+# ---- Server notifications
+- scrollUntilVisible:
+    element: { id: 'row-integrations' }
+    centerElement: true
+- tapOn: { id: 'row-integrations' }
+- extendedWaitUntil:
+    visible: { id: 'screen-notifications' }
+    timeout: 15000
+- takeScreenshot: server-17-notifications
+- scrollUntilVisible:
+    element: { id: 'notif-evt-grab' }
+    centerElement: true
+- tapOn: { id: 'notif-evt-grab' }
+- assertVisible: { id: 'save-bar' }
+- takeScreenshot: server-18-notifications-dirty
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'save-bar-save' }
+- extendedWaitUntil:
+    notVisible: { id: 'save-bar' }
+    timeout: 15000
+- takeScreenshot: server-19-notifications-saved

@@ -1,114 +1,55 @@
 'use client';
 
-import { useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
-import { toast } from 'sonner';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { SettingsSection, SettingRow } from '@/components/shell/SettingsSection';
-import { useUnsavedChanges } from '@/components/hooks/useUnsavedChanges';
-import { apiFetch } from '@/lib/api-fetch';
+import { Newspaper } from 'lucide-react';
+import { KeyedSourceCard } from '../metadata/KeyedSourceCard';
+import { sendJson } from '../metadata/api';
 
-type Props = { initialApiKey: string };
+/** '' keeps the stored key (the API has no clear). */
+export function saveNyt(apiKey: string): Promise<void> {
+  return sendJson('/api/settings/nyt', 'PUT', { apiKey });
+}
 
-export function NytConfigForm({ initialApiKey }: Props): React.JSX.Element {
-  const [apiKey, setApiKey] = useState('');
-  // Masked secret: a non-empty input is the only editable state. Cleared on save.
-  useUnsavedChanges(apiKey.length > 0);
-  const placeholder = initialApiKey
-    ? 'unchanged (leave blank to keep)'
-    : 'enter your New York Times API key';
+/** Sends the typed key so it can be tested before saving; blank tests the stored one. */
+export function testNyt(apiKey: string): Promise<void> {
+  return sendJson('/api/settings/nyt/test', 'POST', apiKey.length > 0 ? { apiKey } : {});
+}
 
-  const saveMutation = useMutation({
-    mutationFn: async () => {
-      const r = await apiFetch('/api/settings/nyt', {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ apiKey }),
-      });
-      if (!r.ok) {
-        const b = await r.json().catch(() => ({}));
-        throw new Error((b as { error?: string }).error ?? `HTTP ${r.status}`);
-      }
-    },
-    onSuccess: () => {
-      toast.success('Saved');
-      setApiKey('');
-    },
-    onError: (e: Error) => toast.error(e.message),
-  });
-
-  const testMutation = useMutation({
-    mutationFn: async () => {
-      const r = await apiFetch('/api/settings/nyt/test', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        // Send the entered API key so the user can test before saving.
-        // If left blank, the stored API key is tested.
-        body: JSON.stringify(apiKey.length > 0 ? { apiKey } : {}),
-      });
-      const b = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error((b as { error?: string }).error ?? `HTTP ${r.status}`);
-    },
-    onSuccess: () => toast.success('New York Times OK'),
-    onError: (e: Error) => toast.error(`New York Times failed: ${e.message}`),
-  });
-
+export function NytCard({
+  stored,
+  value,
+  onChange,
+}: {
+  stored: boolean;
+  value: string;
+  onChange: (v: string) => void;
+}): React.JSX.Element {
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        saveMutation.mutate();
-      }}
-      className="space-y-7"
-    >
-      <SettingsSection
-        name="New York Times Books API"
-        description="Your New York Times API key enables sourcing audiobook bestsellers (audio-fiction and audio-nonfiction lists). Leave blank to keep the stored value."
-      >
-        <div className="space-y-2 text-sm text-muted-foreground">
-          <p>
-            Get a free key at{' '}
-            <a
-              href="https://developer.nytimes.com"
-              className="underline"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              developer.nytimes.com
-            </a>{' '}
-            &mdash; sign in, create an app, then enable the{' '}
-            <span className="font-mono">Books API</span> for that app. Copy the app&rsquo;s{' '}
-            <span className="font-mono">API Key</span> here.
-          </p>
-        </div>
-        <SettingRow
-          label={<Label htmlFor="apiKey">API Key</Label>}
-          control={
-            <Input
-              id="apiKey"
-              type="password"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              placeholder={placeholder}
-            />
-          }
-        />
-        <div className="flex gap-2 pt-4">
-          <Button type="submit" disabled={saveMutation.isPending}>
-            {saveMutation.isPending ? 'Saving…' : 'Save'}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => testMutation.mutate()}
-            disabled={testMutation.isPending}
+    <KeyedSourceCard
+      id="nyt"
+      icon={Newspaper}
+      title="New York Times Books API"
+      desc="Audiobook bestseller lists (audio fiction and audio nonfiction) for Discover."
+      how={
+        <>
+          Get a free key at{' '}
+          <a
+            href="https://developer.nytimes.com"
+            className="font-medium text-primary hover:underline"
+            target="_blank"
+            rel="noopener noreferrer"
           >
-            {testMutation.isPending ? 'Testing…' : 'Test'}
-          </Button>
-        </div>
-      </SettingsSection>
-    </form>
+            developer.nytimes.com
+          </a>
+          : sign in, create an app, then enable the <span className="font-mono">Books API</span> for
+          it. Copy the app&rsquo;s <span className="font-mono">API Key</span> here.
+        </>
+      }
+      secretLabel="API key"
+      inputId="nyt-api-key"
+      stored={stored}
+      value={value}
+      onChange={onChange}
+      test={testNyt}
+    />
   );
 }

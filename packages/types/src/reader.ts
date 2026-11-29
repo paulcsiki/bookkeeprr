@@ -14,8 +14,7 @@ import { z } from 'zod';
  * volume (`audio:vol:<id>`).
  */
 export type ReadableKeyParsed =
-  | { kind: 'page'; fileId: number }
-  | { kind: 'audio'; volumeId: number };
+  { kind: 'page'; fileId: number } | { kind: 'audio'; volumeId: number };
 
 /** Serialize a parsed readableKey into its string form. */
 export function buildReadableKey(p: ReadableKeyParsed): string {
@@ -62,10 +61,19 @@ export type ReaderFormat = z.infer<typeof ReaderFormat>;
  * formats use a page number; audio uses seconds; foliate-rendered formats
  * (mobi/azw3) use a 0..1 reading fraction (`view.goToFraction`). Null when no
  * precise location is known.
+ *
+ * EPUB `pageInItem` is always an integer page (column) index, 0 when unknown,
+ * so every client can read it. The web reader's scroll mode also writes
+ * `scrollFrac`, its 0..1 scroll offset within the spine item; a locator without
+ * it opens scroll mode at the top of the item.
  */
 export const LocatorSchema = z
   .union([
-    z.object({ spineIdx: z.number(), pageInItem: z.number() }),
+    z.object({
+      spineIdx: z.number(),
+      pageInItem: z.number(),
+      scrollFrac: z.number().min(0).max(1).optional(),
+    }),
     z.object({ page: z.number() }),
     z.object({ sec: z.number() }),
     z.object({ frac: z.number() }),
@@ -100,6 +108,8 @@ export const TocEntrySchema = z.object({
   spineIdx: z.number().optional(),
   /** PDF target: the 1-based page number this entry jumps to. */
   page: z.number().optional(),
+  /** Nesting depth (0 = top level). Absent from older servers; treat as 0. */
+  depth: z.number().int().min(0).optional(),
 });
 export type TocEntry = z.infer<typeof TocEntrySchema>;
 
@@ -152,6 +162,88 @@ export const ReaderManifestSchema = z.object({
    * older servers (the reader degrades gracefully).
    */
   epubResourceToken: z.string().optional(),
+  /**
+   * The next owned volume of the same series (smallest volume number above
+   * this one that has a file), for the reader's "Up next" card. Absent when
+   * there is none, for single-file readables without a volume, and from older
+   * servers. Open it with `fileId` (paged) or `volumeId` (audio).
+   */
+  upNext: z
+    .object({
+      volumeId: z.number(),
+      title: z.string(),
+      reader: ReaderKind,
+      fileId: z.number().nullable(),
+      coverUrl: z.string().nullable().optional(),
+    })
+    .optional(),
   progress: ReaderProgressSchema,
 });
 export type ReaderManifest = z.infer<typeof ReaderManifestSchema>;
+
+/**
+ * A saved place in a readable. `position` is the same 0..1 coordinate the
+ * progress record uses and `locator` the same format-specific resume target,
+ * so jumping to a bookmark is a progress seek. `label` is the human "where"
+ * (e.g. `Page 34`, `Chapter 3 · 41%`, `Chapter 4 · 21:08`) and `excerpt` an
+ * optional "what" (chapter title or a short quote).
+ */
+export const ReaderBookmarkSchema = z.object({
+  id: z.number().int(),
+  readableKey: z.string(),
+  position: z.number(),
+  locator: LocatorSchema,
+  label: z.string(),
+  excerpt: z.string().nullable(),
+  note: z.string().nullable(),
+  deviceName: z.string().nullable(),
+  /** ISO-8601 creation time. */
+  createdAt: z.string(),
+});
+export type ReaderBookmark = z.infer<typeof ReaderBookmarkSchema>;
+
+/** Longest stored bookmark label; longer ones are cut with an ellipsis. */
+export const BOOKMARK_LABEL_MAX = 200;
+/** Longest stored bookmark excerpt; longer ones are cut with an ellipsis. */
+export const BOOKMARK_EXCERPT_MAX = 500;
+
+/**
+ * Cut `text` to at most `max` UTF-16 units, ending in an ellipsis when cut.
+ * Never splits a surrogate pair. Clients build labels from chapter titles,
+ * which can be arbitrarily long, so the server and clients truncate rather
+ * than reject.
+ */
+export function truncateBookmarkText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let end = Math.max(0, max - 1);
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1; // high surrogate: drop the half pair
+  return `${text.slice(0, end).trimEnd()}\u2026`;
+}
+
+/** The POST body for creating a bookmark. */
+export const CreateReaderBookmarkSchema = z
+  .object({
+    position: z.number().min(0).max(1),
+    locator: LocatorSchema.optional(),
+    label: z
+      .string()
+      .trim()
+      .min(1)
+      .transform((v) => truncateBookmarkText(v, BOOKMARK_LABEL_MAX)),
+    excerpt: z
+      .string()
+      .transform((v) => truncateBookmarkText(v, BOOKMARK_EXCERPT_MAX))
+      .nullable()
+      .optional(),
+    note: z.string().max(2000).nullable().optional(),
+    deviceName: z.string().max(256).nullable().optional(),
+  })
+  .strict();
+export type CreateReaderBookmark = z.infer<typeof CreateReaderBookmarkSchema>;
+
+/** `GET /api/reader/bookmarks/{readableKey}` response. */
+export const ReaderBookmarkListSchema = z.object({
+  bookmarks: z.array(ReaderBookmarkSchema),
+});
+export type ReaderBookmarkList = z.infer<typeof ReaderBookmarkListSchema>;

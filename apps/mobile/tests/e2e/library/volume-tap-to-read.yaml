@@ -5,7 +5,8 @@ env:
 ---
 # Tap-to-read from the Volumes tab. Owned volumes carry `libraryFileId`
 # (fixtureDetail sets it for every downloaded volume), so tapping vol-1 of
-# Vinland Saga (manga → paged) opens the Reader route by fileId; the e2e fetch
+# Vinland Saga (manga → paged) opens its action sheet, and Read opens the
+# Reader route by fileId; the e2e fetch
 # mock resolves manifests without a volumeId param to the comics manifest, so
 # the comics reader mounts.
 # connected.yaml does its own launchApp clearState — double-launching crashes
@@ -13,14 +14,30 @@ env:
 - runFlow: { file: ../onboarding/connected.yaml }
 - tapOn: { id: 'btn-go-library' }
 - assertVisible: { id: 'screen-library-grid' }
-- assertVisible: { id: 'grid-card-1' }
+# Wait for the mock library to load (the groups strip renders with it) before
+# scrolling: a scroll started on the still-empty screen overshoots and the
+# card is then tapped off-screen.
+- extendedWaitUntil:
+    visible: { id: 'group-row-1' }
+    timeout: 10000
+- scrollUntilVisible:
+    element: { id: 'grid-card-1' }
+    centerElement: true
 - tapOn: { id: 'grid-card-1' }
 - assertVisible: { id: 'screen-series-overview' }
 - assertVisible: { id: 'btn-volumes' }
 - tapOn: { id: 'btn-volumes' }
-- assertVisible: { id: 'screen-series-volumes' }
-- assertVisible: { id: 'vol-1' }
+# The volumes screen is taller than a 678 pt window, so its container is not "visible" as a
+# whole there; the rows below prove the tab is open.
+- waitForAnimationToEnd: { timeout: 3000 }
+- scrollUntilVisible:
+    element: { id: 'vol-1' }
+    centerElement: true
 - tapOn: { id: 'vol-1' }
+- extendedWaitUntil:
+    visible: { id: 'volume-action-read' }
+    timeout: 10000
+- tapOn: { id: 'volume-action-read' }
 # The reader opens on the mocked comics manifest.
 - assertVisible: { id: 'reader-comics' }
 # Assert the reader CHROME, not the page image: comic pages load through the

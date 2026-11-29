@@ -15,13 +15,7 @@ const DURATION_MS = 2600;
 // Each card runs the same looped animation curve, staggered by -duration/5
 // so the five cards are spread evenly through the cycle (one always at peak,
 // one always falling back to the deck).
-export function RiffleLoader({
-  unit = 92,
-  caption = true,
-}: {
-  unit?: number;
-  caption?: boolean;
-}) {
+export function RiffleLoader({ unit = 92, caption = true }: { unit?: number; caption?: boolean }) {
   const t = useTokens();
   const [src, setSrc] = useState(0);
 

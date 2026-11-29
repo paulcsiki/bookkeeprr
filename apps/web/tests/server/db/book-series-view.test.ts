@@ -4,15 +4,20 @@ import type { BookSeriesDetail, BookSeriesMemberWithSeries } from '@/server/db/b
 
 // Minimal stub builders
 
-function makeDetail(
-  overrides: Partial<BookSeriesDetail> = {},
-): BookSeriesDetail {
+function makeDetail(overrides: Partial<BookSeriesDetail> = {}): BookSeriesDetail {
   return {
     bookSeries: {
-      id: 1, name: 'Test', contentType: 'ebook', source: 'manual',
-      description: null, coverUrl: null, totalBooks: null,
-      externalId: null, externalIdsJson: null,
-      createdAt: new Date(), updatedAt: new Date(),
+      id: 1,
+      name: 'Test',
+      contentType: 'ebook',
+      source: 'manual',
+      description: null,
+      coverUrl: null,
+      totalBooks: null,
+      externalId: null,
+      externalIdsJson: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
     },
     members: [],
     entries: [],
@@ -83,14 +88,12 @@ function makeMember(
   };
 }
 
-function makeEntry(
-  opts: {
-    position?: number | null;
-    title: string;
-    externalRef?: string | null;
-    coverUrl?: string | null;
-  },
-) {
+function makeEntry(opts: {
+  position?: number | null;
+  title: string;
+  externalRef?: string | null;
+  coverUrl?: string | null;
+}) {
   return {
     id: Math.random(),
     bookSeriesId: 1,
@@ -106,10 +109,19 @@ describe('mergeBooks', () => {
   it('Case 1: entry matched by externalRef → owned: true, uses member coverUrl', () => {
     const detail = makeDetail({
       members: [
-        makeMember(10, { titleEnglish: 'Northern Lights', isbn: '111', coverUrl: 'http://cover/10' }),
+        makeMember(10, {
+          titleEnglish: 'Northern Lights',
+          isbn: '111',
+          coverUrl: 'http://cover/10',
+        }),
       ],
       entries: [
-        makeEntry({ position: 1, title: 'Northern Lights', externalRef: '111', coverUrl: 'http://entry-cover' }),
+        makeEntry({
+          position: 1,
+          title: 'Northern Lights',
+          externalRef: '111',
+          coverUrl: 'http://entry-cover',
+        }),
         makeEntry({ position: 2, title: 'The Subtle Knife', externalRef: '222' }),
       ],
     });
@@ -117,32 +129,36 @@ describe('mergeBooks', () => {
     const books = mergeBooks(detail);
     expect(books).toHaveLength(2);
     // Matched entry
-    expect(books[0]).toMatchObject({ title: 'Northern Lights', owned: true, seriesId: 10, coverUrl: 'http://cover/10' });
+    expect(books[0]).toMatchObject({
+      title: 'Northern Lights',
+      owned: true,
+      seriesId: 10,
+      coverUrl: 'http://cover/10',
+    });
     // Unmatched entry
     expect(books[1]).toMatchObject({ title: 'The Subtle Knife', owned: false, seriesId: null });
   });
 
   it('Case 2: entry matched by title+position when no externalRef', () => {
     const detail = makeDetail({
-      members: [
-        makeMember(20, { titleEnglish: 'The Amber Spyglass', position: 3 }),
-      ],
-      entries: [
-        makeEntry({ position: 3, title: 'The Amber Spyglass', externalRef: null }),
-      ],
+      members: [makeMember(20, { titleEnglish: 'The Amber Spyglass', position: 3 })],
+      entries: [makeEntry({ position: 3, title: 'The Amber Spyglass', externalRef: null })],
     });
 
     const books = mergeBooks(detail);
     expect(books).toHaveLength(1);
-    expect(books[0]).toMatchObject({ title: 'The Amber Spyglass', owned: true, seriesId: 20, position: 3 });
+    expect(books[0]).toMatchObject({
+      title: 'The Amber Spyglass',
+      owned: true,
+      seriesId: 20,
+      position: 3,
+    });
   });
 
   it('Case 3: unmatched entry → owned: false', () => {
     const detail = makeDetail({
       members: [],
-      entries: [
-        makeEntry({ position: 1, title: 'Missing Book', externalRef: 'abc' }),
-      ],
+      entries: [makeEntry({ position: 1, title: 'Missing Book', externalRef: 'abc' })],
     });
 
     const books = mergeBooks(detail);
@@ -152,12 +168,8 @@ describe('mergeBooks', () => {
 
   it('Case 4: orphan member (no matching entry) → appended as owned', () => {
     const detail = makeDetail({
-      members: [
-        makeMember(99, { titleEnglish: 'Manual Link', isbn: 'x99', position: null }),
-      ],
-      entries: [
-        makeEntry({ position: 1, title: 'Something Else', externalRef: 'zzz' }),
-      ],
+      members: [makeMember(99, { titleEnglish: 'Manual Link', isbn: 'x99', position: null })],
+      entries: [makeEntry({ position: 1, title: 'Something Else', externalRef: 'zzz' })],
     });
 
     const books = mergeBooks(detail);

@@ -1,0 +1,22 @@
+{
+  "data": {
+    "chapters": {
+      "nodes": [
+        {
+          "id": 1,
+          "mangaId": 1,
+          "chapterNumber": 1,
+          "isDownloaded": false,
+          "pageCount": -1
+        },
+        {
+          "id": 2,
+          "mangaId": 1,
+          "chapterNumber": 2,
+          "isDownloaded": false,
+          "pageCount": 3
+        }
+      ]
+    }
+  }
+}

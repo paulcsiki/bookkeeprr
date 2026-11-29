@@ -1,13 +1,17 @@
 import { z } from 'zod';
 import { getSeries, updateSeries, type SeriesUpdate } from '@/server/db/series';
-import { insertVolume, listVolumesBySeries } from '@/server/db/volumes';
+import { insertVolume, listVolumesBySeries, updateVolume } from '@/server/db/volumes';
 import { lookupByIsbn, getVolume as getGBVolume } from '@/server/integrations/googlebooks';
 import { getWork, getWorkEdition, getEditionByIsbn } from '@/server/integrations/openlibrary';
-import { googleBooksApiKeyOrNull, googleBooksApiKeySetting } from '@/server/db/settings/googlebooks';
+import {
+  googleBooksApiKeyOrNull,
+  googleBooksApiKeySetting,
+} from '@/server/db/settings/googlebooks';
 import { enqueueJob } from '@/server/db/jobs';
 import { logger } from '@/server/logger';
 import type { JobKindDescriptor } from '../types';
 import { DEFAULT_RETRY_POLICY, DEFAULT_TIMEOUT_MS } from '../types';
+import { settleFutureFloor } from '@/server/series/future-floor';
 
 const Payload = z.object({ seriesId: z.number().int().positive() });
 
@@ -43,7 +47,7 @@ export const ebookHydrateDescriptor: JobKindDescriptor<{ seriesId: number }, Ebo
   kind: 'ebook_hydrate',
   retryPolicy: DEFAULT_RETRY_POLICY,
   timeoutMs: DEFAULT_TIMEOUT_MS * 5,
-  handler: async (raw) => {
+  handler: async (raw, jobId) => {
     const log = logger().child({ component: 'ebook_hydrate' });
     const { seriesId } = Payload.parse(raw);
     const empty: EbookHydrateResult = { seriesId, fieldsUpdated: [], volumesAdded: 0 };
@@ -257,8 +261,7 @@ export const ebookHydrateDescriptor: JobKindDescriptor<{ seriesId: number }, Ebo
         const work = await getWork(series.openlibraryId, 2);
         const aliases = (work?.alternateTitles ?? []).filter(
           (t) =>
-            t.trim().length > 0 &&
-            t.toLowerCase() !== (series.titleEnglish ?? '').toLowerCase(),
+            t.trim().length > 0 && t.toLowerCase() !== (series.titleEnglish ?? '').toLowerCase(),
         );
         if (aliases.length > 0) {
           const existing: string[] = (() => {
@@ -294,7 +297,57 @@ export const ebookHydrateDescriptor: JobKindDescriptor<{ seriesId: number }, Ebo
       }
     }
 
+    // --- Release date (calendar) ---
+    // A single ebook's volume 1 gets its publication date when a full date
+    // (day precision) is known: Google Books for gb: ids, else the Open Library
+    // edition by ISBN. Fill-when-null and best-effort.
+    if ((series.totalVolumes ?? 1) <= 1) {
+      const vol1 = (await listVolumesBySeries(seriesId)).find((v) => v.number === 1);
+      if (vol1 && vol1.releaseDate == null) {
+        try {
+          let raw: string | null = null;
+          if (gbVolumeId) {
+            raw = (await getGBVolume(gbVolumeId, apiKey))?.publishedDate ?? null;
+          } else if (isbn) {
+            raw = (await getEditionByIsbn(isbn))?.publishDate ?? null;
+          }
+          const releaseDate = parseFullDate(raw);
+          if (releaseDate) {
+            await updateVolume(vol1.id, { releaseDate });
+            fieldsUpdated.push('releaseDate');
+          }
+        } catch (err) {
+          log.warn(
+            { seriesId, err: (err as Error).message },
+            'publication date lookup failed; continuing',
+          );
+        }
+      }
+    }
+
     log.info({ seriesId, fieldsUpdated, volumesAdded }, 'ebook_hydrate complete');
+    await settleFutureFloor(seriesId, jobId);
     return { seriesId, fieldsUpdated, volumesAdded };
   },
 };
+
+/**
+ * A publication date with day precision as a UTC date: `YYYY-MM-DD` (Google
+ * Books) or `Month D, YYYY` (Open Library). Year- or month-only values give
+ * null, since the calendar needs a day.
+ */
+export function parseFullDate(raw: string | null | undefined): Date | null {
+  if (!raw) return null;
+  const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (iso) {
+    const d = new Date(Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])));
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const words = raw.match(/^([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})$/);
+  if (words) {
+    const month = new Date(`${words[1]} 1, 2000`).getMonth();
+    if (Number.isNaN(month)) return null;
+    return new Date(Date.UTC(Number(words[3]), month, Number(words[2])));
+  }
+  return null;
+}

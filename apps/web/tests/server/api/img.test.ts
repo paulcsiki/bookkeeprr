@@ -121,7 +121,10 @@ describe('GET /api/img — Cloudflare-gated host (NovelUpdates)', () => {
   });
 
   it('fetches with the clearance Cookie + matching User-Agent and returns the bytes', async () => {
-    clearanceForHost.mockResolvedValue({ cookie: 'cf_clearance=CLEAR; __cf_bm=BM', userAgent: 'CF-UA' });
+    clearanceForHost.mockResolvedValue({
+      cookie: 'cf_clearance=CLEAR; __cf_bm=BM',
+      userAgent: 'CF-UA',
+    });
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(imageResponse([7, 8, 9]));
 
     const res = await GET(req(NU));
@@ -207,5 +210,69 @@ describe('GET /api/img — disk cache', () => {
     expect(res.status).toBe(200);
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([4, 2]));
     expect(warn).toHaveBeenCalled();
+  });
+});
+
+describe('GET /api/img - untrusted content hardening', () => {
+  const GCS = 'https://storage.googleapis.com/some-bucket/x.svg';
+
+  it('502 for an SVG (only raster image types are proxied)', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', {
+        status: 200,
+        headers: { 'content-type': 'image/svg+xml' },
+      }),
+    );
+    const res = await GET(req(GCS));
+    expect(res.status).toBe(502);
+  });
+
+  it('sends nosniff and a sandbox CSP on proxied images', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(imageResponse());
+    const res = await GET(req(MDEX));
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('content-security-policy')).toContain('sandbox');
+  });
+
+  it('does not follow a redirect to a non-allowlisted host', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(null, { status: 302, headers: { location: 'http://127.0.0.1:8080/admin' } }),
+      );
+    const res = await GET(req('https://archive.org/services/img/foo'));
+    expect(res.status).toBe(502);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect((fetchSpy.mock.calls[0]![1] as RequestInit).redirect).toBe('manual');
+  });
+
+  it('follows a redirect to an allowlisted host or its subdomain', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { location: 'https://ia800.us.archive.org/1/items/foo/__ia_thumb.jpg' },
+        }),
+      )
+      .mockResolvedValueOnce(imageResponse([3, 3]));
+    const res = await GET(req('https://archive.org/services/img/foo'));
+    expect(res.status).toBe(200);
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([3, 3]));
+    expect(fetchSpy.mock.calls[1]![0]).toBe(
+      'https://ia800.us.archive.org/1/items/foo/__ia_thumb.jpg',
+    );
+  });
+
+  it('502 when the upstream body exceeds the size cap', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(new Uint8Array(21 * 1024 * 1024), {
+        status: 200,
+        headers: { 'content-type': 'image/jpeg' },
+      }),
+    );
+    const res = await GET(req(MDEX));
+    expect(res.status).toBe(502);
   });
 });

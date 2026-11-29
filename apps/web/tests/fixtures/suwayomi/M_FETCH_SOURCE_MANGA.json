@@ -1,0 +1,22 @@
+{
+  "data": {
+    "fetchSourceManga": {
+      "hasNextPage": false,
+      "mangas": [
+        {
+          "id": 1,
+          "sourceId": "0",
+          "title": "Test Manga",
+          "url": "Test Manga",
+          "realUrl": null,
+          "thumbnailUrl": null,
+          "author": null,
+          "artist": null,
+          "description": null,
+          "genre": [],
+          "status": "UNKNOWN"
+        }
+      ]
+    }
+  }
+}

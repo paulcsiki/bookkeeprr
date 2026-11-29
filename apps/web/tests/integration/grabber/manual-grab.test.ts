@@ -9,6 +9,11 @@ import { insertDownload, updateDownload, getDownload } from '@/server/db/downloa
 import { qbtConnectionSetting } from '@/server/db/settings/qbt';
 import { manualGrab } from '@/server/grabber/manual';
 import {
+  __resetTorrentClientForTests,
+  __setTorrentClientForTests,
+  type TorrentClient,
+} from '@/server/torrent-clients';
+import {
   __setQbtFetcherForTests,
   __resetQbtForTests,
 } from '@/server/integrations/qbittorrent/client';
@@ -40,7 +45,10 @@ beforeEach(async () => {
   __resetQbtForTests();
 });
 
-afterEach(() => h.cleanup());
+afterEach(() => {
+  __resetTorrentClientForTests();
+  h.cleanup();
+});
 
 /** qBt mock whose torrents/info lists `hash` after a successful add. */
 function mockHappy(hash: string): { addBodies: FormData[] } {
@@ -94,10 +102,7 @@ describe('manualGrab — magnet input', () => {
     expect(r.result.downloadId).toBeGreaterThan(0);
 
     // Release row: manual sentinel indexer, synthetic guid, conservative shape.
-    const [rel] = await getDb()
-      .select()
-      .from(releases)
-      .where(eq(releases.id, r.result.releaseId));
+    const [rel] = await getDb().select().from(releases).where(eq(releases.id, r.result.releaseId));
     expect(rel).toBeDefined();
     expect(rel!.seriesId).toBe(h.seriesId);
     expect(rel!.indexerGuid).toBe(`manual:${HASH}`);
@@ -106,10 +111,7 @@ describe('manualGrab — magnet input', () => {
     expect(rel!.targetKind).toBe('batch');
     expect(rel!.targetLow).toBeNull();
     expect(rel!.targetHigh).toBeNull();
-    const [idx] = await getDb()
-      .select()
-      .from(indexers)
-      .where(eq(indexers.id, rel!.indexerId));
+    const [idx] = await getDb().select().from(indexers).where(eq(indexers.id, rel!.indexerId));
     expect(idx!.kind).toBe('manual');
     expect(idx!.enabled).toBe(false);
 
@@ -119,7 +121,7 @@ describe('manualGrab — magnet input', () => {
 
     // Download row exists with the parsed hash.
     const dl = await getDownload(r.result.downloadId);
-    expect(dl!.qbtHash).toBe(HASH);
+    expect(dl!.clientRef).toBe(HASH);
     expect(dl!.status).toBe('queued');
   });
 
@@ -128,10 +130,7 @@ describe('manualGrab — magnet input', () => {
     const r = await manualGrab(h.seriesId, { magnet: `magnet:?xt=urn:btih:${HASH}` });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    const [rel] = await getDb()
-      .select()
-      .from(releases)
-      .where(eq(releases.id, r.result.releaseId));
+    const [rel] = await getDb().select().from(releases).where(eq(releases.id, r.result.releaseId));
     expect(rel!.title).toBe(`Manual upload ${HASH.slice(0, 8)}`);
   });
 
@@ -195,7 +194,12 @@ describe('manualGrab — magnet input', () => {
       sizeBytes: 0,
       publishedAt: new Date(),
     });
-    await insertDownload({ releaseId: otherReleaseId, qbtHash: HASH, status: 'downloading' });
+    await insertDownload({
+      releaseId: otherReleaseId,
+      client: 'qbittorrent',
+      clientRef: HASH,
+      status: 'downloading',
+    });
     const r = await manualGrab(h.seriesId, { magnet: MAGNET });
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error.code).toBe('duplicate');
@@ -214,10 +218,7 @@ describe('manualGrab — magnet input', () => {
     // Same release row reused (upsert by guid); fresh download row.
     expect(second.result.releaseId).toBe(first.result.releaseId);
     expect(second.result.downloadId).not.toBe(first.result.downloadId);
-    const rows = await getDb()
-      .select()
-      .from(downloads)
-      .where(eq(downloads.qbtHash, HASH));
+    const rows = await getDb().select().from(downloads).where(eq(downloads.clientRef, HASH));
     expect(rows.length).toBe(1); // stale failed row deleted
     expect(rows[0]!.status).toBe('queued');
   });
@@ -234,10 +235,7 @@ describe('manualGrab — .torrent bytes input', () => {
     if (!r.ok) return;
     expect(r.result.qbtHash).toBe(TORRENT_HASH);
 
-    const [rel] = await getDb()
-      .select()
-      .from(releases)
-      .where(eq(releases.id, r.result.releaseId));
+    const [rel] = await getDb().select().from(releases).where(eq(releases.id, r.result.releaseId));
     expect(rel!.indexerGuid).toBe(`manual:${TORRENT_HASH}`);
     expect(rel!.title).toBe('Uploaded Torrent Name'); // info.name wins over fileName
     expect(rel!.link).toBe(''); // nothing to re-fetch
@@ -260,10 +258,7 @@ describe('manualGrab — .torrent bytes input', () => {
     });
     expect(r.ok, JSON.stringify(r)).toBe(true);
     if (!r.ok) return;
-    const [rel] = await getDb()
-      .select()
-      .from(releases)
-      .where(eq(releases.id, r.result.releaseId));
+    const [rel] = await getDb().select().from(releases).where(eq(releases.id, r.result.releaseId));
     expect(rel!.title).toBe('My File Name');
   });
 
@@ -284,5 +279,52 @@ describe('manualGrab — .torrent bytes input', () => {
     });
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error.code).toBe('invalid-input');
+  });
+});
+
+describe('manualGrab - active rTorrent', () => {
+  it('grabs through the active rTorrent client and records client rtorrent', async () => {
+    const added: { url?: string; category: string }[] = [];
+    const rt: TorrentClient = {
+      kind: 'rtorrent',
+      label: 'rTorrent',
+      test: async () => ({ version: '1' }),
+      add: async (o) => {
+        added.push(o);
+      },
+      listByCategory: async () => [
+        {
+          hash: HASH,
+          name: 'x',
+          category: 'bookkeeprr-manga',
+          status: 'downloading',
+          progress: 0,
+          sizeBytes: 0,
+          completedBytes: 0,
+          downloadSpeed: 0,
+          eta: null,
+          seeds: null,
+          addedAt: null,
+          contentRoot: '/x',
+          ratio: 0,
+          seedingSeconds: null,
+          rawState: 'leeching',
+        },
+      ],
+      listByHashes: async () => [],
+      files: async () => [],
+      pause: async () => {},
+      resume: async () => {},
+      pauseAll: async () => {},
+      remove: async () => {},
+      mapPath: (p) => p,
+    };
+    __setTorrentClientForTests(rt);
+    const r = await manualGrab(h.seriesId, { magnet: MAGNET });
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    if (!r.ok) return;
+    expect(added).toHaveLength(1);
+    expect(added[0]!.url).toBe(MAGNET);
+    expect((await getDownload(r.result.downloadId))?.client).toBe('rtorrent');
   });
 });

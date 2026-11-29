@@ -1,0 +1,21 @@
+appId: com.bookkeeprr.app
+# Device check, run by hand: an https server with a self-signed certificate
+# (BK_TLS, e.g. https://192.168.1.20:13123, served by a throwaway TLS server).
+# The address screen shows the certificate help (ssl-warning and the trust
+# sheet), not "Can't reach".
+---
+- launchApp: { clearState: true }
+- tapOn: { id: 'btn-get-started' }
+- tapOn: { id: 'input-server-url' }
+- inputText: '${BK_TLS}'
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: { id: 'ssl-warning' }
+    timeout: 30000
+- assertNotVisible: { id: 'err-msg' }
+- takeScreenshot: self-signed-01-warning
+- tapOn: { id: 'btn-trust-cert' }
+- extendedWaitUntil:
+    visible: { id: 'screen-trust-cert' }
+    timeout: 10000
+- takeScreenshot: self-signed-02-sheet

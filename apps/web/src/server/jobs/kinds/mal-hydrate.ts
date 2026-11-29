@@ -5,6 +5,7 @@ import { insertVolume, listVolumesBySeries } from '@/server/db/volumes';
 import { logger } from '@/server/logger';
 import type { JobKindDescriptor } from '../types';
 import { DEFAULT_TIMEOUT_MS } from '../types';
+import { settleFutureFloor } from '@/server/series/future-floor';
 
 const HydratePayload = z.object({ seriesId: z.number().int().positive() });
 
@@ -88,6 +89,7 @@ export const malHydrateDescriptor: JobKindDescriptor<
     await enqueueJob('mangadex_volume_hydrate', { seriesId: series.id });
     await enqueueJob('mangadex_chapter_sync', { seriesId: series.id });
 
+    await settleFutureFloor(series.id, jobId);
     return { volumesAdded: added };
   },
 };

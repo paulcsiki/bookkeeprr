@@ -128,7 +128,12 @@ describe('qbittorrent client', () => {
     let hasUrls = true;
     __setQbtFetcherForTests(async (url, init) => {
       if (url.endsWith('/api/v2/auth/login')) {
-        return { ok: true, status: 200, headers: { 'set-cookie': 'SID=abc' }, text: async () => F('login-ok.txt') };
+        return {
+          ok: true,
+          status: 200,
+          headers: { 'set-cookie': 'SID=abc' },
+          text: async () => F('login-ok.txt'),
+        };
       }
       if (url.endsWith('/api/v2/torrents/add')) {
         const body = init?.body;
@@ -151,7 +156,12 @@ describe('qbittorrent client', () => {
   it('addTorrent treats HTTP 409 (already added) as success', async () => {
     __setQbtFetcherForTests(async (url) => {
       if (url.endsWith('/api/v2/auth/login')) {
-        return { ok: true, status: 200, headers: { 'set-cookie': 'SID=abc' }, text: async () => F('login-ok.txt') };
+        return {
+          ok: true,
+          status: 200,
+          headers: { 'set-cookie': 'SID=abc' },
+          text: async () => F('login-ok.txt'),
+        };
       }
       return { ok: false, status: 409, headers: {}, text: async () => 'Conflict' };
     });
@@ -195,9 +205,15 @@ describe('qbittorrent client', () => {
       expect(() => assertAddAccepted('')).not.toThrow();
     });
     it('accepts qBit 5.x success_count / pending_count / added ids', () => {
-      expect(() => assertAddAccepted('{"success_count":1,"pending_count":0,"failure_count":0}')).not.toThrow();
-      expect(() => assertAddAccepted('{"success_count":0,"pending_count":1,"failure_count":0}')).not.toThrow();
-      expect(() => assertAddAccepted('{"added_torrent_ids":["abc"],"success_count":0,"pending_count":0}')).not.toThrow();
+      expect(() =>
+        assertAddAccepted('{"success_count":1,"pending_count":0,"failure_count":0}'),
+      ).not.toThrow();
+      expect(() =>
+        assertAddAccepted('{"success_count":0,"pending_count":1,"failure_count":0}'),
+      ).not.toThrow();
+      expect(() =>
+        assertAddAccepted('{"added_torrent_ids":["abc"],"success_count":0,"pending_count":0}'),
+      ).not.toThrow();
     });
     it('throws on legacy "Fails." and a non-JSON body', () => {
       expect(() => assertAddAccepted('Fails.')).toThrow(QbittorrentError);
@@ -205,7 +221,9 @@ describe('qbittorrent client', () => {
     });
     it('throws when nothing was accepted (failure-only JSON)', () => {
       expect(() =>
-        assertAddAccepted('{"added_torrent_ids":[],"failure_count":1,"pending_count":0,"success_count":0}'),
+        assertAddAccepted(
+          '{"added_torrent_ids":[],"failure_count":1,"pending_count":0,"success_count":0}',
+        ),
       ).toThrow(QbittorrentError);
     });
   });
@@ -377,6 +395,94 @@ describe('qbittorrent client', () => {
     });
   });
 
+  describe('pause/resume on qBittorrent v5 (torrents/stop + torrents/start)', () => {
+    // qBittorrent 5.0 (WebAPI 2.11) renamed pause/resume to stop/start and
+    // removed the old endpoints: they answer 404.
+    function v5Fetcher(seen: string[], bodies: Record<string, string>) {
+      return async (url: string, init?: { body?: BodyInit }) => {
+        if (url.endsWith('/api/v2/auth/login'))
+          return {
+            ok: true,
+            status: 204,
+            headers: { 'set-cookie': 'QBT_SID_8080=abc' },
+            text: async () => '',
+          };
+        seen.push(url.replace(/^.*\/api\/v2\//, ''));
+        if (url.endsWith('/torrents/stop') || url.endsWith('/torrents/start')) {
+          bodies[url.replace(/^.*\/api\/v2\//, '')] = init?.body as string;
+          return { ok: true, status: 200, headers: {}, text: async () => '' };
+        }
+        return { ok: false, status: 404, headers: {}, text: async () => 'Not Found' };
+      };
+    }
+
+    it('pauseTorrent falls back to torrents/stop when torrents/pause is 404', async () => {
+      const seen: string[] = [];
+      const bodies: Record<string, string> = {};
+      __setQbtFetcherForTests(v5Fetcher(seen, bodies));
+      await pauseTorrent(CFG, 'abc123');
+      expect(bodies['torrents/stop']).toBe('hashes=abc123');
+    });
+
+    it('resumeTorrent falls back to torrents/start when torrents/resume is 404', async () => {
+      const seen: string[] = [];
+      const bodies: Record<string, string> = {};
+      __setQbtFetcherForTests(v5Fetcher(seen, bodies));
+      await resumeTorrent(CFG, 'deadbeef');
+      expect(bodies['torrents/start']).toBe('hashes=deadbeef');
+    });
+
+    it('remembers the v5 endpoint names after the first fallback', async () => {
+      const seen: string[] = [];
+      __setQbtFetcherForTests(v5Fetcher(seen, {}));
+      await pauseTorrent(CFG, 'a');
+      seen.length = 0;
+      await pauseTorrent(CFG, 'b');
+      await resumeTorrent(CFG, 'b');
+      expect(seen).toEqual(['torrents/stop', 'torrents/start']);
+    });
+
+    it('pauseTorrentsByCategory uses torrents/stop on v5', async () => {
+      const bodies: Record<string, string> = {};
+      __setQbtFetcherForTests(async (url, init) => {
+        if (url.endsWith('/api/v2/auth/login'))
+          return {
+            ok: true,
+            status: 204,
+            headers: { 'set-cookie': 'QBT_SID_8080=abc' },
+            text: async () => '',
+          };
+        if (url.includes('/torrents/info')) {
+          const cat = new URL(url).searchParams.get('category');
+          const body =
+            cat === 'bookkeeprr-manga'
+              ? [
+                  {
+                    hash: 'h1',
+                    name: 'x',
+                    state: 'downloading',
+                    progress: 0.1,
+                    category: cat,
+                    tags: '',
+                    save_path: '/x',
+                    size: 1,
+                    completed: 0,
+                  },
+                ]
+              : [];
+          return { ok: true, status: 200, headers: {}, text: async () => JSON.stringify(body) };
+        }
+        if (url.endsWith('/torrents/stop')) {
+          bodies.stop = init?.body as string;
+          return { ok: true, status: 200, headers: {}, text: async () => '' };
+        }
+        return { ok: false, status: 404, headers: {}, text: async () => 'Not Found' };
+      });
+      await pauseTorrentsByCategory(CFG, 'bookkeeprr');
+      expect(bodies.stop).toBe('hashes=h1');
+    });
+  });
+
   describe('deleteTorrent', () => {
     it('posts to torrents/delete with deleteFiles=false by default', async () => {
       let deleteBody: string | undefined;
@@ -449,7 +555,12 @@ describe('qbittorrent client', () => {
           infoCalls.push(url);
           // Only return torrents for manga category; others return empty
           if (url.includes('bookkeeprr-manga')) {
-            return { ok: true, status: 200, headers: {}, text: async () => F('torrents-list.json') };
+            return {
+              ok: true,
+              status: 200,
+              headers: {},
+              text: async () => F('torrents-list.json'),
+            };
           }
           return { ok: true, status: 200, headers: {}, text: async () => '[]' };
         }

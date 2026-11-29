@@ -1,0 +1,28 @@
+{
+  "data": {
+    "enqueueChapterDownload": {
+      "downloadStatus": {
+        "state": "STOPPED",
+        "queue": [
+          {
+            "position": 0,
+            "progress": 0,
+            "state": "QUEUED",
+            "tries": 0,
+            "chapter": {
+              "id": 1,
+              "mangaId": 1,
+              "chapterNumber": 1,
+              "isDownloaded": false,
+              "pageCount": -1
+            },
+            "manga": {
+              "id": 1,
+              "title": "Test Manga"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

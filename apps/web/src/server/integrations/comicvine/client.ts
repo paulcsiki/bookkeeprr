@@ -169,7 +169,7 @@ async function listIssuesPage(
   const url = buildUrl('/issues/', {
     api_key: apiKey,
     filter: `volume:${comicvineId}`,
-    field_list: 'id,issue_number,name,cover_date,image',
+    field_list: 'id,issue_number,name,cover_date,store_date,image',
     sort: 'issue_number:asc',
     offset: String(offset),
     limit: String(limit),
@@ -235,7 +235,7 @@ export async function listIssues(apiKey: string, comicvineId: number): Promise<C
     issueNumberSort: numeric !== null ? numeric : SENTINEL_BASE + nonNumericIndex++,
     name: iss.name ?? null,
     coverDate: iss.cover_date ?? null,
-    coverUrl:
-      iss.image?.original_url ?? iss.image?.medium_url ?? iss.image?.small_url ?? null,
+    storeDate: iss.store_date ?? null,
+    coverUrl: iss.image?.original_url ?? iss.image?.medium_url ?? iss.image?.small_url ?? null,
   }));
 }

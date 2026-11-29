@@ -17,6 +17,8 @@ export const OidcConfig = z.object({
   allowedGroups: z.array(z.string()),
   adminGroups: z.array(z.string()),
   autoCreateUsers: z.boolean(),
+  /** SSO only: password sign-in turned off (only effective while OIDC is configured). */
+  localLoginDisabled: z.boolean().default(false),
 });
 export type OidcConfig = z.infer<typeof OidcConfig>;
 

@@ -6,11 +6,12 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { routeFilesWithExtract } from '@/server/importer/routing';
 import type { ReleaseRow } from '@/server/db/schema';
-import type { QbtFile } from '@/server/integrations/qbittorrent';
+import type { PayloadFile } from '@/server/download-clients/types';
+import { sevenZipBin } from '@/server/reader/formats/archive';
 
 const execFileP = promisify(execFile);
 
-const SEVENZIP_BIN = process.env.BOOKKEEPRR_7Z_BIN ?? '7zz';
+const SEVENZIP_BIN = sevenZipBin();
 
 function fakeRelease(over: Partial<ReleaseRow> = {}): ReleaseRow {
   return {
@@ -37,6 +38,7 @@ function fakeRelease(over: Partial<ReleaseRow> = {}): ReleaseRow {
     grabAttempts: 0,
     rejectedAt: null,
     rejectionReason: null,
+    stallCount: 0,
     ...over,
   };
 }
@@ -71,7 +73,7 @@ describe('routeFilesWithExtract', () => {
     const zipPath = join(testDir, 'pack.zip');
     await execFileP(SEVENZIP_BIN, ['a', zipPath, cbz1, cbz2]);
 
-    const files: QbtFile[] = [{ name: 'pack.zip', size: 100, progress: 1 }];
+    const files: PayloadFile[] = [{ name: 'pack.zip', size: 100 }];
     const result = await routeFilesWithExtract(
       fakeRelease({ targetKind: 'batch', targetLow: 1, targetHigh: 2 }),
       'volume',
@@ -81,12 +83,17 @@ describe('routeFilesWithExtract', () => {
 
     expect(result.routed.length).toBeGreaterThanOrEqual(2);
     expect(result.routed.every((r) => r.file.name.endsWith('.cbz'))).toBe(true);
+    // Extracted files carry their real on-disk path inside the temp dir.
+    expect(result.routed.every((r) => r.file.absPath?.startsWith(result.tempDirs![0]!))).toBe(
+      true,
+    );
+    await rm(result.tempDirs![0]!, { recursive: true, force: true });
   });
 
   it('skips outer archive on extract failure (corrupt input)', async () => {
     const badZip = join(testDir, 'corrupt.zip');
     await writeFile(badZip, Buffer.from('not actually a zip'));
-    const files: QbtFile[] = [{ name: 'corrupt.zip', size: 100, progress: 1 }];
+    const files: PayloadFile[] = [{ name: 'corrupt.zip', size: 100 }];
     const result = await routeFilesWithExtract(fakeRelease(), 'volume', files, () => badZip);
     expect(result.routed).toHaveLength(0);
   });
@@ -94,7 +101,7 @@ describe('routeFilesWithExtract', () => {
   it('passes through non-archive files unchanged', async () => {
     const epub = join(testDir, 'book.epub');
     await writeFile(epub, Buffer.from('fake epub'));
-    const files: QbtFile[] = [{ name: 'book.epub', size: 100, progress: 1 }];
+    const files: PayloadFile[] = [{ name: 'book.epub', size: 100 }];
     const result = await routeFilesWithExtract(
       fakeRelease({ targetKind: 'volume', targetLow: 1, targetHigh: 1 }),
       'volume',

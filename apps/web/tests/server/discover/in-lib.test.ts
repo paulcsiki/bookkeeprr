@@ -41,9 +41,7 @@ describe('findInLib()', () => {
       qualityProfileId: qpId,
     });
 
-    const result = await findInLib([
-      { title: 'Chainsaw Man', contentType: 'manga' },
-    ]);
+    const result = await findInLib([{ title: 'Chainsaw Man', contentType: 'manga' }]);
 
     expect(result.has('manga::chainsaw man')).toBe(true);
     expect(result.size).toBe(1);
@@ -58,9 +56,7 @@ describe('findInLib()', () => {
       qualityProfileId: qpId,
     });
 
-    const result = await findInLib([
-      { title: 'Chainsaw Man', contentType: 'ebook' },
-    ]);
+    const result = await findInLib([{ title: 'Chainsaw Man', contentType: 'ebook' }]);
 
     expect(result.size).toBe(0);
   });
@@ -74,9 +70,7 @@ describe('findInLib()', () => {
       qualityProfileId: qpId,
     });
 
-    const result = await findInLib([
-      { title: 'PROJECT HAIL MARY', contentType: 'ebook' },
-    ]);
+    const result = await findInLib([{ title: 'PROJECT HAIL MARY', contentType: 'ebook' }]);
 
     expect(result.has('ebook::project hail mary')).toBe(true);
   });
@@ -110,10 +104,59 @@ describe('findInLib()', () => {
       qualityProfileId: qpId,
     });
 
-    const result = await findInLib([
-      { title: 'Fullmetal Alchemist', contentType: 'manga' },
-    ]);
+    const result = await findInLib([{ title: 'Fullmetal Alchemist', contentType: 'manga' }]);
 
     expect(result.has('manga::fullmetal alchemist')).toBe(true);
+  });
+
+  it('matches by romaji title when the series also has a different English title', async () => {
+    const id = await insertSeries({
+      titleEnglish: 'Attack on Titan',
+      titleRomaji: 'Shingeki no Kyojin',
+      contentType: 'manga',
+      status: 'finished',
+      rootPath: '/media/manga/aot',
+      qualityProfileId: qpId,
+    });
+
+    const result = await findInLib([{ title: 'Shingeki no Kyojin', contentType: 'manga' }]);
+
+    expect(result.get('manga::shingeki no kyojin')).toBe(id);
+  });
+
+  it('maps each key to the owning series id', async () => {
+    const a = await insertSeries({
+      titleEnglish: 'Solo Leveling',
+      contentType: 'manga',
+      status: 'finished',
+      rootPath: '/media/manga/solo-leveling',
+      qualityProfileId: qpId,
+    });
+
+    const result = await findInLib([{ title: 'solo leveling', contentType: 'manga' }]);
+
+    expect(result).toBeInstanceOf(Map);
+    expect(result.get('manga::solo leveling')).toBe(a);
+  });
+
+  it('picks the lowest series id when several match the same key', async () => {
+    const first = await insertSeries({
+      titleEnglish: 'Berserk',
+      contentType: 'manga',
+      status: 'finished',
+      rootPath: '/media/manga/berserk-a',
+      qualityProfileId: qpId,
+    });
+    await insertSeries({
+      titleEnglish: 'Berserk',
+      contentType: 'manga',
+      status: 'finished',
+      rootPath: '/media/manga/berserk-b',
+      qualityProfileId: qpId,
+    });
+
+    const result = await findInLib([{ title: 'Berserk', contentType: 'manga' }]);
+
+    expect(result.get('manga::berserk')).toBe(first);
   });
 });

@@ -64,7 +64,17 @@ describe('theme tokens', () => {
     // RN on iOS renders oklch() color strings as default/black — these tokens
     // are used directly as color/backgroundColor, so they must be rgb().
     const t = tokens.tsundoku.dark;
-    for (const k of ['manga', 'comic', 'novel', 'ebook', 'audio', 'ok', 'warn', 'err', 'info'] as const) {
+    for (const k of [
+      'manga',
+      'comic',
+      'novel',
+      'ebook',
+      'audio',
+      'ok',
+      'warn',
+      'err',
+      'info',
+    ] as const) {
       expect(t[k]).toMatch(/^rgb\(/);
       expect(t[k]).not.toContain('oklch');
     }
@@ -72,5 +82,57 @@ describe('theme tokens', () => {
 
   it('galley theme (light accent) uses dark primaryFg in dark scheme', () => {
     expect(tokens.galley.dark.primaryFg).not.toBe('hsl(0 0% 100%)');
+  });
+
+  it('errOn is a constant white across every theme and scheme', () => {
+    for (const theme of ACCENT_THEMES) {
+      for (const scheme of COLOR_SCHEMES) {
+        expect(tokens[theme][scheme].errOn).toBe('hsl(0 0% 100%)');
+      }
+    }
+  });
+  it('ships the redesign elevation + ink tokens for every theme and scheme', () => {
+    for (const theme of ACCENT_THEMES) {
+      for (const scheme of COLOR_SCHEMES) {
+        const t = tokens[theme][scheme];
+        for (const k of [
+          'sunken',
+          'elevated',
+          'elevated2',
+          'hover',
+          'input',
+          'statusFg',
+          'warnOn',
+          'rankGold',
+          'rankSilver',
+          'rankBronze',
+          'glass',
+          'glassBorder',
+          'switchThumb',
+        ] as const) {
+          expect(typeof t[k]).toBe('string');
+          expect(t[k]).not.toContain('oklch');
+        }
+      }
+    }
+  });
+
+  it('light scheme neutrals follow the web light-mode block, elevation per Mobile.css', () => {
+    const t = tokens.tsundoku.light;
+    expect(t.bg).toBe('hsl(240 24% 97%)');
+    expect(t.surface).toBe('hsl(0 0% 100%)');
+    expect(t.elevated2).toBe('hsl(240 10% 93%)');
+    expect(tokens.tsundoku.dark.elevated2).toBe('hsl(240 8% 11%)');
+  });
+
+  it('solid-fill inks are constant across themes and schemes', () => {
+    const ref = tokens.tsundoku.dark;
+    for (const theme of ACCENT_THEMES) {
+      for (const scheme of COLOR_SCHEMES) {
+        expect(tokens[theme][scheme].statusFg).toBe(ref.statusFg);
+        expect(tokens[theme][scheme].warnOn).toBe(ref.warnOn);
+      }
+    }
+    expect(ref.statusFg).toMatch(/^rgb\(/);
   });
 });

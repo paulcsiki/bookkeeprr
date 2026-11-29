@@ -1,0 +1,8 @@
+{
+  "data": {
+    "login": {
+      "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXdheW9taS1zZXJ2ZXIiLCJhdWQiOiJzdXdheW9taS1zZXJ2ZXItYXBpIiwidG9rZW5fdHlwZSI6ImFjY2VzcyIsImV4cCI6MTc5NDUyODYyMX0.fixture-signature-not-valid",
+      "refreshToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXdheW9taS1zZXJ2ZXIiLCJhdWQiOiJzdXdheW9taS1zZXJ2ZXItYXBpIiwidG9rZW5fdHlwZSI6InJlZnJlc2giLCJleHAiOjE3OTk3MTIzMjF9.fixture-signature-not-valid"
+    }
+  }
+}

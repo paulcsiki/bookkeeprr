@@ -4,9 +4,12 @@ import { comicVineApiKeySetting } from '@/server/db/settings/comicvine';
 import { requireAdmin } from '@/server/auth/require-admin';
 import { recordAuditEvent } from '@/server/audit/record';
 import { shallowDiff } from '@/server/audit/diff';
-import { extractProxyIp, extractClientIp } from '@/server/auth/forward-auth/peer';
+import { extractPeerIp, extractClientIp } from '@/server/auth/forward-auth/peer';
 
-export async function GET(): Promise<Response> {
+/** Admin only, like the settings page it serves. */
+export async function GET(req: Request): Promise<Response> {
+  const ctx = await requireAdmin(req);
+  if ('status' in ctx) return NextResponse.json({ message: ctx.message }, { status: ctx.status });
   const apiKey = await comicVineApiKeySetting.get();
   return NextResponse.json({ apiKey: apiKey.length > 0 ? '****' : '' });
 }
@@ -40,7 +43,7 @@ export async function PUT(req: Request): Promise<Response> {
       ),
     },
     context: {
-      peerIp: extractProxyIp(req),
+      peerIp: extractPeerIp(req),
       clientIp: extractClientIp(req),
       userAgent: req.headers.get('user-agent'),
     },

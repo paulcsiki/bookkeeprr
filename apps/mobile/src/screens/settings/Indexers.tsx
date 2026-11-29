@@ -1,215 +1,283 @@
-import { useState } from 'react';
-import { View, Text, ScrollView, Pressable } from 'react-native';
+import { useMemo, useState } from 'react';
+import { Pressable, Text, TextInput, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { ArrowLeft, Trash2 } from 'lucide-react-native';
-import { ScreenContainer } from '@/components/ScreenContainer';
-import { Button } from '@/components/Button';
-import { Toggle } from '@/components/Toggle';
-import { InlineAlert } from '@/components/InlineAlert';
-import { useTokens } from '@/theme/ThemeProvider';
-import { text } from '@/theme/typography';
+import { Plus, Search } from 'lucide-react-native';
 import {
-  useMe,
-  useIndexers,
-  useUpdateIndexer,
-  useDeleteIndexer,
-} from '@/api/hooks';
+  BarIconButton,
+  Badge,
+  Lead,
+  ListGroup,
+  OfflineBanner,
+  Screen,
+  Segmented,
+  Toggle,
+  toast,
+} from '@/components/kit';
+import { TRANSPARENT } from '@/theme/color';
+import { useTokens } from '@/theme/ThemeProvider';
+import { fonts, text } from '@/theme/typography';
+import { apiErrorMessage } from '@/api/error-message';
+import { useIndexers, useMe, useUpdateIndexer } from '@/api/hooks';
 import type { IndexerView } from '@/api/schemas';
-import type { SettingsStackParamList } from '@/navigation/types';
 import { ProwlarrCard } from '@/features/settings/indexers/ProwlarrCard';
-import { useIsOnline, useOnlineGate } from '@/features/system/online';
-import { SettingsOfflineState } from '@/features/settings/SettingsOfflineState';
+import { listKindLabel, listTypes, polledLabel } from '@/features/settings/indexers/form';
+import { AdminGate, TypeDots, agoLabel } from '@/features/settings/sources/common';
+import { SettingsQueryState } from '@/features/settings/SettingsQueryState';
+import { useIsOnline } from '@/features/system/online';
+import type { SettingsStackParamList } from '@/navigation/types';
 
-/** Simple relative-time formatter (no external dep), matching the app's other screens. */
-function relativeTime(iso: string): string {
-  const then = new Date(iso).getTime();
-  const secs = Math.max(0, Math.floor((Date.now() - then) / 1000));
-  if (secs < 60) return 'just now';
-  const minutes = Math.floor(secs / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
-}
+type Filter = 'all' | 'on' | 'off';
 
 function IndexerRow({
   indexer,
-  onToggle,
-  onDelete,
-  confirmDelete,
-  onPress,
+  last,
   disabled,
+  onOpen,
+  onToggle,
 }: {
   indexer: IndexerView;
-  onToggle: (next: boolean) => void;
-  onDelete: () => void;
-  confirmDelete: boolean;
-  onPress: () => void;
-  disabled?: boolean;
+  last?: boolean;
+  disabled: boolean;
+  onOpen: () => void;
+  onToggle: (on: boolean) => void;
 }) {
   const t = useTokens();
+  const types = listTypes(indexer);
+  const prowlarr = listKindLabel(indexer) === 'via Prowlarr';
   return (
-    <Pressable
-      testID={`indexer-row-${indexer.id}`}
-      onPress={onPress}
+    <View
       style={{
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 12,
-        paddingVertical: 14,
-        borderBottomWidth: 1,
+        borderBottomWidth: last ? 0 : 1,
         borderBottomColor: t.border,
-        opacity: indexer.enabled ? 1 : 0.6,
       }}
     >
-      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <Text numberOfLines={1} style={[text.label, { color: t.text }]}>
-            {indexer.name}
-          </Text>
-          <View
-            style={{
-              paddingHorizontal: 6,
-              paddingVertical: 2,
-              borderRadius: 4,
-              backgroundColor: t.surfaceMuted,
-            }}
-          >
-            <Text style={[text.monoSm, { color: t.text }]}>{indexer.kind.toUpperCase()}</Text>
+      <Pressable
+        testID={`indexer-row-${indexer.id}`}
+        accessibilityRole="button"
+        accessibilityLabel={`Edit ${indexer.name}`}
+        onPress={onOpen}
+        style={({ pressed }) => ({
+          flex: 1,
+          minWidth: 0,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 12,
+          paddingVertical: 12,
+          paddingLeft: 14,
+          opacity: indexer.enabled ? 1 : 0.55,
+          backgroundColor: pressed ? t.hover : TRANSPARENT,
+        })}
+      >
+        <View
+          style={{
+            width: 8,
+            height: 8,
+            borderRadius: 4,
+            backgroundColor: indexer.enabled ? t.ok : t.textMuted,
+          }}
+        />
+        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text numberOfLines={1} style={[text.rowLabel, { flexShrink: 1, color: t.text }]}>
+              {indexer.name}
+            </Text>
+            <Badge tone={prowlarr ? 'neutral' : 'primary'}>{listKindLabel(indexer)}</Badge>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <TypeDots types={types} />
+            <Text
+              numberOfLines={1}
+              style={{ fontFamily: fonts.mono.regular, fontSize: 11.5, color: t.textMuted }}
+            >
+              {polledLabel(indexer, agoLabel)}
+            </Text>
           </View>
         </View>
-        <Text numberOfLines={1} style={[text.monoSm, { color: t.textMuted }]}>
-          {indexer.baseUrl}
-        </Text>
-        {indexer.lastRssAt ? (
-          <Text style={[text.monoSm, { color: t.textMuted }]}>
-            last RSS {relativeTime(indexer.lastRssAt)}
-          </Text>
-        ) : null}
-      </View>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, opacity: disabled ? 0.5 : 1 }}>
+      </Pressable>
+      <View style={{ paddingHorizontal: 14 }}>
         <Toggle
           testID={`indexer-enabled-${indexer.id}`}
+          accessibilityLabel={`Use ${indexer.name}`}
           on={indexer.enabled}
+          disabled={disabled}
           onChange={onToggle}
         />
-        <Pressable
-          testID={`indexer-delete-${indexer.id}`}
-          onPress={onDelete}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel={`Delete ${indexer.name}`}
-        >
-          <Trash2 size={18} color={confirmDelete ? t.errFg : t.textMuted} strokeWidth={1.75} />
-        </Pressable>
       </View>
-    </Pressable>
+    </View>
   );
 }
 
-function IndexersAdminView() {
+function FilterInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const t = useTokens();
+  return (
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        height: 44,
+        paddingHorizontal: 12,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: t.input,
+        backgroundColor: t.sunken,
+      }}
+    >
+      <Search size={16} color={t.textMuted} />
+      <TextInput
+        disableFullscreenUI
+        testID="indexer-filter"
+        accessibilityLabel="Filter indexers"
+        value={value}
+        onChangeText={onChange}
+        placeholder="Filter indexers"
+        placeholderTextColor={t.textMuted}
+        autoCapitalize="none"
+        autoCorrect={false}
+        selectionColor={t.primary}
+        style={{
+          flex: 1,
+          minWidth: 0,
+          paddingVertical: 0,
+          fontFamily: fonts.sans.regular,
+          fontSize: 16,
+          color: t.text,
+        }}
+      />
+    </View>
+  );
+}
+
+/** Settings > Indexers: Prowlarr sync and the list of indexers. */
+export default function Indexers() {
   const t = useTokens();
   const nav = useNavigation<NativeStackNavigationProp<SettingsStackParamList>>();
+  const online = useIsOnline();
+  const me = useMe();
+  const isAdmin = me.data?.role === 'admin';
   const q = useIndexers();
   const update = useUpdateIndexer();
-  const del = useDeleteIndexer();
-  const online = useIsOnline();
-  const { gate, disabledProps } = useOnlineGate();
 
-  // Second-tap-to-confirm delete: first tap arms a row, second tap fires.
-  const [confirmId, setConfirmId] = useState<number | null>(null);
+  const [filter, setFilter] = useState<Filter>('all');
+  const [needle, setNeedle] = useState('');
 
-  if (!online && q.data === undefined) return <SettingsOfflineState />;
-  if (q.isLoading) {
-    return <Text style={[text.bodySm, { color: t.textMuted, paddingVertical: 16 }]}>Loading…</Text>;
-  }
-  if (q.isError) {
-    return (
-      <View style={{ paddingTop: 8 }}>
-        <InlineAlert tone="err" body="Couldn't load indexers." testID="indexers-load-error" />
-      </View>
+  const all = q.data?.indexers ?? [];
+  const shown = useMemo(() => {
+    const n = needle.trim().toLowerCase();
+    return all.filter(
+      (i) =>
+        (filter === 'all' || (filter === 'on' ? i.enabled : !i.enabled)) &&
+        (n === '' || i.name.toLowerCase().includes(n) || i.baseUrl.toLowerCase().includes(n)),
+    );
+  }, [all, filter, needle]);
+
+  function toggle(i: IndexerView, on: boolean) {
+    update.mutate(
+      { id: i.id, enabled: on },
+      {
+        onSuccess: () => toast({ message: `${i.name} ${on ? 'on' : 'off'}` }),
+        onError: (e) =>
+          toast({ message: apiErrorMessage(e, `Could not update ${i.name}.`), tone: 'err' }),
+      },
     );
   }
 
-  const indexers = q.data?.indexers ?? [];
-
-  function onDelete(indexer: IndexerView) {
-    if (confirmId !== indexer.id) {
-      setConfirmId(indexer.id);
-      return;
-    }
-    del.mutate(indexer.id, { onSettled: () => setConfirmId(null) });
-  }
-
   return (
-    <ScrollView contentContainerStyle={{ paddingBottom: 48, paddingHorizontal: 4 }}>
-      <ProwlarrCard />
-
-      <Text style={[text.label, { color: t.text, marginTop: 24, marginBottom: 4 }]}>Indexers</Text>
-      {indexers.length === 0 ? (
-        <Text style={[text.bodySm, { color: t.textMuted, paddingVertical: 12 }]}>
-          No indexers configured yet.
-        </Text>
-      ) : (
-        indexers.map((ix) => (
-          <IndexerRow
-            key={ix.id}
-            indexer={ix}
-            confirmDelete={confirmId === ix.id}
-            disabled={disabledProps.disabled}
-            onToggle={gate((next: boolean) => update.mutate({ id: ix.id, enabled: next }))}
-            onDelete={gate(() => onDelete(ix))}
-            onPress={() => nav.navigate('EditIndexer', { indexerId: ix.id })}
+    <Screen
+      testID="screen-indexers"
+      title="Indexers"
+      back={{ label: 'Settings', onPress: () => nav.goBack() }}
+      actions={
+        isAdmin ? (
+          <BarIconButton
+            testID="indexer-add"
+            icon={Plus}
+            label="Add indexer"
+            onPress={() => nav.navigate('EditIndexer', {})}
           />
-        ))
-      )}
-
-      <Button
-        testID="indexer-add"
-        label="Add indexer"
-        variant="secondary"
-        onPress={() => nav.navigate('EditIndexer', {})}
-        style={{ marginTop: 16 }}
-      />
-    </ScrollView>
-  );
-}
-
-export default function Indexers() {
-  const t = useTokens();
-  const navigation = useNavigation();
-  const me = useMe();
-  const isAdmin = me.data?.role === 'admin';
-
-  return (
-    <ScreenContainer testID="screen-indexers">
-      <View
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          paddingTop: 16,
-          paddingBottom: 12,
-          gap: 10,
-        }}
-      >
-        <Pressable testID="btn-back-indexers" onPress={() => navigation.goBack()} hitSlop={8}>
-          <ArrowLeft size={22} color={t.text} strokeWidth={1.75} />
-        </Pressable>
-        <Text style={[text.displayMd, { flex: 1, color: t.text }]}>Indexers</Text>
-      </View>
-      {me.data !== undefined && !isAdmin ? (
-        <View style={{ paddingHorizontal: 4, paddingTop: 8 }}>
-          <InlineAlert
-            tone="info"
-            body="Indexer settings require an administrator account."
-            testID="indexers-readonly-note"
-          />
+        ) : undefined
+      }
+      banner={
+        online ? undefined : <OfflineBanner message="Indexers open again when you reconnect." />
+      }
+    >
+      <AdminGate what="Indexer settings" testID="indexers-readonly-note">
+        <View style={{ gap: 20 }}>
+          <Lead>
+            Where bookkeeprr looks for releases. Disabled indexers are skipped by polls and
+            searches.
+          </Lead>
+          <SettingsQueryState
+            testID="indexers"
+            online={online}
+            isLoading={q.isLoading}
+            isError={q.isError}
+            hasData={q.data !== undefined}
+            onRetry={() => void q.refetch()}
+            errorTitle="Couldn't load indexers"
+            skeletonHeight={220}
+          >
+            <ProwlarrCard />
+            <View style={{ gap: 12 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+                <Text
+                  accessibilityRole="header"
+                  style={[text.cardTitle, { flex: 1, fontSize: 16, color: t.text }]}
+                >
+                  Indexers
+                </Text>
+                <Text
+                  testID="indexers-count"
+                  style={{ fontFamily: fonts.mono.regular, fontSize: 12, color: t.textMuted }}
+                >
+                  {all.filter((i) => i.enabled).length} of {all.length} on
+                </Text>
+              </View>
+              <FilterInput value={needle} onChange={setNeedle} />
+              <Segmented<Filter>
+                testID="indexers-filter"
+                label="Show"
+                size="sm"
+                value={filter}
+                onChange={setFilter}
+                options={[
+                  { value: 'all', label: 'All' },
+                  { value: 'on', label: 'On' },
+                  { value: 'off', label: 'Off' },
+                ]}
+              />
+              {shown.length === 0 ? (
+                <Text
+                  testID="indexers-empty"
+                  style={[text.body, { marginTop: 20, textAlign: 'center', color: t.textMuted }]}
+                >
+                  {all.length > 0
+                    ? 'No indexers match.'
+                    : 'No indexers yet. Add one, or sync them from Prowlarr.'}
+                </Text>
+              ) : (
+                <ListGroup first testID="indexers-list">
+                  {shown.map((ix) => (
+                    <IndexerRow
+                      key={ix.id}
+                      indexer={ix}
+                      disabled={!online}
+                      onOpen={() => nav.navigate('EditIndexer', { indexerId: ix.id })}
+                      onToggle={(on) => toggle(ix, on)}
+                    />
+                  ))}
+                </ListGroup>
+              )}
+              <Text style={[text.rowSub, { color: t.textMuted }]}>
+                Tap an indexer to edit it. The Suwayomi indexer is managed under Download clients.
+              </Text>
+            </View>
+          </SettingsQueryState>
         </View>
-      ) : isAdmin ? (
-        <IndexersAdminView />
-      ) : null}
-    </ScreenContainer>
+      </AdminGate>
+    </Screen>
   );
 }

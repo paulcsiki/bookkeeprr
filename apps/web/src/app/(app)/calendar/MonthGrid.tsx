@@ -8,11 +8,17 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { ContentType } from '@/server/content-type';
 import type { CalendarEntry } from '@/server/db/calendar';
+import { EmptyMonthBanner } from './EmptyMonthBanner';
+import { useViewerToday } from './useViewerToday';
+import { FilterChips } from './FilterChips';
 import {
   type DayBucket,
   DOW,
   TYPE_LABEL,
+  TYPE_ORDER,
   TYPE_VAR,
+  type TypeFilter,
+  calendarQuery,
   addMonthsUtc,
   bucketByDay,
   formatMonthHeading,
@@ -21,28 +27,54 @@ import {
   parseMonthKey,
   startOfMonthUtc,
   todayUtc,
+  unitLabelBesideTitle,
+  isMutedEntry,
+  unmonitoredClass,
+  unmonitoredTitle,
   ymd,
 } from './lib';
-
-const TYPE_ORDER: readonly ContentType[] = ['manga', 'light_novel', 'comic', 'ebook', 'audiobook'];
 
 type Props = {
   entries: CalendarEntry[];
   monthIso: string;
+  type?: ContentType;
+  nextRelease: CalendarEntry | null;
 };
 
-export function MonthGrid({ entries, monthIso }: Props): React.JSX.Element {
+export function MonthGrid({
+  entries: allEntries,
+  monthIso,
+  type,
+  nextRelease,
+}: Props): React.JSX.Element {
   const monthStart = parseMonthKey(monthIso);
-  const today = todayUtc();
-  const todayStr = ymd(today);
+  // The viewer's local date. Until it is known (server render, first paint)
+  // no cell is marked today, and the Today link and day counts fall back to
+  // the UTC date so the first client render matches the server's.
+  const viewerToday = useViewerToday();
+  const today = viewerToday ?? todayUtc();
+  const todayStr = viewerToday ? ymd(viewerToday) : null;
   const days = useMemo(() => monthGridDays(monthStart), [monthStart]);
+  const entries = useMemo(
+    () => (type ? allEntries.filter((e) => e.contentType === type) : allEntries),
+    [allEntries, type],
+  );
   const buckets = useMemo(() => bucketByDay(entries), [entries]);
+  const typeCounts = useMemo(() => {
+    const m: Partial<Record<ContentType, number>> = {};
+    for (const e of allEntries) {
+      if (!e.date.startsWith(monthIso)) continue;
+      m[e.contentType] = (m[e.contentType] ?? 0) + 1;
+    }
+    return m;
+  }, [allEntries, monthIso]);
   const [hover, setHover] = useState<string | null>(null);
 
   const prevMonth = monthKey(addMonthsUtc(monthStart, -1));
   const nextMonth = monthKey(addMonthsUtc(monthStart, 1));
   const todayMonth = monthKey(startOfMonthUtc(today));
   const totalThisMonth = entries.filter((e) => e.date.startsWith(monthIso)).length;
+  const allThisMonth = allEntries.filter((e) => e.date.startsWith(monthIso)).length;
 
   return (
     <div className="overflow-hidden rounded-xl border border-border bg-card">
@@ -53,15 +85,23 @@ export function MonthGrid({ entries, monthIso }: Props): React.JSX.Element {
         </h2>
         <div className="flex items-center gap-2">
           <Button asChild variant="secondary" size="sm" aria-label="Previous month">
-            <Link href={{ pathname: '/calendar', query: { month: prevMonth } }}>
+            <Link
+              href={{ pathname: '/calendar', query: calendarQuery({ month: prevMonth, type }) }}
+            >
               <ChevronLeft className="h-3.5 w-3.5" />
             </Link>
           </Button>
           <Button asChild variant="outline" size="sm">
-            <Link href={{ pathname: '/calendar', query: { month: todayMonth } }}>Today</Link>
+            <Link
+              href={{ pathname: '/calendar', query: calendarQuery({ month: todayMonth, type }) }}
+            >
+              Today
+            </Link>
           </Button>
           <Button asChild variant="secondary" size="sm" aria-label="Next month">
-            <Link href={{ pathname: '/calendar', query: { month: nextMonth } }}>
+            <Link
+              href={{ pathname: '/calendar', query: calendarQuery({ month: nextMonth, type }) }}
+            >
               <ChevronRight className="h-3.5 w-3.5" />
             </Link>
           </Button>
@@ -70,6 +110,30 @@ export function MonthGrid({ entries, monthIso }: Props): React.JSX.Element {
           </span>
         </div>
       </div>
+
+      <div className="border-b border-border px-6 py-3">
+        <FilterChips
+          counts={typeCounts}
+          total={allThisMonth}
+          selected={type ?? 'all'}
+          hrefFor={(f: TypeFilter) => {
+            const q = new URLSearchParams({ month: monthIso });
+            if (f !== 'all') q.set('type', f);
+            return `/calendar?${q.toString()}`;
+          }}
+        />
+      </div>
+
+      {totalThisMonth === 0 && (
+        <div className="border-b border-border p-4">
+          <EmptyMonthBanner
+            monthStart={monthStart}
+            nextRelease={nextRelease}
+            type={type}
+            today={today}
+          />
+        </div>
+      )}
 
       {/* DOW bar */}
       <div className="grid grid-cols-7 border-b border-border bg-elevated py-2.5 text-center font-mono text-[10.5px] uppercase tracking-[0.14em] text-muted-foreground">
@@ -88,25 +152,16 @@ export function MonthGrid({ entries, monthIso }: Props): React.JSX.Element {
           const isHover = hover === dayStr;
           const hasReleases = !!bucket && bucket.entries.length > 0;
           const isRightCol = (idx + 1) % 7 === 0;
-
-          if (!inMonth) {
-            return (
-              <div
-                key={dayStr}
-                className={cn(
-                  'relative border-b border-border bg-sunken p-2.5',
-                  !isRightCol && 'border-r',
-                )}
-                aria-hidden
-              />
-            );
-          }
+          // Mute only the cell's own content, never the cell itself: opacity on
+          // the cell would fade the hover popover and trap it in the cell's
+          // stacking context, letting later cells paint over it.
+          const muted = !inMonth && 'opacity-40';
 
           const cell = (
             <>
               {isToday && (
                 <span
-                  className="pointer-events-none absolute inset-0"
+                  className={cn('pointer-events-none absolute inset-0', muted)}
                   style={{
                     backgroundColor: 'color-mix(in oklab, var(--color-primary) 16%, transparent)',
                   }}
@@ -115,6 +170,7 @@ export function MonthGrid({ entries, monthIso }: Props): React.JSX.Element {
               <span
                 className={cn(
                   'relative font-mono text-[11.5px] tracking-[0.02em]',
+                  muted,
                   isToday ? 'text-primary' : 'text-muted-foreground',
                 )}
               >
@@ -123,19 +179,40 @@ export function MonthGrid({ entries, monthIso }: Props): React.JSX.Element {
               </span>
 
               {hasReleases && (
-                <div className="relative flex min-h-0 flex-1 flex-col gap-1 overflow-hidden">
+                <div className={cn('relative flex flex-wrap gap-1 sm:hidden', muted)}>
+                  {bucket!.entries.slice(0, 6).map((e) => (
+                    <span
+                      key={e.key}
+                      data-testid="release-dot"
+                      className={cn('h-1.5 w-1.5 rounded-full', unmonitoredClass(e))}
+                      style={{ backgroundColor: `var(${TYPE_VAR[e.contentType]})` }}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {hasReleases && (
+                <div
+                  className={cn(
+                    'relative hidden min-h-0 flex-1 flex-col gap-1 overflow-hidden sm:flex',
+                    muted,
+                  )}
+                >
                   {bucket!.entries.slice(0, 2).map((e) => (
                     <div
-                      key={e.volumeId}
-                      className="flex items-center gap-1.5 overflow-hidden rounded border border-border bg-elevated-2 px-1.5 py-[3px] text-[11px] text-foreground/85"
+                      key={e.key}
+                      title={unmonitoredTitle(e)}
+                      data-unmonitored={isMutedEntry(e) ? '' : undefined}
+                      className={cn(
+                        'flex items-center gap-1.5 overflow-hidden rounded border border-border bg-elevated-2 px-1.5 py-[3px] text-[11px] text-foreground/85',
+                        unmonitoredClass(e),
+                      )}
                     >
                       <span
                         className="h-1 w-1 shrink-0 rounded-full"
                         style={{ backgroundColor: `var(${TYPE_VAR[e.contentType]})` }}
                       />
-                      <span className="truncate">
-                        {e.seriesTitle} · v{e.volumeNumber}
-                      </span>
+                      <span className="truncate">{chipText(e)}</span>
                     </div>
                   ))}
                   {bucket!.entries.length > 2 && (
@@ -148,7 +225,11 @@ export function MonthGrid({ entries, monthIso }: Props): React.JSX.Element {
 
               {/* Hover popover */}
               {isHover && hasReleases && (
-                <DayHoverPopover bucket={bucket!} anchorRight={isRightCol || (idx + 1) % 7 >= 5} />
+                <DayHoverPopover
+                  bucket={bucket!}
+                  type={type}
+                  anchorRight={isRightCol || (idx + 1) % 7 >= 5}
+                />
               )}
             </>
           );
@@ -164,7 +245,7 @@ export function MonthGrid({ entries, monthIso }: Props): React.JSX.Element {
             return (
               <Link
                 key={dayStr}
-                href={`/calendar/${dayStr}` as const}
+                href={dayHref(dayStr, type)}
                 className={className}
                 onMouseEnter={() => setHover(dayStr)}
                 onMouseLeave={() => setHover((h) => (h === dayStr ? null : h))}
@@ -200,11 +281,22 @@ export function MonthGrid({ entries, monthIso }: Props): React.JSX.Element {
   );
 }
 
+function chipText(e: CalendarEntry): string {
+  const unit = unitLabelBesideTitle(e);
+  return unit ? `${e.seriesTitle} · ${unit}` : e.seriesTitle;
+}
+
+function dayHref(day: string, type?: ContentType): `/calendar/${string}` {
+  return type ? `/calendar/${day}?type=${type}` : `/calendar/${day}`;
+}
+
 function DayHoverPopover({
   bucket,
+  type,
   anchorRight,
 }: {
   bucket: DayBucket;
+  type?: ContentType;
   anchorRight: boolean;
 }): React.JSX.Element {
   const preview = bucket.entries.slice(0, 5);
@@ -214,6 +306,7 @@ function DayHoverPopover({
     // between the cell and the popover so onMouseLeave on the parent Link
     // doesn't fire when the cursor traverses it.
     <div
+      data-testid="day-hover-popover"
       className={cn('absolute top-full z-30 w-72 pt-2', anchorRight ? 'right-0' : 'left-0')}
       onMouseDown={(e) => e.stopPropagation()}
     >
@@ -223,7 +316,11 @@ function DayHoverPopover({
         </div>
         <div className="space-y-2">
           {preview.map((e) => (
-            <div key={e.volumeId} className="flex gap-2.5">
+            <div
+              key={e.key}
+              title={unmonitoredTitle(e)}
+              className={cn('flex gap-2.5', unmonitoredClass(e))}
+            >
               <div className="relative h-14 w-10 shrink-0 overflow-hidden rounded border border-border bg-muted">
                 <Cover
                   className="absolute inset-0"
@@ -242,15 +339,19 @@ function DayHoverPopover({
                     className="h-1 w-1 rounded-full"
                     style={{ backgroundColor: `var(${TYPE_VAR[e.contentType]})` }}
                   />
-                  <span>v{e.volumeNumber}</span>
-                  {e.author && <span className="truncate">· {e.author}</span>}
+                  {unitLabelBesideTitle(e) && <span>{unitLabelBesideTitle(e)}</span>}
+                  {e.author && (
+                    <span className="truncate">
+                      {unitLabelBesideTitle(e) ? `· ${e.author}` : e.author}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
           ))}
         </div>
         <Link
-          href={`/calendar/${bucket.date}` as const}
+          href={dayHref(bucket.date, type)}
           className="mt-3 block border-t border-border pt-2.5 text-center font-mono text-[11px] uppercase tracking-[0.08em] text-primary hover:underline"
         >
           View all {extra > 0 ? `${bucket.entries.length} ` : ''}releases →

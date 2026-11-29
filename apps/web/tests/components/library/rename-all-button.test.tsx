@@ -90,8 +90,7 @@ describe('RenameAllButton', () => {
     await waitFor(() => {
       const posted = apiFetch.mock.calls.some(
         ([url, init]) =>
-          url === '/api/library/rename-all' &&
-          (init as RequestInit | undefined)?.method === 'POST',
+          url === '/api/library/rename-all' && (init as RequestInit | undefined)?.method === 'POST',
       );
       expect(posted).toBe(true);
     });

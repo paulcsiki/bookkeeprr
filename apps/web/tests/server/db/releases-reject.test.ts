@@ -2,11 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { seedDb, type SeedHandle } from '../../integration/helpers/seed';
 import { insertSeries } from '@/server/db/series';
-import {
-  upsertReleaseByGuid,
-  markReleaseRejected,
-  getRelease,
-} from '@/server/db/releases';
+import { upsertReleaseByGuid, markReleaseRejected, getRelease } from '@/server/db/releases';
 import { getDb } from '@/server/db/client';
 import { releases } from '@/server/db/schema';
 import { candidatesFor, type GrabDecision } from '@/server/auto-grab/decide';

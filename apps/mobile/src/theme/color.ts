@@ -19,8 +19,13 @@ const OKLCH_RGB: Record<string, [number, number, number]> = {
   'oklch(0.8 0.16 75)': [249, 173, 38], // comic (alt formatting)
   'oklch(0.74 0.14 152)': [93, 196, 126], // ok
   'oklch(0.8 0.15 78)': [242, 176, 54], // warn
+  'oklch(0.25 0.06 78)': [49, 29, 0], // warn foreground
   'oklch(0.66 0.2 24)': [244, 81, 82], // err
   'oklch(0.74 0.12 235)': [83, 182, 235], // info
+  'oklch(0.2 0.02 260)': [17, 22, 31], // status foreground (dark ink on solid fills)
+  'oklch(0.82 0.15 85)': [240, 187, 59], // rank gold
+  'oklch(0.78 0.02 250)': [174, 185, 196], // rank silver
+  'oklch(0.66 0.11 50)': [200, 125, 82], // rank bronze
 };
 
 function hslToRgb(h: number, s: number, l: number): [number, number, number] {
@@ -53,7 +58,13 @@ function toRgb(color: string): [number, number, number] | null {
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim());
   if (hex) {
     const h = hex[1]!;
-    const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
+    const full =
+      h.length === 3
+        ? h
+            .split('')
+            .map((c) => c + c)
+            .join('')
+        : h;
     return [
       parseInt(full.slice(0, 2), 16),
       parseInt(full.slice(2, 4), 16),
@@ -101,3 +112,6 @@ export function hueFromString(s: string): number {
   for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0;
   return Math.abs(h) % 360;
 }
+
+/** Transparent fill for conditional styles (keeps the no-color-literals lint quiet). */
+export const TRANSPARENT = 'transparent';

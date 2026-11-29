@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireAdmin } from '@/server/auth/require-admin';
 import { ComicVineTestConnectionBody } from '@/server/openapi/schemas/settings';
 import { testApiKey, ComicVineError } from '@/server/integrations/comicvine';
 import { comicVineApiKeySetting } from '@/server/db/settings/comicvine';
@@ -8,6 +9,9 @@ import { comicVineApiKeySetting } from '@/server/db/settings/comicvine';
 // key when the submitted one is blank.
 
 export async function POST(req: Request): Promise<Response> {
+  const ctx = await requireAdmin(req);
+  if ('status' in ctx) return NextResponse.json({ message: ctx.message }, { status: ctx.status });
+
   let body: unknown;
   try {
     body = await req.json();

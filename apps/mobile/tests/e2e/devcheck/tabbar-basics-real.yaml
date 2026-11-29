@@ -1,0 +1,59 @@
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn: { id: 'btn-update-dismiss', optional: true }
+- extendedWaitUntil: { visible: { id: 'screen-library-grid' }, timeout: 30000 }
+
+# 1. Tab animation: record a run of tab switches (frames are compared with the reference video).
+- waitForAnimationToEnd: { timeout: 3000 }
+- startRecording: tabbar-anim
+- extendedWaitUntil: { visible: { id: 'never-present' }, timeout: 2500, optional: true }
+- tapOn: { id: 'tab-discover' }
+- extendedWaitUntil: { visible: { id: 'never-present' }, timeout: 2500, optional: true }
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil: { visible: { id: 'never-present' }, timeout: 2500, optional: true }
+- tapOn: { id: 'tab-home' }
+- extendedWaitUntil: { visible: { id: 'never-present' }, timeout: 2500, optional: true }
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil: { visible: { id: 'never-present' }, timeout: 2500, optional: true }
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil: { visible: { id: 'never-present' }, timeout: 2500, optional: true }
+- stopRecording
+# 2. Every tab is visible to Maestro, tappable, and switches the screen.
+- tapOn: { id: 'tab-home' }
+- extendedWaitUntil: { visible: { id: 'screen-home' }, timeout: 10000 }
+- takeScreenshot: tb-01-home
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil: { visible: { id: 'screen-library-grid' }, timeout: 10000 }
+- takeScreenshot: tb-02-library
+- tapOn: { id: 'tab-discover' }
+- extendedWaitUntil: { visible: { id: 'screen-discover' }, timeout: 10000 }
+- takeScreenshot: tb-03-discover
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil: { visible: { id: 'screen-settings' }, timeout: 10000 }
+- takeScreenshot: tb-04-settings
+# 3. Search button: from Discover it opens Search with the discover scope, from Library the library scope.
+- tapOn: { id: 'tab-discover' }
+- extendedWaitUntil: { visible: { id: 'screen-discover' }, timeout: 10000 }
+- tapOn: { id: 'tab-search' }
+- extendedWaitUntil: { visible: { id: 'screen-search' }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: tb-05-search-from-discover
+# iOS shows a one-time slide-to-type keyboard tip over the search field: dismiss it.
+- tapOn: { text: 'Continue', optional: true }
+- tapOn: { id: 'search-close|search-back' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: tb-06-after-search-back-discover
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil: { visible: { id: 'screen-library-grid' }, timeout: 10000 }
+- tapOn: { id: 'tab-search' }
+- extendedWaitUntil: { visible: { id: 'screen-search' }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: tb-07-search-from-library
+- tapOn: { id: 'search-close|search-back' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: tb-08-after-search-back-library

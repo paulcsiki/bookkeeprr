@@ -1,9 +1,10 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { Boxes, Layers, Search } from 'lucide-react';
-import { EmptyState } from '@bookkeeprr/ui';
+import { Loader2 } from 'lucide-react';
+import type { ContentType } from '@bookkeeprr/types';
 import { apiFetch } from '@/lib/api-fetch';
+import { unitsFor } from '../view-model';
 
 type HydrationStatus = { running?: boolean; kinds?: string[]; hydrating?: boolean };
 
@@ -34,69 +35,80 @@ function useActiveJobKinds(seriesId: number): string[] {
   return data?.kinds ?? [];
 }
 
-/** Small inline spinner + label, token-styled, for the "working" empty variant. */
-function WorkingState({ label }: { label: string }): React.JSX.Element {
+/** Fixed-height empty box: the working and idle states share it, so nothing shifts. */
+function EmptyBox({
+  working,
+  label,
+  title,
+  body,
+}: {
+  working: boolean;
+  label: string;
+  title: string;
+  body: string;
+}): React.JSX.Element {
   return (
-    <div
-      className="mt-4 flex items-center gap-2 rounded-md border border-border bg-muted/40 px-4 py-3"
-      role="status"
-      aria-live="polite"
-    >
-      <span className="spinner" style={{ width: 14, height: 14 }} aria-hidden="true" />
-      <span className="font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
-        {label}
-      </span>
+    <div className="grid min-h-[320px] place-items-center rounded-2xl border border-dashed border-border p-8 text-center">
+      {working ? (
+        <div
+          className="flex items-center gap-2.5 font-mono text-[12.5px] uppercase tracking-[0.12em] text-muted-foreground"
+          role="status"
+          aria-live="polite"
+        >
+          <Loader2 className="size-4 animate-spin" aria-hidden /> {label}
+        </div>
+      ) : (
+        <div className="max-w-[360px]">
+          <div className="font-display text-[18px] font-semibold text-foreground">{title}</div>
+          <p className="mt-1.5 text-[14px] text-muted-foreground">{body}</p>
+        </div>
+      )}
     </div>
   );
 }
 
 /**
- * Empty state for the Volumes tab when the series has zero volumes.
- *
- * If a volume/metadata job is running → a "Fetching volumes…" spinner. Otherwise
- * a steady hint: volumes are created on grab+import, so 0 volumes at rest is
- * expected for volume-granularity series (esp. NovelUpdates novels).
+ * Empty state for the Volumes (Issues / Books) tab when the series has none.
+ * While a volume/metadata job runs it says so; otherwise a steady hint.
  */
-export function VolumesEmptyState({ seriesId }: { seriesId: number }): React.JSX.Element {
+export function VolumesEmptyState({
+  seriesId,
+  contentType = 'manga',
+}: {
+  seriesId: number;
+  contentType?: ContentType;
+}): React.JSX.Element {
   const kinds = useActiveJobKinds(seriesId);
-  const working = kinds.some((k) => VOLUME_KINDS.has(k));
-  if (working) return <WorkingState label="Fetching volumes…" />;
+  const units = unitsFor(contentType);
   return (
-    <EmptyState
-      staged={false}
-      variant="muted"
-      icon={<Boxes className="h-5 w-5" aria-hidden="true" />}
-      title="No volumes yet"
-      body="Volumes are created when you grab and import a release."
-      className="mt-4"
+    <EmptyBox
+      working={kinds.some((k) => VOLUME_KINDS.has(k))}
+      label={`Fetching ${units.many}…`}
+      title={`No ${units.many} yet`}
+      body={`${units.tab} show up once metadata loads or you import a release.`}
     />
   );
 }
 
-/**
- * Empty state for the Releases tab when no releases are cached.
- *
- * If a sync job is running → "Syncing chapters…" spinner. Otherwise an
- * actionable idle hint pointing at Interactive search.
- */
-export function ReleasesEmptyState({ seriesId }: { seriesId: number }): React.JSX.Element {
+/** Empty state for the Chapters tab while chapters are still syncing. */
+export function ChaptersEmptyState({
+  seriesId,
+  totalChapters,
+}: {
+  seriesId: number;
+  totalChapters: number | null;
+}): React.JSX.Element {
   const kinds = useActiveJobKinds(seriesId);
-  const working = kinds.some((k) => CHAPTER_KINDS.has(k));
-  if (working) return <WorkingState label="Syncing chapters…" />;
   return (
-    <EmptyState
-      staged={false}
-      variant="muted"
-      icon={<Layers className="h-5 w-5" aria-hidden="true" />}
-      title="No releases yet"
-      body="Run an Interactive search to find some."
-      hint={
-        <span className="inline-flex items-center gap-1.5">
-          <Search className="h-3.5 w-3.5" aria-hidden="true" />
-          Interactive search lives in the header.
-        </span>
+    <EmptyBox
+      working={kinds.some((k) => CHAPTER_KINDS.has(k))}
+      label="Syncing chapters…"
+      title="No chapters yet"
+      body={
+        totalChapters
+          ? `0 of ${totalChapters} chapters synced. None are available on connected sources yet.`
+          : 'Chapters show up once a source lists them.'
       }
-      className="mt-4"
     />
   );
 }

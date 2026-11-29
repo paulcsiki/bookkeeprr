@@ -7,6 +7,8 @@ import {
   __getWritten,
   __setFileSize,
   __holdNextFetch,
+  __setExists,
+  __setDirContents,
 } from '../../mocks/blob-util';
 import {
   downloadReadable,
@@ -15,6 +17,13 @@ import {
   offlineManifestPath,
   rnbuFetchFile,
   rnbuDownloadConfig,
+  isSafeEntryPath,
+  isEpubEntryErrorBody,
+  spineEntryPath,
+  sweepOrphanOfflineDirs,
+  sweepChunkLeftovers,
+  EPUB_CSP_META,
+  MAX_EPUB_ENTRIES,
 } from '@/features/reader/lib/offline-download';
 import type { ReaderManifest } from '@/api/schemas';
 import { Platform } from 'react-native';
@@ -198,7 +207,7 @@ describe('downloadReadable — comics', () => {
 });
 
 describe('downloadReadable — cover credential hygiene', () => {
-  it('server-relative coverUrl is prefixed with serverUrl and sent with NO auth (covers are public via /api/img)', async () => {
+  it('server-relative coverUrl is prefixed with serverUrl and sent WITH the bearer (covers are auth-gated)', async () => {
     await downloadReadable({
       manifest: comicsManifest,
       serverUrl: SERVER,
@@ -209,7 +218,32 @@ describe('downloadReadable — cover credential hygiene', () => {
     const cover = calls.find((c) => c.path?.endsWith('/cover.img'));
     expect(cover).toBeDefined();
     expect(cover!.url).toBe(`${SERVER}/api/covers/volume/7`);
-    expect(cover!.headers.Authorization).toBeUndefined(); // server covers need no bearer
+    expect(cover!.headers.Authorization).toBe(`Bearer ${TOKEN}`); // /api/* is behind the auth gate
+  });
+
+  it('absolute coverUrl on the server origin (resolved /api/img) is sent WITH the bearer', async () => {
+    const proxied = `${SERVER}/api/img?u=https%3A%2F%2Fexample.org%2Fc.jpg`;
+    await downloadReadable({
+      manifest: comicsManifest,
+      serverUrl: SERVER,
+      token: TOKEN,
+      coverUrl: proxied,
+    });
+    const cover = __getFetchCalls().find((c) => c.path?.endsWith('/cover.img'));
+    expect(cover!.url).toBe(proxied);
+    expect(cover!.headers.Authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it('a look-alike host that only starts with the server URL gets NO auth header', async () => {
+    const lookAlike = `${SERVER}.evil.example/api/img?u=x`;
+    await downloadReadable({
+      manifest: comicsManifest,
+      serverUrl: SERVER,
+      token: TOKEN,
+      coverUrl: lookAlike,
+    });
+    const cover = __getFetchCalls().find((c) => c.path?.endsWith('/cover.img'));
+    expect(cover!.headers.Authorization).toBeUndefined();
   });
 
   it('absolute external CDN coverUrl is fetched as-is with NO auth header', async () => {
@@ -284,14 +318,423 @@ describe('downloadReadable — audio', () => {
 });
 
 describe('downloadReadable — epub', () => {
-  it('is unsupported offline', async () => {
+  const DIR = '/mock/Documents/reader/page_file_7/epub';
+  const ENTRIES = [
+    { path: 'mimetype', size: 20 },
+    { path: 'OEBPS/content.opf', size: 100 },
+    { path: 'OEBPS/Text/ch01.xhtml', size: 300 },
+    { path: 'OEBPS/Images/cover.jpg', size: 4000 },
+  ];
+  const html =
+    '<?xml version="1.0"?><!-- <head> --><html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head><body/></html>';
+
+  /** A fake per-file fetch that "writes" the listed size (or a wrong one). */
+  function fakeFetch(sizes: Record<string, number> = {}, docs: Record<string, string> = {}) {
+    const urls: string[] = [];
+    const fetchFile = jest.fn(
+      async (
+        url: string,
+        _h: Record<string, string>,
+        savePath: string,
+        onBytes: (r: number, t: number) => void,
+      ) => {
+        urls.push(url);
+        const entryPath = decodeURIComponent(url.split('path=')[1] ?? '');
+        const listed = ENTRIES.find((e) => e.path === entryPath)?.size ?? 10;
+        const size = sizes[entryPath] ?? listed;
+        __setFileSize(savePath, size);
+        __setExists(savePath, true);
+        if (/\.x?html?$/.test(entryPath)) {
+          // The real file is written as bytes; the mock keeps the base64.
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          await require('react-native-blob-util').default.fs.writeFile(
+            savePath,
+            btoa(docs[entryPath] ?? html),
+            'base64',
+          );
+        }
+        onBytes(size, size);
+        return savePath;
+      },
+    );
+    return { fetchFile, urls };
+  }
+
+  const fetchJson = (body: unknown, status = 200) => jest.fn(async () => ({ status, body }));
+
+  it('lists the entries, fetches each from the resource route, writes the sidecar last', async () => {
+    const { fetchFile, urls } = fakeFetch();
+    const json = fetchJson({ entries: ENTRIES, totalBytes: 4420 });
+    const progress: number[] = [];
     const res = await downloadReadable({
       manifest: epubManifest,
       serverUrl: SERVER,
       token: TOKEN,
+      fetchFile,
+      fetchJson: json,
+      onProgress: (pct) => progress.push(pct),
     });
-    expect(res).toEqual({ ok: false, reason: 'epub-offline-unsupported' });
-    expect(__getFetchCalls()).toHaveLength(0);
+    expect(res).toEqual({ ok: true, localPaths: ['reader/page_file_7/epub'] });
+    expect(json).toHaveBeenCalledWith(`${SERVER}/api/reader/epub/7/entries`, {
+      Authorization: `Bearer ${TOKEN}`,
+    });
+    expect(urls).toEqual(
+      ENTRIES.map((e) => `${SERVER}/api/reader/epub/7/resource?path=${encodeURIComponent(e.path)}`),
+    );
+    expect(fetchFile.mock.calls.map((c) => c[2])).toEqual(ENTRIES.map((e) => `${DIR}/${e.path}`));
+    // Byte-weighted progress ends at 100.
+    expect(progress.at(-1)).toBe(100);
+    expect(progress.slice(0, -1).every((p) => p <= 99)).toBe(true);
+    const written = Object.keys(__getWritten());
+    const sidecar = offlineManifestPath('page:file:7');
+    expect(written.at(-1)).toBe(sidecar);
+    const parsed = JSON.parse(__getWritten()[sidecar]!);
+    expect(parsed).toMatchObject({
+      type: 'epub',
+      localPaths: ['reader/page_file_7/epub'],
+      entryCount: 4,
+      totalBytes: 4420,
+    });
+  });
+
+  it('pins the script-blocking CSP in book documents, past a spoofed <head>', async () => {
+    const { fetchFile } = fakeFetch();
+    await downloadReadable({
+      manifest: epubManifest,
+      serverUrl: SERVER,
+      token: TOKEN,
+      fetchFile,
+      fetchJson: fetchJson({ entries: ENTRIES, totalBytes: 4420 }),
+    });
+    const doc = atob(__getWritten()[`${DIR}/OEBPS/Text/ch01.xhtml`]!);
+    expect(doc).toContain(`<head>${EPUB_CSP_META}<title>`);
+    expect(doc.startsWith('<?xml version="1.0"?><!-- <head> --><html')).toBe(true);
+    expect(doc.match(/Content-Security-Policy/g)).toHaveLength(1);
+  });
+
+  it('patches .html chapters as HTML', async () => {
+    const entries = [
+      { path: 'OEBPS/ch1.html', size: 50 },
+      { path: 'OEBPS/ch2.xhtml', size: 50 },
+    ];
+    const sizes = { 'OEBPS/ch1.html': 50, 'OEBPS/ch2.xhtml': 50 };
+    const ok = fakeFetch(sizes, { 'OEBPS/ch1.html': '<!DOCTYPE html><title>a</title><p>x' });
+    const res = await downloadReadable({
+      manifest: epubManifest,
+      serverUrl: SERVER,
+      token: TOKEN,
+      fetchFile: ok.fetchFile,
+      fetchJson: fetchJson({ entries, totalBytes: 100 }),
+    });
+    expect(res).toEqual({ ok: true, localPaths: ['reader/page_file_7/epub'] });
+    expect(atob(__getWritten()[`${DIR}/OEBPS/ch1.html`]!)).toBe(
+      `<!DOCTYPE html>${EPUB_CSP_META}<title>a</title><p>x`,
+    );
+  });
+
+  it('saves the rest when some spine pages cannot be protected, and says which', async () => {
+    const book: ReaderManifest = {
+      ...epubManifest,
+      opfDir: 'OEBPS',
+      spine: [
+        { idx: 0, href: 'ch1.xhtml' },
+        { idx: 1, href: 'empty.xhtml' },
+        { idx: 2, href: 'soup.xhtml' },
+        { idx: 3, href: 'plate.jpg' },
+      ],
+    };
+    const entries = [
+      { path: 'OEBPS/ch1.xhtml', size: 50 },
+      { path: 'OEBPS/empty.xhtml', size: 50 },
+      { path: 'OEBPS/soup.xhtml', size: 50 },
+      { path: 'OEBPS/plate.jpg', size: 50 },
+      { path: 'OEBPS/nav.xhtml', size: 50 }, // not in the spine, no namespace
+    ];
+    const sizes = Object.fromEntries(entries.map((e) => [e.path, 50]));
+    const { fetchFile } = fakeFetch(sizes, {
+      'OEBPS/empty.xhtml': '   ',
+      'OEBPS/soup.xhtml': '<html><body><p>tag soup',
+      'OEBPS/nav.xhtml': '<html><body><nav/></body></html>',
+    });
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rnbu = require('react-native-blob-util').default;
+    await rnbu.fs.writeFile(`${DIR}/OEBPS/plate.jpg`, btoa('\xff\xd8\xff\xe0JFIF'), 'base64');
+    const res = await downloadReadable({
+      manifest: book,
+      serverUrl: SERVER,
+      token: TOKEN,
+      fetchFile,
+      fetchJson: fetchJson({ entries, totalBytes: 250 }),
+    });
+    expect(res).toEqual({
+      ok: true,
+      localPaths: ['reader/page_file_7/epub'],
+      skipped: ['OEBPS/empty.xhtml', 'OEBPS/soup.xhtml'],
+    });
+    // An image page is shown through an <img> wrapper, not skipped.
+    expect(__getWritten()[`${DIR}/OEBPS/plate.jpg.bk.xhtml`]).toContain('<img src="plate.jpg"');
+    // The skipped pages are safe placeholders; the nav file is left alone.
+    for (const p of ['empty.xhtml', 'soup.xhtml']) {
+      expect(__getWritten()[`${DIR}/OEBPS/${p}`]).toContain('couldn\u2019t be prepared');
+    }
+    expect(atob(__getWritten()[`${DIR}/OEBPS/nav.xhtml`]!)).toBe(
+      '<html><body><nav/></body></html>',
+    );
+    const sidecar = JSON.parse(__getWritten()[offlineManifestPath('page:file:7')]!);
+    expect(sidecar.skippedEntries).toEqual(['OEBPS/empty.xhtml', 'OEBPS/soup.xhtml']);
+  });
+
+  it('refuses the book only when no spine page can be protected', async () => {
+    const book: ReaderManifest = { ...epubManifest, spine: [{ idx: 0, href: 'a.xhtml' }] };
+    const entries = [{ path: 'a.xhtml', size: 50 }];
+    const res = await downloadReadable({
+      manifest: book,
+      serverUrl: SERVER,
+      token: TOKEN,
+      fetchFile: fakeFetch({ 'a.xhtml': 50 }, { 'a.xhtml': '<html><head/></html>' }).fetchFile,
+      fetchJson: fetchJson({ entries, totalBytes: 50 }),
+    });
+    expect(res).toEqual({ ok: false, reason: 'unsafe-epub' });
+    expect(__getWritten()[offlineManifestPath('page:file:7')]).toBeUndefined();
+  });
+
+  it('starts an entry over when the copy on disk is bigger than listed', async () => {
+    __setExists(`${DIR}/OEBPS/content.opf`, true);
+    __setFileSize(`${DIR}/OEBPS/content.opf`, 150); // listed 100
+    const { fetchFile } = fakeFetch();
+    await downloadReadable({
+      manifest: epubManifest,
+      serverUrl: SERVER,
+      token: TOKEN,
+      fetchFile,
+      fetchJson: fetchJson({ entries: ENTRIES, totalBytes: 4420 }),
+    });
+    expect(__getUnlinked()).toContain(`${DIR}/OEBPS/content.opf`);
+  });
+
+  it('gives an SVG spine item an image wrapper page', async () => {
+    const svgBook: ReaderManifest = {
+      ...epubManifest,
+      opfDir: 'OEBPS',
+      spine: [{ idx: 0, href: 'p%201.svg' }],
+    };
+    const entries = [{ path: 'OEBPS/p 1.svg', size: 40 }];
+    const res = await downloadReadable({
+      manifest: svgBook,
+      serverUrl: SERVER,
+      token: TOKEN,
+      fetchFile: fakeFetch({ 'OEBPS/p 1.svg': 40 }).fetchFile,
+      fetchJson: fetchJson({ entries, totalBytes: 40 }),
+    });
+    expect(res).toEqual({ ok: true, localPaths: ['reader/page_file_7/epub'] });
+    const page = __getWritten()[`${DIR}/OEBPS/p 1.svg.bk.xhtml`]!;
+    expect(page).toContain(EPUB_CSP_META);
+    expect(page).toContain('<img src="p%201.svg"');
+  });
+
+  it('counts only the missing bytes against free space on a resume', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rnbu = require('react-native-blob-util').default;
+    rnbu.fs.df = jest.fn(async () => ({ free: 1000, total: 1_000_000 }));
+    try {
+      // cover.jpg (4000 bytes) is already on disk: 420 bytes remain.
+      __setExists(`${DIR}/OEBPS/Images/cover.jpg`, true);
+      __setFileSize(`${DIR}/OEBPS/Images/cover.jpg`, 4000);
+      const res = await downloadReadable({
+        manifest: epubManifest,
+        serverUrl: SERVER,
+        token: TOKEN,
+        fetchFile: fakeFetch().fetchFile,
+        fetchJson: fetchJson({ entries: ENTRIES, totalBytes: 4420 }),
+      });
+      expect(res.ok).toBe(true);
+    } finally {
+      delete rnbu.fs.df;
+    }
+  });
+
+  it('skips entries already on disk at their listed size (resume per entry)', async () => {
+    __setExists(`${DIR}/mimetype`, true);
+    __setFileSize(`${DIR}/mimetype`, 20);
+    __setExists(`${DIR}/OEBPS/Images/cover.jpg`, true);
+    __setFileSize(`${DIR}/OEBPS/Images/cover.jpg`, 1234); // partial: fetched again
+    const { fetchFile, urls } = fakeFetch();
+    const res = await downloadReadable({
+      manifest: epubManifest,
+      serverUrl: SERVER,
+      token: TOKEN,
+      fetchFile,
+      fetchJson: fetchJson({ entries: ENTRIES, totalBytes: 4420 }),
+    });
+    expect(res.ok).toBe(true);
+    expect(urls.some((u) => u.endsWith('path=mimetype'))).toBe(false);
+    expect(urls.some((u) => u.endsWith(encodeURIComponent('OEBPS/Images/cover.jpg')))).toBe(true);
+  });
+
+  it('a size mismatch fails the download, deletes that file and writes no sidecar', async () => {
+    const { fetchFile } = fakeFetch({ 'OEBPS/content.opf': 42 });
+    const res = await downloadReadable({
+      manifest: epubManifest,
+      serverUrl: SERVER,
+      token: TOKEN,
+      fetchFile,
+      fetchJson: fetchJson({ entries: ENTRIES, totalBytes: 4420 }),
+    });
+    expect(res).toEqual({ ok: false, reason: 'size-mismatch' });
+    expect(__getUnlinked()).toContain(`${DIR}/OEBPS/content.opf`);
+    expect(__getWritten()[offlineManifestPath('page:file:7')]).toBeUndefined();
+  });
+
+  it.each([
+    ['../evil.xhtml'],
+    ['OEBPS/../../evil'],
+    ['/etc/passwd'],
+    ['OEBPS\\evil'],
+    ['C:/evil'],
+    ['OEBPS//x'],
+  ])('refuses the whole book for the unsafe entry %s (zip-slip)', async (bad) => {
+    const { fetchFile } = fakeFetch();
+    const res = await downloadReadable({
+      manifest: epubManifest,
+      serverUrl: SERVER,
+      token: TOKEN,
+      fetchFile,
+      fetchJson: fetchJson({ entries: [...ENTRIES, { path: bad, size: 1 }], totalBytes: 1 }),
+    });
+    expect(res).toEqual({ ok: false, reason: 'unsafe-epub' });
+    expect(fetchFile).not.toHaveBeenCalled();
+  });
+
+  it('refuses more than the entry cap', async () => {
+    const many = Array.from({ length: MAX_EPUB_ENTRIES + 1 }, (_, i) => ({
+      path: `f${i}`,
+      size: 1,
+    }));
+    const res = await downloadReadable({
+      manifest: epubManifest,
+      serverUrl: SERVER,
+      token: TOKEN,
+      fetchFile: fakeFetch().fetchFile,
+      fetchJson: fetchJson({ entries: many, totalBytes: many.length }),
+    });
+    expect(res).toEqual({ ok: false, reason: 'unsafe-epub' });
+  });
+
+  it.each([
+    [404, { error: 'not found' }, 'epub-file-missing'],
+    [404, null, 'epub-server-outdated'],
+    [403, { error: 'x' }, 'forbidden'],
+    [415, { error: 'x' }, 'unsupported-readable'],
+    [500, { error: 'x' }, 'download-failed'],
+  ])('maps an entries %i (body %j) to %s', async (status, body, reason) => {
+    const res = await downloadReadable({
+      manifest: epubManifest,
+      serverUrl: SERVER,
+      token: TOKEN,
+      fetchFile: fakeFetch().fetchFile,
+      fetchJson: fetchJson(body, status),
+    });
+    expect(res).toEqual({ ok: false, reason });
+  });
+
+  it('refuses a book bigger than the free space (with 10% headroom)', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rnbu = require('react-native-blob-util').default;
+    rnbu.fs.df = jest.fn(async () => ({ free: 4500, total: 1_000_000 }));
+    try {
+      const { fetchFile } = fakeFetch();
+      const res = await downloadReadable({
+        manifest: epubManifest,
+        serverUrl: SERVER,
+        token: TOKEN,
+        fetchFile,
+        fetchJson: fetchJson({ entries: ENTRIES, totalBytes: 4420 }),
+      });
+      expect(res).toEqual({ ok: false, reason: 'insufficient-storage' });
+      expect(fetchFile).not.toHaveBeenCalled();
+    } finally {
+      delete rnbu.fs.df;
+    }
+  });
+});
+
+describe('isEpubEntryErrorBody', () => {
+  it('a text/html 200 is a chapter; status and JSON error bodies decide', () => {
+    expect(isEpubEntryErrorBody(200, 'text/html; charset=utf-8', 'OEBPS/ch1.html')).toBe(false);
+    expect(isEpubEntryErrorBody(200, 'application/json', 'OEBPS/ch1.html')).toBe(true);
+    expect(isEpubEntryErrorBody(200, 'application/json', 'OEBPS/data.json')).toBe(false);
+    expect(isEpubEntryErrorBody(404, 'application/octet-stream', 'OEBPS/a.css')).toBe(true);
+    expect(isEpubEntryErrorBody(500, 'text/html', 'OEBPS/ch1.html')).toBe(true);
+  });
+});
+
+describe('spineEntryPath agrees with the shared epubEntryPath (R7-1)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { epubEntryPath } = require('@bookkeeprr/logic');
+  it.each([
+    ['ordinary escape', 'OEBPS', 'Text/ch%201.xhtml'],
+    ['literal % in the OPF folder', 'OE%20BPS', 'ch1.xhtml'],
+    ['a segment decoding to /', 'OEBPS', 'a%2Fb.xhtml'],
+    ['a malformed escape', 'OEBPS', '100%.xhtml'],
+    ['a resolved .. inside the book', 'OEBPS/content', '../Text/ch1.xhtml'],
+    ['unicode', 'OEBPS', 'Pages/ch%203%20(it%27s)%20%C3%A9.html'],
+  ])('%s', (_name, dir, href) => {
+    expect(spineEntryPath(dir, href)).toBe(epubEntryPath(dir, href));
+  });
+
+  it('is stricter only where a path would leave the book', () => {
+    expect(epubEntryPath('OEBPS', '%2e%2e/%2e%2e/x')).toBe('x');
+    expect(spineEntryPath('OEBPS', '%2e%2e/%2e%2e/x')).toBeNull();
+    expect(spineEntryPath(undefined, '../x')).toBeNull();
+  });
+});
+
+describe('spineEntryPath', () => {
+  it('decodes, resolves .. inside the book, and refuses escaping it', () => {
+    expect(spineEntryPath('OEBPS', 'Text/ch%201.xhtml#x')).toBe('OEBPS/Text/ch 1.xhtml');
+    expect(spineEntryPath('OEBPS/content', '../Text/ch1.xhtml')).toBe('OEBPS/Text/ch1.xhtml');
+    expect(spineEntryPath('OEBPS', '%2e%2e/%2e%2e/secret')).toBeNull();
+    // As the server: an escape that decodes to / or is malformed stays as written.
+    expect(spineEntryPath(undefined, '..%2Fx')).toBe('..%2Fx');
+    expect(spineEntryPath('OEBPS', 'a%ZZ')).toBe('OEBPS/a%ZZ');
+  });
+});
+
+describe('sweepOrphanOfflineDirs', () => {
+  const NOW = Date.now() + 60 * 60 * 1000; // an hour after the mock's mtimes
+
+  it('removes old folders with no sidecar and no store entry, and the old _runtime', async () => {
+    __setDirContents('/mock/Documents/reader', ['_runtime', 'kept', 'live', 'orphan', '_other']);
+    __setExists('/mock/Documents/reader/kept/offline.json', true);
+    const removed = await sweepOrphanOfflineDirs(new Set(['live']), NOW);
+    expect(removed.sort()).toEqual(['_runtime', 'orphan']);
+    expect(__getUnlinked()).toEqual(
+      expect.arrayContaining(['/mock/Documents/reader/orphan', '/mock/Documents/reader/_runtime']),
+    );
+  });
+
+  it('leaves a fresh folder alone, and asks the store again before removing', async () => {
+    __setDirContents('/mock/Documents/reader', ['fresh', 'started-meanwhile']);
+    expect(await sweepOrphanOfflineDirs(new Set(), Date.now())).toEqual([]);
+    const live = jest.fn(() => new Set(['started-meanwhile']));
+    expect(await sweepOrphanOfflineDirs(live, NOW)).toEqual(['fresh']);
+    expect(live).toHaveBeenCalled();
+  });
+
+  it('cleans stream chunk files the MOBI reader left in the cache', async () => {
+    __setDirContents('/mock/Caches', ['bk-book-chunk-a-1', 'other.tmp']);
+    expect(await sweepChunkLeftovers(NOW)).toBe(1);
+    expect(__getUnlinked()).toContain('/mock/Caches/bk-book-chunk-a-1');
+    expect(__getUnlinked()).not.toContain('/mock/Caches/other.tmp');
+  });
+});
+
+describe('isSafeEntryPath', () => {
+  it('accepts ordinary nested entries and rejects long segments', () => {
+    expect(isSafeEntryPath('OEBPS/Text/ch01.xhtml')).toBe(true);
+    expect(isSafeEntryPath('META-INF/container.xml')).toBe(true);
+    expect(isSafeEntryPath(`a/${'x'.repeat(256)}`)).toBe(false);
+    expect(isSafeEntryPath(`a/${'é'.repeat(128)}`)).toBe(false);
   });
 });
 

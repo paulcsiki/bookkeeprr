@@ -125,11 +125,7 @@ describe('useQualityProfiles', () => {
   });
 
   it('returns empty array when server returns []', async () => {
-    server.use(
-      http.get('https://srv/api/quality-profiles', () =>
-        HttpResponse.json([]),
-      ),
-    );
+    server.use(http.get('https://srv/api/quality-profiles', () => HttpResponse.json([])));
 
     const { result } = await renderHook(() => useQualityProfiles(), { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));

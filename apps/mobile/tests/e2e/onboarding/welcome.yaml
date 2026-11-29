@@ -2,11 +2,17 @@ appId: com.bookkeeprr.app
 env:
   EXPO_PUBLIC_MOBILE_E2E: '1'
 ---
-- launchApp:
-    clearState: true
-- assertVisible:
-    id: 'screen-welcome'
-- tapOn:
-    id: 'btn-get-started'
-- assertVisible:
-    id: 'screen-features'
+- launchApp: { clearState: true }
+- assertVisible: { id: 'screen-welcome' }
+- assertVisible: 'Your library,.*'
+- assertVisible: { id: 'btn-scan-qr' }
+- assertVisible: { id: 'btn-get-started' }
+# The app needs a server: the card explains it and links bookkeeprr.com.
+- assertVisible: { id: 'welcome-server-help' }
+- assertVisible: { id: 'type-pill-manga' }
+- assertVisible: { id: 'type-pill-audio' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: onb-01-welcome
+- tapOn: { id: 'btn-get-started' }
+- assertVisible: { id: 'screen-server-url' }
+- takeScreenshot: onb-02-server-url

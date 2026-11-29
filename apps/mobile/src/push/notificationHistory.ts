@@ -4,7 +4,8 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-const KEY = 'push/notification-history/v1';
+export const NOTIFICATION_HISTORY_KEY = 'push/notification-history/v1';
+const KEY = NOTIFICATION_HISTORY_KEY;
 const MAX_ENTRIES = 20;
 
 export interface NotificationHistoryEntry {
@@ -15,9 +16,7 @@ export interface NotificationHistoryEntry {
 }
 
 /** Prepends a notification entry to the rolling 20-item buffer. */
-export async function pushNotification(
-  notif: NotificationHistoryEntry,
-): Promise<void> {
+export async function pushNotification(notif: NotificationHistoryEntry): Promise<void> {
   const current = await loadNotificationHistory();
   const next = [notif, ...current].slice(0, MAX_ENTRIES);
   await AsyncStorage.setItem(KEY, JSON.stringify(next));
@@ -45,8 +44,6 @@ function isValidEntry(v: unknown): v is NotificationHistoryEntry {
   if (typeof v !== 'object' || v === null) return false;
   const e = v as Record<string, unknown>;
   return (
-    typeof e.title === 'string' &&
-    typeof e.body === 'string' &&
-    typeof e.receivedAt === 'number'
+    typeof e.title === 'string' && typeof e.body === 'string' && typeof e.receivedAt === 'number'
   );
 }

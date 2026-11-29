@@ -1,22 +1,67 @@
-# Member profile: Settings → Users → tap a member row → profile dossier.
-# (The admin Users list is one of the two profile entry points; the other is
-# the dashboard's household leaderboard, which the mocked Home doesn't render.)
+# Your profile (busy reader, from the fetch-mock fixture): Home header avatar ->
+# Profile. Only your own profile exists; asserts identity, the email shown to
+# you, each section, See all, and takes screenshots for the design check.
 appId: com.bookkeeprr.app
 env:
   EXPO_PUBLIC_MOBILE_E2E: '1'
   EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
 ---
-- launchApp: { clearState: true }
 - runFlow: { file: ../onboarding/connected.yaml }
 - tapOn: { id: 'btn-go-library' }
-- tapOn: { text: 'Settings' }
-- scrollUntilVisible:
-    element: { id: 'row-users' }
-    centerElement: true
-- tapOn: { id: 'row-users' }
-- assertVisible: { id: 'screen-users' }
-- tapOn: { id: 'user-row-2' }
+- tapOn:
+    id: 'tab-home'
+    repeat: 2
+- extendedWaitUntil:
+    visible: { id: 'home-avatar-btn' }
+    timeout: 15000
+- tapOn: { id: 'home-avatar-btn' }
+# The avatar opens the account sheet; its Profile row pushes your profile.
+- extendedWaitUntil:
+    visible: { id: 'account-profile' }
+    timeout: 10000
+- tapOn: { id: 'account-profile' }
+- extendedWaitUntil:
+    visible: { id: 'profile-header' }
+    timeout: 15000
 - assertVisible: { id: 'screen-user-profile' }
-- assertVisible: { id: 'profile-header' }
-- assertVisible: { text: 'Joined Jan 2026' }
-- assertVisible: { text: 'Loves manga' }
+- assertVisible: { id: 'profile-you-badge' }
+- assertVisible: { id: 'profile-email' }
+- assertVisible: { id: 'profile-edit' }
+- assertVisible: { id: 'profile-stat-rank' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: profile-01-top
+
+- scrollUntilVisible:
+    element: { id: 'profile-activity-toggle' }
+    centerElement: true
+- assertVisible: { id: 'profile-reading-1' }
+- tapOn: { id: 'profile-activity-toggle' }
+- assertVisible: { id: 'profile-activity-5' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: profile-02-activity
+
+- scrollUntilVisible:
+    element: { id: 'profile-trend' }
+    centerElement: true
+- assertVisible: { id: 'profile-format' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: profile-03-format-trend
+
+- scrollUntilVisible:
+    element: { id: 'profile-finished-2' }
+    centerElement: true
+- assertVisible: { id: 'profile-heat-grid' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: profile-04-heatmap-finished
+
+# Edit account opens Settings > Account.
+- scrollUntilVisible:
+    element: { id: 'profile-header' }
+    direction: UP
+- tapOn: { id: 'profile-edit' }
+- extendedWaitUntil:
+    visible: { id: 'screen-mob-account' }
+    timeout: 10000
+    optional: true
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: profile-05-edit-account

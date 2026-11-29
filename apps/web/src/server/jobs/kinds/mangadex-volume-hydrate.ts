@@ -16,14 +16,25 @@ import {
   matchVolumeEdition,
   type VolumeEditionMatch,
 } from '@/server/integrations/openlibrary';
-import { searchVolumeEdition, pickVolumeEdition, editionYear } from '@/server/integrations/googlebooks';
+import {
+  searchVolumeEdition,
+  pickVolumeEdition,
+  editionYear,
+} from '@/server/integrations/googlebooks';
 import { searchVolumes, listIssues, pickComicVineVolume } from '@/server/integrations/comicvine';
-import { googleBooksApiKeySetting, googleBooksApiKeyOrNull } from '@/server/db/settings/googlebooks';
+import {
+  googleBooksApiKeySetting,
+  googleBooksApiKeyOrNull,
+} from '@/server/db/settings/googlebooks';
 import { comicVineApiKeySetting, isComicVineConfigured } from '@/server/db/settings/comicvine';
 import { logger } from '@/server/logger';
 import type { JobKindDescriptor } from '../types';
+import { settleFutureFloor } from '@/server/series/future-floor';
 
-const Payload = z.object({ seriesId: z.number().int().positive(), pass: z.number().int().min(0).optional() });
+const Payload = z.object({
+  seriesId: z.number().int().positive(),
+  pass: z.number().int().min(0).optional(),
+});
 
 /** Hard ceiling on self-re-enqueue chains, so a series that can never reach full
  * coverage cannot loop forever. ~5 passes × (40 GB + 60 OL) covers 500 volumes. */
@@ -48,7 +59,10 @@ function parseMetadata(json: string): Record<string, unknown> {
   } catch {
     // Corrupt JSON: warn so the impending key loss (we replace with {}) is
     // observable rather than silent.
-    logger().warn({ component: 'mangadex_volume_hydrate' }, 'unparseable volume metadataJson; resetting');
+    logger().warn(
+      { component: 'mangadex_volume_hydrate' },
+      'unparseable volume metadataJson; resetting',
+    );
   }
   return {};
 }
@@ -191,14 +205,21 @@ export const mangadexVolumeHydrateDescriptor: JobKindDescriptor<
       const gbToLookUp = gbGaps.slice(0, GB_FALLBACK_MAX);
       if (gbGaps.length > GB_FALLBACK_MAX) {
         log.info(
-          { seriesId: series.id, gaps: gbGaps.length, cap: GB_FALLBACK_MAX, skipped: gbGaps.length - GB_FALLBACK_MAX },
+          {
+            seriesId: series.id,
+            gaps: gbGaps.length,
+            cap: GB_FALLBACK_MAX,
+            skipped: gbGaps.length - GB_FALLBACK_MAX,
+          },
           'google books cap reached; deferring remaining gaps to a re-enqueued run',
         );
       }
       for (const n of gbToLookUp) {
         try {
           const candidates = await searchVolumeEdition(queryTitleForGb, n, apiKey);
-          const best = pickVolumeEdition(candidates, queryTitleForGb, n, { allowComicCategories: true });
+          const best = pickVolumeEdition(candidates, queryTitleForGb, n, {
+            allowComicCategories: true,
+          });
           if (best) {
             const y = editionYear(best);
             if (y != null) gbYearByVolume.set(n, y);
@@ -209,7 +230,11 @@ export const mangadexVolumeHydrateDescriptor: JobKindDescriptor<
           }
         } catch (err) {
           log.warn(
-            { seriesId: series.id, volume: n, err: err instanceof Error ? err.message : String(err) },
+            {
+              seriesId: series.id,
+              volume: n,
+              err: err instanceof Error ? err.message : String(err),
+            },
             'google books lookup failed; continuing',
           );
         }
@@ -280,8 +305,8 @@ export const mangadexVolumeHydrateDescriptor: JobKindDescriptor<
     const olYearByVolume = new Map<number, number>();
     const olMatchByVolume = new Map<number, VolumeEditionMatch>();
 
-    const seriesTitles = [series.titleEnglish, series.titleRomaji].filter(
-      (t): t is string => Boolean(t),
+    const seriesTitles = [series.titleEnglish, series.titleRomaji].filter((t): t is string =>
+      Boolean(t),
     );
 
     if (seriesTitles.length > 0) {
@@ -298,16 +323,19 @@ export const mangadexVolumeHydrateDescriptor: JobKindDescriptor<
           typeof meta.coverUrl === 'string';
         const resolvedDate = earliestByVolume.get(n) ?? row?.releaseDate ?? null;
         const hasYear =
-          typeof meta.releaseYear === 'number' ||
-          gbYearByVolume.has(n) ||
-          cvYearByVolume.has(n);
+          typeof meta.releaseYear === 'number' || gbYearByVolume.has(n) || cvYearByVolume.has(n);
         return !hasCover || (resolvedDate == null && !hasYear);
       });
 
       const toLookUp = gaps.slice(0, OL_FALLBACK_MAX);
       if (gaps.length > OL_FALLBACK_MAX) {
         log.info(
-          { seriesId: series.id, gaps: gaps.length, cap: OL_FALLBACK_MAX, skipped: gaps.length - OL_FALLBACK_MAX },
+          {
+            seriesId: series.id,
+            gaps: gaps.length,
+            cap: OL_FALLBACK_MAX,
+            skipped: gaps.length - OL_FALLBACK_MAX,
+          },
           'open library fallback cap reached; deferring remaining gaps to a later run',
         );
       }
@@ -326,7 +354,11 @@ export const mangadexVolumeHydrateDescriptor: JobKindDescriptor<
           }
         } catch (err) {
           log.warn(
-            { seriesId: series.id, volume: n, err: err instanceof Error ? err.message : String(err) },
+            {
+              seriesId: series.id,
+              volume: n,
+              err: err instanceof Error ? err.message : String(err),
+            },
             'open library lookup failed; continuing',
           );
         }
@@ -516,6 +548,7 @@ export const mangadexVolumeHydrateDescriptor: JobKindDescriptor<
     }
 
     log.info({ seriesId: series.id, volumesAdded, volumesUpdated }, 'volume hydrate complete');
+    await settleFutureFloor(series.id, jobId);
     return { volumesAdded, volumesUpdated };
   },
 };

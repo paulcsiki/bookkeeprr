@@ -23,13 +23,28 @@ beforeEach(async () => {
   // Keep the default series so finished-progress rows have a valid seriesId.
   h = await seedDb();
   alice = (
-    await insertUser({ username: 'alice', passwordHash: 'x', role: 'admin', mustChangePassword: false })
+    await insertUser({
+      username: 'alice',
+      passwordHash: 'x',
+      role: 'admin',
+      mustChangePassword: false,
+    })
   ).id;
   bob = (
-    await insertUser({ username: 'bob', passwordHash: 'x', role: 'user', mustChangePassword: false })
+    await insertUser({
+      username: 'bob',
+      passwordHash: 'x',
+      role: 'user',
+      mustChangePassword: false,
+    })
   ).id;
   carol = (
-    await insertUser({ username: 'carol', passwordHash: 'x', role: 'user', mustChangePassword: false })
+    await insertUser({
+      username: 'carol',
+      passwordHash: 'x',
+      role: 'user',
+      mustChangePassword: false,
+    })
   ).id;
 });
 afterEach(() => h.cleanup());
@@ -54,7 +69,9 @@ describe('getLeaderboard', () => {
     expect(board.map((e) => e.userId)).toEqual([bob, alice, carol]);
     expect(board.map((e) => e.value)).toEqual([20, 10, 0]);
     // Identity fields surfaced.
-    expect(board[0]!.displayName).toBe('bob');
+    // No display name set: other members see a neutral name, never the sign-in name.
+    expect(board[0]!.displayName).toBe(`Member ${bob}`);
+    expect(JSON.stringify(board)).not.toMatch(/alice|bob|carol/);
     expect(board[0]!.role).toBe('user');
     expect(board[0]!.avatarUrl).toBeNull();
   });
@@ -82,8 +99,20 @@ describe('getLeaderboard', () => {
 
 describe('getServerTotals', () => {
   it('sums across users and counts active readers', async () => {
-    await addReadingTime({ userId: alice, day: TODAY, seconds: 600, units: 10, contentType: 'manga' });
-    await addReadingTime({ userId: bob, day: TODAY, seconds: 1200, units: 20, contentType: 'manga' });
+    await addReadingTime({
+      userId: alice,
+      day: TODAY,
+      seconds: 600,
+      units: 10,
+      contentType: 'manga',
+    });
+    await addReadingTime({
+      userId: bob,
+      day: TODAY,
+      seconds: 1200,
+      units: 20,
+      contentType: 'manga',
+    });
     await finishBook(alice, 'audio:vol:1');
     // carol: inactive.
     const totals = await getServerTotals('week', TODAY);

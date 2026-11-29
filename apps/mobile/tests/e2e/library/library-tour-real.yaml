@@ -1,0 +1,120 @@
+appId: com.bookkeeprr.app
+# Real-server library design tour: walks the redesigned Library states and
+# takes a screenshot of each (grid, list, sort-and-filter sheet, More menu,
+# long-press (iOS series actions / Android selection), inside a group).
+# Seed (e2e-seed-user + e2e-seed-readables on a fresh DB): series 1 'Seed
+# Ebook', 2 'Seed Comic', 3 'Seed Grouped' (in group 1 'Seed Group', and with
+# series 1 in book series 1); series 4-10 (see e2e-seed-readables.ts) also
+# fill the grid. Same prerequisites as groups-real.yaml.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+
+- extendedWaitUntil:
+    visible: { id: 'group-row-1' }
+    timeout: 15000
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: library-01-grid
+
+# --- List view ---
+- tapOn: { id: 'library-view-list' }
+- assertVisible: { id: 'screen-library-list' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: library-02-list
+- tapOn: { id: 'library-view-grid' }
+
+# --- Sort and filter sheet ---
+- tapOn: { id: 'btn-filter' }
+- extendedWaitUntil:
+    visible: { id: 'btn-filter-apply' }
+    timeout: 5000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: library-03-filter
+# The facet chips sit below the sort list: scroll the sheet first.
+- scrollUntilVisible:
+    element: { id: 'filter-mon-monitored' }
+    centerElement: true
+- tapOn: { id: 'filter-mon-monitored' }
+- tapOn: { id: 'btn-filter-apply' }
+- extendedWaitUntil:
+    visible: { id: 'library-facet-mon' }
+    timeout: 5000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: library-04-filtered-flat
+- tapOn: { id: 'library-clear-facets' }
+
+# --- More menu (iOS sheet / Android overflow) ---
+- extendedWaitUntil:
+    visible: { id: 'library-more' }
+    timeout: 5000
+- tapOn: { id: 'library-more' }
+- extendedWaitUntil:
+    visible: { id: '(library-action|menu)-new-group' }
+    timeout: 5000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: library-05-more
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { id: 'sheet-close' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - pressKey: back
+- assertNotVisible: { id: '(library-action|menu)-new-group' }
+
+# --- Long-press a series ---
+# The seed has ten series: grid-card-2 may sit below the first screen.
+- scrollUntilVisible:
+    element: { id: 'grid-card-2' }
+    centerElement: true
+    timeout: 20000
+- longPressOn: { id: 'grid-card-2' }
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible: { id: 'series-action-move' }
+          timeout: 5000
+      - waitForAnimationToEnd: { timeout: 5000 }
+      - takeScreenshot: library-06-longpress
+      # The series actions sheet has no X (cover header): tap the scrim.
+      - tapOn: { point: '50%,12%' }
+      - assertNotVisible: { id: 'series-action-move' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertVisible: { id: 'selection-bar' }
+      - tapOn: { id: 'selection-more' }
+      - waitForAnimationToEnd: { timeout: 5000 }
+      - takeScreenshot: library-06-longpress
+      - pressKey: back
+      - tapOn: { id: 'selection-bar-close' }
+
+# --- Inside a group ---
+# The long-press step scrolled the grid down: bring the group row back.
+- scrollUntilVisible:
+    element: { id: 'group-row-1' }
+    direction: UP
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'group-row-1' }
+- extendedWaitUntil:
+    visible: { id: 'book-series-row-1' }
+    timeout: 15000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: library-07-group
+- tapOn: { id: 'group-back-chip' }
+- extendedWaitUntil:
+    visible: { id: 'group-row-1' }
+    timeout: 10000

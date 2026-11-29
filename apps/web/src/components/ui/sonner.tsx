@@ -25,6 +25,10 @@ const Toaster = ({ ...props }: ToasterProps) => {
         loading: <LoaderCircle className="h-4 w-4 animate-spin" />,
       }}
       toastOptions={{
+        // A modal Radix dialog sets `body { pointer-events: none }` and sonner
+        // does not opt its toasts back in, so toast actions (e.g. "View series"
+        // from the Add dialog) would be unclickable while the dialog is open.
+        style: { pointerEvents: 'auto' },
         classNames: {
           toast:
             'group toast group-[.toaster]:bg-background group-[.toaster]:text-foreground group-[.toaster]:border-border group-[.toaster]:shadow-lg',

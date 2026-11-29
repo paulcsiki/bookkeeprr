@@ -12,3 +12,17 @@ export const ReleaseGrabResponse = z.object({
   qbtHash: z.string(),
   status: z.literal('queued'),
 });
+
+/** 409 body of the grab routes: the error plus a machine-readable reason. */
+export const GrabConflictResponse = z.object({
+  error: z.string(),
+  code: z.enum(['already-grabbed', 'duplicate-grab', 'suwayomi-not-linked']),
+  /** The download row that blocks the grab (absent for `suwayomi-not-linked`). */
+  downloadId: z.number().int().optional(),
+});
+
+/** Optional body of POST /api/releases/{id}/grab. */
+export const ReleaseGrabBody = z.object({
+  /** "Grab anyway": revive the release's own failed/superseded download and lift its rejection. */
+  force: z.boolean().optional(),
+});

@@ -4,12 +4,16 @@ import { seedDb, type SeedHandle } from '../../helpers/seed';
 import { insertUser } from '@/server/db/users';
 import { createSession } from '@/server/db/sessions';
 import { addReadingTime } from '@/server/db/reading-stats';
+import { insertSeries } from '@/server/db/series';
+import { getDb } from '@/server/db/client';
+import { readingProgress } from '@/server/db/schema';
 import { POST as HEARTBEAT_POST } from '@/app/api/reader/stats/heartbeat/route';
 import { GET as STATS_GET } from '@/app/api/reader/stats/route';
 
 let h: SeedHandle;
 let cookieA: string;
 let cookieB: string;
+let userBId: number;
 
 beforeEach(async () => {
   h = await seedDb({ skipDefaultSeries: true });
@@ -25,6 +29,7 @@ beforeEach(async () => {
     role: 'user',
     mustChangePassword: false,
   });
+  userBId = userB.id;
   const sA = await createSession({ userId: userA.id, userAgent: null, ipAddress: null });
   const sB = await createSession({ userId: userB.id, userAgent: null, ipAddress: null });
   cookieA = `bookkeeprr_session=${sA.token}`;
@@ -150,5 +155,71 @@ describe('reader stats API', () => {
     const body = await res.json();
     expect(body.streak).toBe(3);
     expect(body.totalSeconds).toBe(90);
+  });
+
+  it('GET /stats counts a streak longer than two months in full', async () => {
+    const today = new Date();
+    const dayStr = (offset: number): string => {
+      const d = new Date(today);
+      d.setUTCDate(d.getUTCDate() - offset);
+      return d.toISOString().slice(0, 10);
+    };
+    const userD = await insertUser({
+      username: 'dave',
+      passwordHash: 'x',
+      role: 'user',
+      mustChangePassword: false,
+    });
+    for (let i = 0; i < 90; i++) {
+      await addReadingTime({ userId: userD.id, day: dayStr(i), seconds: 30, units: 1 });
+    }
+    const sD = await createSession({ userId: userD.id, userAgent: null, ipAddress: null });
+    const res = await STATS_GET(
+      reqGet('http://localhost/api/reader/stats', `bookkeeprr_session=${sD.token}`),
+    );
+    const body = await res.json();
+    expect(body.streak).toBe(90);
+  });
+
+  it('GET /stats counts finished books from the last 7 days for this user only', async () => {
+    const userC = await insertUser({
+      username: 'dave',
+      passwordHash: 'x',
+      role: 'user',
+      mustChangePassword: false,
+    });
+    const sid = await insertSeries({
+      contentType: 'ebook',
+      titleEnglish: 'Finished',
+      status: 'releasing',
+      rootPath: '/tmp/finished',
+      qualityProfileId: h.qpId,
+    });
+    const DAY = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    const row = (userId: number, key: string, finished: boolean, ageMs: number) => ({
+      userId,
+      readableKey: key,
+      seriesId: sid,
+      contentType: 'ebook' as const,
+      position: finished ? 1 : 0.4,
+      finished,
+      updatedAt: new Date(now - ageMs),
+    });
+    await getDb()
+      .insert(readingProgress)
+      .values([
+        row(userC.id, 'a', true, 1 * DAY),
+        row(userC.id, 'b', true, 3 * DAY),
+        row(userC.id, 'c', true, 10 * DAY),
+        row(userC.id, 'd', false, 1 * DAY),
+        row(userBId, 'e', true, 1 * DAY),
+      ]);
+    const sC = await createSession({ userId: userC.id, userAgent: null, ipAddress: null });
+    const res = await STATS_GET(
+      reqGet('http://localhost/api/reader/stats', `bookkeeprr_session=${sC.token}`),
+    );
+    const body = await res.json();
+    expect(body.finishedThisWeek).toBe(2);
   });
 });

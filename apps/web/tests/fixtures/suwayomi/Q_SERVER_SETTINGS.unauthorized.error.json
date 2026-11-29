@@ -1,0 +1,16 @@
+{
+  "errors": [
+    {
+      "message": "Exception while fetching data (/settings) : Unauthorized",
+      "locations": [
+        {
+          "line": 3,
+          "column": 5
+        }
+      ],
+      "path": [
+        "settings"
+      ]
+    }
+  ]
+}

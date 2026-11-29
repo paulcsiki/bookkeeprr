@@ -8,9 +8,12 @@ import {
   type IndexerConfig,
 } from '@/server/db/indexers';
 import { requireAdmin } from '@/server/auth/require-admin';
+import { listDownloadsForIndexer } from '@/server/db/downloads';
+import { clearProwlarrAutoDisabled } from '@/server/indexers/prowlarr-sync';
+import { ignoreClientRefs } from '@/server/downloads/adopt-ignore';
 import { recordAuditEvent } from '@/server/audit/record';
 import { shallowDiff } from '@/server/audit/diff';
-import { extractProxyIp, extractClientIp } from '@/server/auth/forward-auth/peer';
+import { extractPeerIp, extractClientIp } from '@/server/auth/forward-auth/peer';
 import { IndexerPatchBody } from '@/server/openapi/schemas/indexers';
 
 export const dynamic = 'force-dynamic';
@@ -41,6 +44,13 @@ export async function PATCH(
   const parsed = IndexerPatchBody.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.message }, { status: 400 });
+  }
+
+  if (indexer.kind === 'suwayomi' && parsed.data.enabled !== undefined) {
+    return NextResponse.json(
+      { error: 'the Suwayomi indexer follows the Suwayomi settings; enable or disable it there' },
+      { status: 409 },
+    );
   }
 
   if (parsed.data.configJson && parsed.data.configJson.kind !== indexer.kind) {
@@ -101,6 +111,8 @@ export async function PATCH(
     ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
     ...(finalConfig !== undefined ? { configJson: finalConfig } : {}),
   });
+  // An explicit enable/disable is the user's call; Prowlarr sync must not undo it.
+  if (parsed.data.enabled !== undefined) await clearProwlarrAutoDisabled(indexerId);
 
   const afterSnapshot = {
     enabled: parsed.data.enabled ?? indexer.enabled,
@@ -119,7 +131,7 @@ export async function PATCH(
       ),
     },
     context: {
-      peerIp: extractProxyIp(req),
+      peerIp: extractPeerIp(req),
       clientIp: extractClientIp(req),
       userAgent: req.headers.get('user-agent'),
     },
@@ -144,7 +156,22 @@ export async function DELETE(
   const indexerId = Number(id);
   const indexer = await getIndexer(indexerId);
   if (!indexer) return NextResponse.json({ error: 'not found' }, { status: 404 });
+  if (indexer.kind === 'suwayomi') {
+    return NextResponse.json(
+      { error: 'the Suwayomi indexer cannot be deleted; disable Suwayomi in its settings instead' },
+      { status: 409 },
+    );
+  }
 
+  // Deleting the indexer cascades to its releases and their downloads. The
+  // torrents of settled downloads usually stay in the client (seeding): keep
+  // the adopt job from re-importing them. In-flight ones stay adoptable, so
+  // they are still imported (as Manual releases).
+  await ignoreClientRefs(
+    (await listDownloadsForIndexer(indexerId)).filter(
+      (d) => !d.detachedAt && ['imported', 'failed', 'superseded'].includes(d.status),
+    ),
+  );
   await deleteIndexer(indexerId);
 
   await recordAuditEvent({
@@ -153,7 +180,7 @@ export async function DELETE(
     target: { kind: 'indexer', id: String(indexerId) },
     metadata: { kind: indexer.kind, name: indexer.name },
     context: {
-      peerIp: extractProxyIp(req),
+      peerIp: extractPeerIp(req),
       clientIp: extractClientIp(req),
       userAgent: req.headers.get('user-agent'),
     },

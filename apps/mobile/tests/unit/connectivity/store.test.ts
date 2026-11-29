@@ -1,6 +1,10 @@
 import {
-  reduceDeviceOnline, reduceServerReachable, reduceMarkPing,
-  deriveIsOnline, shouldPing, type ConnectivityState,
+  reduceDeviceOnline,
+  reduceServerReachable,
+  reduceMarkPing,
+  deriveIsOnline,
+  shouldPing,
+  type ConnectivityState,
 } from '@/state/connectivityStore';
 
 const base: ConnectivityState = { deviceOnline: true, serverReachable: null, lastPingAt: 0 };

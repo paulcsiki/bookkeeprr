@@ -1,5 +1,6 @@
 import type { SeriesSummary } from '@/api/schemas';
 import type {
+  LibraryFresh,
   LibraryHealth,
   LibraryMon,
   LibraryRead,
@@ -11,6 +12,8 @@ export interface LibraryFacets {
   read: LibraryRead;
   mon: LibraryMon;
   health: LibraryHealth;
+  /** Arrivals; omitted = all. */
+  fresh?: LibraryFresh | undefined;
 }
 
 // Derive a usable read-state for a row. When the server omits readState
@@ -54,6 +57,7 @@ export function applyLibraryFilters(rows: SeriesSummary[], f: LibraryFacets): Se
       (f.contentTypes.length === 0 || f.contentTypes.includes(s.contentType)) &&
       matchesRead(s, f.read) &&
       matchesMon(s, f.mon) &&
-      matchesHealth(s, f.health),
+      matchesHealth(s, f.health) &&
+      (f.fresh !== 'new' || !!s.newestReleaseAt),
   );
 }

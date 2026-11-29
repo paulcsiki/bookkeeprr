@@ -7,6 +7,19 @@ export const MdAttributes = z.object({
   year: z.number().int().nullable().optional(),
   lastVolume: z.string().nullable().optional(),
   lastChapter: z.string().nullable().optional(),
+  // MangaDex serialises an empty localized map / link map as `[]`.
+  description: z
+    .union([z.record(z.string(), z.string()), z.array(z.unknown())])
+    .nullable()
+    .optional()
+    // Tolerate an unexpected shape: these fields are optional extras and must
+    // never fail the parse shared by search, title resolve and chapter sync.
+    .catch(null),
+  links: z
+    .union([z.record(z.string(), z.string()), z.array(z.unknown())])
+    .nullable()
+    .optional()
+    .catch(null),
 });
 
 export const MdRelationship = z.object({
@@ -15,6 +28,8 @@ export const MdRelationship = z.object({
   attributes: z
     .object({
       anilist: z.union([z.string(), z.number()]).optional(),
+      // cover_art relationships carry the file name when `includes[]=cover_art`.
+      fileName: z.string().nullable().optional(),
     })
     .partial()
     .optional(),

@@ -38,7 +38,14 @@ describe('Avatar', () => {
 
 describe('colorFromSeed', () => {
   it('returns a value in range 1-5', () => {
-    const seeds = ['maya@example.com', 'sofia@example.org', 'toni@example.org', 'rohan@example.org', 'lina@example.org', ''];
+    const seeds = [
+      'maya@example.com',
+      'sofia@example.org',
+      'toni@example.org',
+      'rohan@example.org',
+      'lina@example.org',
+      '',
+    ];
     for (const seed of seeds) {
       const v = colorFromSeed(seed);
       expect(v).toBeGreaterThanOrEqual(1);
@@ -55,7 +62,11 @@ describe('colorFromSeed', () => {
   });
 
   it('produces distinct values for different seeds', () => {
-    const values = new Set(['a@x.com', 'b@x.com', 'c@x.com', 'd@x.com', 'e@x.com', 'f@x.com', 'g@x.com'].map(colorFromSeed));
+    const values = new Set(
+      ['a@x.com', 'b@x.com', 'c@x.com', 'd@x.com', 'e@x.com', 'f@x.com', 'g@x.com'].map(
+        colorFromSeed,
+      ),
+    );
     // With 7 seeds over 5 slots, we expect at least 2 distinct values
     expect(values.size).toBeGreaterThanOrEqual(2);
   });

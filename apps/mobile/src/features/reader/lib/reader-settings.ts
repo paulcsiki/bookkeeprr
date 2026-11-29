@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { READER_THEME_KEYS, type ReaderThemeKey } from '@/theme/reader-themes';
+import { READER_TEXT_FONTS, type ReaderTextFont } from './reader-font';
 
 /**
  * Per-device reader-settings persistence, keyed by READER KIND (not content
@@ -25,18 +26,48 @@ export interface ReaderSettings {
   warmth?: number;
   /** Text-reader font scale, 0.8..1.6. */
   fontScale?: number;
+  /** Text-reader font: Book (the book's own), Serif, Sans, Mono or Dyslexic. */
+  textFont?: ReaderTextFont;
   /** Text-reader paged-vs-scroll flow (true = scroll). */
   scrollMode?: boolean;
   /** Comics-reader page layout. */
   spread?: 'single' | 'spread' | 'webtoon';
   /** Comics-reader page-turn direction. */
   direction?: 'ltr' | 'rtl';
+  /** Tablet comics pages per screen: Auto follows the window, or force one / two. */
+  pages?: 'auto' | 'single' | 'double';
+  /**
+   * Page fit: the whole page (height, the default) or fill the width and
+   * scroll. Comics bundle: the paged comics reader; text bundle: the PDF reader.
+   */
+  fit?: 'height' | 'width';
+  /** Comics: two-page spreads start with the cover on its own (default on). */
+  coverAlone?: boolean;
+  /** Tablet text reader: two columns when the window is wide (default on). */
+  twoColumns?: boolean;
   /** Audio playback rate, 0.75..2. */
   rate?: number;
+  /** Text-reader line height, 1.3..2.2. */
+  lineHeight?: number;
+  /** Audio skip-back seconds (10, 15 or 30). */
+  skipBack?: number;
+  /** Audio skip-forward seconds (15, 30 or 60). */
+  skipForward?: number;
+  /** Audio chapter list keeps the current chapter in view. */
+  followChapter?: boolean;
+  /** The first-run reading hints (coach marks) were dismissed. */
+  coachSeen?: boolean;
 }
+
+export const SKIP_BACK_CHOICES = [10, 15, 30] as const;
+export const SKIP_FORWARD_CHOICES = [15, 30, 60] as const;
+export const LINE_HEIGHT_MIN = 1.3;
+export const LINE_HEIGHT_MAX = 2.2;
 
 const SPREADS: readonly string[] = ['single', 'spread', 'webtoon'];
 const DIRECTIONS: readonly string[] = ['ltr', 'rtl'];
+const PAGES: readonly string[] = ['auto', 'single', 'double'];
+const FITS: readonly string[] = ['height', 'width'];
 
 const keyFor = (kind: ReaderSettingsKind) => `bookkeeprr-reader-settings:${kind}`;
 
@@ -66,14 +97,44 @@ function sanitize(raw: unknown): ReaderSettings {
   const fontScale = clamp(p.fontScale, 0.8, 1.6);
   if (fontScale !== undefined) out.fontScale = fontScale;
   if (typeof p.scrollMode === 'boolean') out.scrollMode = p.scrollMode;
+  if (
+    typeof p.textFont === 'string' &&
+    (READER_TEXT_FONTS as readonly string[]).includes(p.textFont)
+  ) {
+    out.textFont = p.textFont as ReaderTextFont;
+  }
   if (typeof p.spread === 'string' && SPREADS.includes(p.spread)) {
     out.spread = p.spread as NonNullable<ReaderSettings['spread']>;
   }
   if (typeof p.direction === 'string' && DIRECTIONS.includes(p.direction)) {
     out.direction = p.direction as NonNullable<ReaderSettings['direction']>;
   }
+  if (typeof p.pages === 'string' && PAGES.includes(p.pages)) {
+    out.pages = p.pages as NonNullable<ReaderSettings['pages']>;
+  }
+  if (typeof p.fit === 'string' && FITS.includes(p.fit)) {
+    out.fit = p.fit as NonNullable<ReaderSettings['fit']>;
+  }
+  if (typeof p.coverAlone === 'boolean') out.coverAlone = p.coverAlone;
+  if (typeof p.twoColumns === 'boolean') out.twoColumns = p.twoColumns;
   const rate = clamp(p.rate, 0.75, 2);
   if (rate !== undefined) out.rate = rate;
+  const lineHeight = clamp(p.lineHeight, LINE_HEIGHT_MIN, LINE_HEIGHT_MAX);
+  if (lineHeight !== undefined) out.lineHeight = lineHeight;
+  if (
+    typeof p.skipBack === 'number' &&
+    (SKIP_BACK_CHOICES as readonly number[]).includes(p.skipBack)
+  ) {
+    out.skipBack = p.skipBack;
+  }
+  if (
+    typeof p.skipForward === 'number' &&
+    (SKIP_FORWARD_CHOICES as readonly number[]).includes(p.skipForward)
+  ) {
+    out.skipForward = p.skipForward;
+  }
+  if (typeof p.followChapter === 'boolean') out.followChapter = p.followChapter;
+  if (typeof p.coachSeen === 'boolean') out.coachSeen = p.coachSeen;
   return out;
 }
 

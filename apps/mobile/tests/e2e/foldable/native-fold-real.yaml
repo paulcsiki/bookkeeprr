@@ -1,0 +1,31 @@
+appId: com.bookkeeprr.app
+# The native fold-state module (Jetpack WindowManager) on the Pixel Fold AVD:
+# the folding feature the OS reports reaches the app and follows posture changes.
+# Reads the module's own log line through the harness (fold-ctl.py /native,
+# which polls up to 10 s) after each change. Only the wiring is asserted (the
+# module delivered a callback: 'feature state=...' or 'feature none'), because the
+# emulator's reported state is not deterministic (seen: FLAT, HALF_OPENED, none
+# for the same posture). Emulator quirks: before the first
+# posture change no feature is reported; the AOSP image's CLOSED device state
+# shows up as a HALF_OPENED feature (the hinge stays in window coordinates) and
+# its OPENED state as FLAT. Layout stays gated by the window size class.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../tablet/subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- assertVisible: { id: 'tablet-shell' }
+- runFlow: { file: subflows/fold.yaml }
+- runScript: { file: scripts/native.js, env: { EXPECT: 'feature' } }
+- assertVisible: { id: 'tab-bar' }
+- runFlow: { file: subflows/unfold.yaml }
+- runScript: { file: scripts/native.js, env: { EXPECT: 'feature' } }
+- assertVisible: { id: 'tablet-shell' }
+# Half-open (hinge angle 100): the inner screen stays the tablet shell.
+- runFlow: { file: subflows/half.yaml }
+- assertVisible: { id: 'tablet-shell' }
+- takeScreenshot: native-half-opened

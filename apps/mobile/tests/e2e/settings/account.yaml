@@ -1,0 +1,61 @@
+# Settings -> Account (profile card): details, the floating save bar, password,
+# two-factor and the delete card against the mocked server. The seeded admin is
+# the only admin, so deleting is blocked (the card says why); nothing here is
+# destructive.
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- launchApp: { clearState: true }
+- runFlow: { file: ../onboarding/connected.yaml }
+- tapOn: { id: 'btn-go-library' }
+- tapOn: { id: 'tab-settings' }
+- tapOn: { id: 'settings-profile-card' }
+- assertVisible: { id: 'screen-mob-account' }
+- assertVisible: { id: 'account-details' }
+- assertVisible: { id: 'account-email-readonly' }
+- takeScreenshot: account-01-details
+
+# Editing the display name raises the floating save bar; Discard clears it.
+- tapOn: { id: 'account-display-name' }
+- inputText: 'Paulie'
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+# iOS: Maestro cannot hide the keyboard here; Return puts it away.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+- assertVisible: { id: 'save-bar' }
+- takeScreenshot: account-02-unsaved
+- tapOn: { id: 'save-bar-discard' }
+- assertNotVisible: { id: 'save-bar' }
+
+# Password: the button stays disabled until the form is valid.
+- scrollUntilVisible:
+    element: { id: 'account-password' }
+    centerElement: true
+- assertVisible: { id: 'btn-change-password' }
+- takeScreenshot: account-03-password
+
+# Two-factor opens its own page.
+- scrollUntilVisible:
+    element: { id: 'row-mob-totp' }
+    centerElement: true
+- tapOn: { id: 'row-mob-totp' }
+- assertVisible: { id: 'screen-mob-totp' }
+- assertVisible: { id: 'btn-setup-totp' }
+- takeScreenshot: account-04-two-factor
+- tapOn: { id: 'back-button' }
+
+# Delete is blocked for the only admin.
+- scrollUntilVisible:
+    element: { id: 'account-delete-blocked' }
+    centerElement: true
+- assertNotVisible: { id: 'btn-delete-account' }
+- takeScreenshot: account-05-delete-blocked

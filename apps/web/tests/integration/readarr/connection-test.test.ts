@@ -18,10 +18,12 @@ import { GET as rfGET } from '@/app/api/readarr/v1/rootfolder/route';
 import { GET as cmdGET, POST as cmdPOST } from '@/app/api/readarr/v1/command/route';
 import { GET as queueGET } from '@/app/api/readarr/v1/queue/route';
 import { GET as healthGET } from '@/app/api/readarr/v1/health/route';
+import { SYSTEM_HEADERS, setReadarrSystemKey } from './system-key';
 
 let h: SeedHandle;
 beforeEach(async () => {
   h = await seedDb({ skipDefaultSeries: true });
+  await setReadarrSystemKey();
 });
 afterEach(() => h.cleanup());
 
@@ -79,7 +81,10 @@ describe('Readarr v1 — connection-test endpoints', () => {
 
   it('POST /command with no body returns 201', async () => {
     const r = await cmdPOST(
-      new Request('http://x', { method: 'POST', headers: { 'content-type': 'application/json' } }),
+      new Request('http://x', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...SYSTEM_HEADERS },
+      }),
     );
     expect(r.status).toBe(201);
     await expectShape(ReadarrCommandRecord, r, 'POST /api/readarr/v1/command 201');

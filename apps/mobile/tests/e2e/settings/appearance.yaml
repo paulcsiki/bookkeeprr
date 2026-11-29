@@ -1,0 +1,28 @@
+# Settings -> Appearance: mode cards and the labelled accent swatches. Shiro is
+# dark only and Sumi light only, so picking Light enables Sumi.
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- launchApp: { clearState: true }
+- runFlow: { file: ../onboarding/connected.yaml }
+- tapOn: { id: 'btn-go-library' }
+- tapOn: { id: 'tab-settings' }
+- scrollUntilVisible:
+    element: { id: 'row-appearance' }
+    centerElement: true
+- tapOn: { id: 'row-appearance' }
+- assertVisible: { id: 'screen-appearance' }
+- assertVisible: { id: 'mode-system' }
+- takeScreenshot: appearance-01-dark
+- tapOn: { id: 'swatch-sakura' }
+- takeScreenshot: appearance-02-sakura
+- tapOn: { id: 'mode-light' }
+- assertVisible: { text: 'Shiro only works in dark mode.' }
+- takeScreenshot: appearance-03-light
+- tapOn: { id: 'mode-system' }
+- takeScreenshot: appearance-04-system
+# Put the phone back to the default look for the flows that follow.
+- tapOn: { id: 'mode-dark' }
+- tapOn: { id: 'swatch-tsundoku' }

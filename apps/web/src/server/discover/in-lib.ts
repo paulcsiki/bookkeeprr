@@ -1,6 +1,6 @@
 import { getDb } from '@/server/db/client';
 import { series } from '@/server/db/schema';
-import { sql } from 'drizzle-orm';
+import { or, sql } from 'drizzle-orm';
 import type { ContentType } from '@/server/content-type';
 
 // NOTE: This membership lookup is approximate — we join by normalized title +
@@ -10,13 +10,14 @@ import type { ContentType } from '@/server/content-type';
 // ownership index keyed on sourceId to reduce false positives.
 
 /**
- * Returns a Set of "<contentType>::<normalizedTitle>" keys that are present
- * in the user's library (the `series` table).
+ * Returns a Map of "<contentType>::<normalizedTitle>" keys present in the
+ * user's library (the `series` table) to the owning series id. When several
+ * series share a key the lowest id wins.
  */
 export async function findInLib(
   items: Array<{ title: string; contentType: ContentType }>,
-): Promise<Set<string>> {
-  if (items.length === 0) return new Set();
+): Promise<Map<string, number>> {
+  if (items.length === 0) return new Map();
 
   const normalized = items.map((it) => ({
     key: `${it.contentType}::${it.title.toLowerCase().trim()}`,
@@ -25,9 +26,14 @@ export async function findInLib(
   }));
 
   const norms = [...new Set(normalized.map((n) => n.norm))];
+  const inList = sql.join(
+    norms.map((n) => sql`${n}`),
+    sql`, `,
+  );
 
   const rows = await getDb()
     .select({
+      id: series.id,
       contentType: series.contentType,
       titleEnglish: series.titleEnglish,
       titleRomaji: series.titleRomaji,
@@ -35,17 +41,30 @@ export async function findInLib(
     })
     .from(series)
     .where(
-      sql`lower(coalesce(${series.titleEnglish}, ${series.titleRomaji}, ${series.titleNative}, '')) in (${sql.join(norms.map((n) => sql`${n}`), sql`, `)})`,
+      // Prefilter on ALL three title columns (not just the first non-null one),
+      // so a series stored with an English title still matches a result that
+      // carries its romaji or native title.
+      or(
+        ...[series.titleEnglish, series.titleRomaji, series.titleNative].map(
+          (col) => sql`lower(trim(${col})) in (${inList})`,
+        ),
+      ),
     );
 
-  // Build a set of "<contentType>::<normalizedTitle>" from library rows.
-  const owned = new Set<string>();
-  for (const r of rows) {
+  // Build "<contentType>::<normalizedTitle>" -> lowest owning series id.
+  const owned = new Map<string, number>();
+  for (const r of [...rows].sort((a, b) => a.id - b.id)) {
     const titles = [r.titleEnglish, r.titleRomaji, r.titleNative].filter(Boolean) as string[];
     for (const t of titles) {
-      owned.add(`${r.contentType}::${t.toLowerCase().trim()}`);
+      const key = `${r.contentType}::${t.toLowerCase().trim()}`;
+      if (!owned.has(key)) owned.set(key, r.id);
     }
   }
 
-  return new Set(normalized.filter((n) => owned.has(n.key)).map((n) => n.key));
+  const out = new Map<string, number>();
+  for (const n of normalized) {
+    const id = owned.get(n.key);
+    if (id !== undefined) out.set(n.key, id);
+  }
+  return out;
 }

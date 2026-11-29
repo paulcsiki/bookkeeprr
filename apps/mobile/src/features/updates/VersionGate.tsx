@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, View, Text } from 'react-native';
+import { ActivityIndicator, Linking, Platform, View, Text } from 'react-native';
 import { AlertTriangle } from 'lucide-react-native';
 import { AppConfig } from '@/lib/appConfig';
 import { fetchVersion } from '@/api/anon-client';
@@ -8,6 +8,8 @@ import { useTokens } from '@/theme/ThemeProvider';
 import { fonts, text } from '@/theme/typography';
 import { withAlpha } from '@/theme/color';
 import { Button } from '@/components/Button';
+import { storeUrlFor } from '@/api/hooks/useUpdateAvailable';
+import type { VersionResponse } from '@/api/schemas/version';
 
 function compare(a: string, b: string): number {
   const pa = a.split('.').map((x) => parseInt(x, 10));
@@ -19,35 +21,60 @@ function compare(a: string, b: string): number {
   return 0;
 }
 
+/** Where this platform's app updates come from, for the copy. */
+const STORE_NAME = Platform.OS === 'ios' ? 'the App Store' : 'Google Play';
+
+function blockFor(serverUrl: string, v: VersionResponse) {
+  return { serverUrl, minSupported: v.min_supported, storeUrl: storeUrlFor(v) };
+}
+
 export function VersionGate({ children }: { children: ReactNode }) {
   const { state, signOut } = useAuth();
   const t = useTokens();
-  const [blocked, setBlocked] = useState(false);
+  // The block belongs to the server that set it: signing out ("Switch server")
+  // or moving to another server lifts it, so onboarding can render.
+  const [block, setBlock] = useState<{
+    serverUrl: string;
+    minSupported: string;
+    storeUrl: string;
+  } | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkResult, setCheckResult] = useState<'compatible' | 'still_blocked' | null>(null);
   const mine = AppConfig.version;
+  const serverUrl = state.status === 'authenticated' ? state.creds.serverUrl : null;
+  const blocked = block !== null && serverUrl !== null && block.serverUrl === serverUrl;
 
   useEffect(() => {
-    if (state.status !== 'authenticated') return;
-    fetchVersion(state.creds.serverUrl)
+    setCheckResult(null);
+    if (serverUrl === null) {
+      setBlock(null);
+      return;
+    }
+    let live = true;
+    fetchVersion(serverUrl)
       .then((v) => {
-        if (compare(mine, v.min_supported) < 0) setBlocked(true);
+        if (!live) return;
+        setBlock(compare(mine, v.min_supported) < 0 ? blockFor(serverUrl, v) : null);
       })
       .catch(() => {
         /* network failure does not block — user can still try */
       });
-  }, [state, mine]);
+    return () => {
+      live = false;
+    };
+  }, [serverUrl, mine]);
 
   async function onCheckAgain() {
-    if (state.status !== 'authenticated') return;
+    if (serverUrl === null) return;
     setChecking(true);
     setCheckResult(null);
     try {
-      const v = await fetchVersion(state.creds.serverUrl);
+      const v = await fetchVersion(serverUrl);
       if (compare(mine, v.min_supported) >= 0) {
-        setBlocked(false);
+        setBlock(null);
         setCheckResult('compatible');
       } else {
+        setBlock(blockFor(serverUrl, v));
         setCheckResult('still_blocked');
       }
     } catch {
@@ -83,12 +110,25 @@ export function VersionGate({ children }: { children: ReactNode }) {
         >
           <AlertTriangle size={26} color={t.warn} strokeWidth={2} />
         </View>
-        <Text style={{ fontFamily: fonts.mono.regular, fontSize: 10, letterSpacing: 1.5, textTransform: 'uppercase', color: t.textMuted }}>
-          Server too old
+        <Text
+          style={{
+            fontFamily: fonts.mono.regular,
+            fontSize: 10,
+            letterSpacing: 1.5,
+            textTransform: 'uppercase',
+            color: t.textMuted,
+          }}
+        >
+          App too old
         </Text>
         <Text style={[text.displayMd, { color: t.text }]}>Update required</Text>
-        <Text style={[text.bodySm, { color: t.textMuted, textAlign: 'center', maxWidth: 320, lineHeight: 19 }]}>
-          This server requires a newer version of the bookkeeprr mobile app. Update from the GitHub Releases page.
+        <Text
+          style={[
+            text.bodySm,
+            { color: t.textMuted, textAlign: 'center', maxWidth: 320, lineHeight: 19 },
+          ]}
+        >
+          {`This server requires a newer version of the bookkeeprr app. Update the app from ${STORE_NAME}, then check again.`}
         </Text>
 
         <View
@@ -102,13 +142,40 @@ export function VersionGate({ children }: { children: ReactNode }) {
             backgroundColor: t.surface,
           }}
         >
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: t.border }}>
-            <Text style={{ fontFamily: fonts.sans.regular, fontSize: 12, color: t.textMuted }}>This app</Text>
-            <Text style={{ fontFamily: fonts.mono.regular, fontSize: 12, color: t.text }}>{mine}</Text>
+          <View
+            style={{
+              flexDirection: 'row',
+              justifyContent: 'space-between',
+              paddingHorizontal: 14,
+              paddingVertical: 10,
+              borderBottomWidth: 1,
+              borderBottomColor: t.border,
+            }}
+          >
+            <Text style={{ fontFamily: fonts.sans.regular, fontSize: 12, color: t.textMuted }}>
+              This app
+            </Text>
+            <Text style={{ fontFamily: fonts.mono.regular, fontSize: 12, color: t.text }}>
+              {mine}
+            </Text>
           </View>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 10 }}>
-            <Text style={{ fontFamily: fonts.sans.regular, fontSize: 12, color: t.textMuted }}>Server requires ≥</Text>
-            <Text style={{ fontFamily: fonts.mono.regular, fontSize: 12, color: t.warn }}>(too new)</Text>
+          <View
+            style={{
+              flexDirection: 'row',
+              justifyContent: 'space-between',
+              paddingHorizontal: 14,
+              paddingVertical: 10,
+            }}
+          >
+            <Text style={{ fontFamily: fonts.sans.regular, fontSize: 12, color: t.textMuted }}>
+              Server requires ≥
+            </Text>
+            <Text
+              testID="version-gate-min-supported"
+              style={{ fontFamily: fonts.mono.regular, fontSize: 12, color: t.warn }}
+            >
+              {block?.minSupported ?? ''}
+            </Text>
           </View>
         </View>
 
@@ -119,6 +186,13 @@ export function VersionGate({ children }: { children: ReactNode }) {
         ) : null}
 
         <View style={{ width: '100%', maxWidth: 360, gap: 10, marginTop: 4 }}>
+          <Button
+            testID="btn-version-open-store"
+            label={`Open ${STORE_NAME}`}
+            onPress={() => {
+              if (block) Linking.openURL(block.storeUrl).catch(() => undefined);
+            }}
+          />
           <Button
             testID="btn-version-check-again"
             label={checking ? 'Checking…' : 'Check again'}

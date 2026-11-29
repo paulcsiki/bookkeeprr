@@ -1,12 +1,11 @@
 // UTC date helpers for the release calendar. Mirrors the web app's
 // apps/web/src/app/(app)/calendar/lib.ts so both clients bucket releases onto
 // the same grid cells regardless of device timezone (release dates are
-// calendar dates, not instants).
+// calendar dates, not instants). "Today" is the device's LOCAL date on both
+// (here `todayUtc`, on web `localToday`), expressed as a UTC-midnight Date.
 
+import { releaseUnitLabel, toContentTypeKey } from '@bookkeeprr/logic';
 import type { CalendarEntry } from '@/api/schemas';
-import type { ContentType } from '@/api/schemas';
-
-export const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
 export function ymd(d: Date): string {
   const y = d.getUTCFullYear();
@@ -19,9 +18,14 @@ export function parseYmd(s: string): Date {
   return new Date(`${s}T00:00:00.000Z`);
 }
 
+/**
+ * Today's LOCAL calendar date, expressed as a UTC-midnight Date so it lines up
+ * with the UTC-keyed grid. Reading the UTC date instead would put a New York
+ * evening on tomorrow and a Tokyo morning on yesterday.
+ */
 export function todayUtc(): Date {
   const now = new Date();
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
 }
 
 export function addDaysUtc(d: Date, n: number): Date {
@@ -71,34 +75,17 @@ export function monthGridRange(month: string): { from: string; to: string } {
   return { from: ymd(first), to: ymd(addDaysUtc(last, 1)) };
 }
 
-export type DayBucket = {
-  date: string;
-  entries: CalendarEntry[];
-  byType: Map<ContentType, number>;
-};
-
-export function bucketByDay(entries: CalendarEntry[]): Map<string, DayBucket> {
-  const map = new Map<string, DayBucket>();
-  for (const e of entries) {
-    let bucket = map.get(e.date);
-    if (!bucket) {
-      bucket = { date: e.date, entries: [], byType: new Map() };
-      map.set(e.date, bucket);
-    }
-    bucket.entries.push(e);
-    bucket.byType.set(e.contentType, (bucket.byType.get(e.contentType) ?? 0) + 1);
-  }
-  return map;
-}
-
-export function formatMonthHeading(monthStart: Date): string {
-  const month = monthStart.toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' });
-  return `${month} ${monthStart.getUTCFullYear()}`;
-}
-
-export function formatDayHeading(date: Date): string {
-  const weekday = date.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
-  const month = date.toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' });
-  const day = date.getUTCDate();
-  return `${weekday}, ${month} ${day}`;
+/**
+ * The release unit label to show next to the series title ("Vol. 3", "#51"),
+ * or null when it would just repeat the title (audiobooks without a volume
+ * title fall back to the series title).
+ */
+export function unitLabelBesideTitle(e: CalendarEntry): string | null {
+  const label = releaseUnitLabel({
+    contentType: toContentTypeKey(e.contentType),
+    volumeNumber: e.volumeNumber,
+    volumeTitle: e.volumeTitle,
+    seriesTitle: e.seriesTitle,
+  });
+  return label === e.seriesTitle ? null : label;
 }

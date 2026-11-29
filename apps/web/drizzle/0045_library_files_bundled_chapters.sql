@@ -1,0 +1,1 @@
+ALTER TABLE `library_files` ADD `bundled_chapter_ids_json` text;

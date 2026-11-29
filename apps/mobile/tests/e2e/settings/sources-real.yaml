@@ -1,0 +1,225 @@
+appId: com.bookkeeprr.app
+# Harness real-server flow: the admin Sources pages on a live server. The
+# harness has no torrent client, so Download clients asserts the validation and
+# blocked states and that the save payload reaches PUT /api/settings/torrent-
+# client (the save fails or succeeds with the server's answer, never silently).
+# Also Metadata sources (a key saved) and Indexers (one added, then listed).
+# Sign-in is ../onboarding/connected-real-server.yaml.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil:
+    visible: { id: 'screen-settings' }
+    timeout: 10000
+
+# ---- Download clients
+- scrollUntilVisible:
+    element: { id: 'row-qbittorrent' }
+    centerElement: true
+- tapOn: { id: 'row-qbittorrent' }
+- extendedWaitUntil:
+    visible: { id: 'tc-card' }
+    timeout: 15000
+- takeScreenshot: sources-01-clients
+- tapOn: { id: 'tc-kind-qbittorrent' }
+- assertVisible: { id: 'qbt-host' }
+# Port first: its number pad has no Return key, the host field's keyboard does.
+- tapOn: { id: 'qbt-port' }
+- inputText: '8080'
+- tapOn: { id: 'qbt-host' }
+- inputText: 'qbt.invalid'
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+# iOS: Maestro cannot hide the keyboard here; Return puts it away.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+- assertVisible: { id: 'save-bar' }
+- takeScreenshot: sources-02-clients-qbt
+- scrollUntilVisible:
+    element: { id: 'tc-test' }
+    centerElement: true
+- tapOn: { id: 'tc-test' }
+- waitForAnimationToEnd: { timeout: 8000 }
+- takeScreenshot: sources-03-clients-test
+- scrollUntilVisible:
+    element: { id: 'tc-kind-rtorrent' }
+    direction: UP
+    centerElement: true
+- tapOn: { id: 'tc-kind-rtorrent' }
+- assertVisible: { id: 'rt-url' }
+- takeScreenshot: sources-04-clients-rtorrent
+- tapOn: { id: 'tc-kind-qbittorrent' }
+- scrollUntilVisible:
+    element: { id: 'tc-maps' }
+    centerElement: true
+- takeScreenshot: sources-05-clients-maps
+- tapOn: { id: 'tc-map-add' }
+- extendedWaitUntil:
+    visible: { id: 'tc-map-local' }
+    timeout: 10000
+- tapOn: { id: 'tc-map-remote' }
+- inputText: '/downloads'
+- tapOn: { id: 'tc-map-local' }
+- inputText: '/media/downloads'
+- takeScreenshot: sources-06-clients-map-sheet
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      # iOS 27 reports a stale frame for a keyboard-lifted sheet for some seconds
+      # (an id tap lands on the keyboard); with the keyboard put away the Done
+      # tap lands. Probed on 27.2: Return works, hideKeyboard does not.
+      - pressKey: Enter
+      - waitForAnimationToEnd: { timeout: 3000 }
+- tapOn: { id: 'sheet-done' }
+- scrollUntilVisible:
+    element: { id: 'tc-probe-run' }
+    centerElement: true
+- takeScreenshot: sources-07-clients-probe
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'save-bar-save' }
+- waitForAnimationToEnd: { timeout: 8000 }
+- takeScreenshot: sources-08-clients-saved
+- tapOn: { id: 'back-button' }
+
+# ---- Metadata sources
+- scrollUntilVisible:
+    element: { id: 'row-metadata' }
+    centerElement: true
+- tapOn: { id: 'row-metadata' }
+- extendedWaitUntil:
+    visible: { id: 'meta-list' }
+    timeout: 15000
+- takeScreenshot: sources-09-metadata
+- tapOn: { id: 'meta-row-comicvine' }
+- extendedWaitUntil:
+    visible: { id: 'meta-panel-comicvine' }
+    timeout: 10000
+# A retry finds the key the last attempt stored: Replace opens the field.
+- runFlow:
+    when:
+      visible: { id: 'meta-key-comicvine-replace' }
+    commands:
+      - tapOn: { id: 'meta-key-comicvine-replace' }
+- scrollUntilVisible:
+    element: { id: 'meta-key-comicvine-input' }
+    centerElement: true
+- tapOn: { id: 'meta-key-comicvine-input' }
+- inputText: 'harness-key-123'
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+# iOS: Maestro cannot hide the keyboard here; Return puts it away.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+- assertVisible: { id: 'save-bar' }
+- takeScreenshot: sources-10-metadata-key
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'save-bar-save' }
+- extendedWaitUntil:
+    notVisible: { id: 'save-bar' }
+    timeout: 15000
+- takeScreenshot: sources-11-metadata-saved
+- scrollUntilVisible:
+    element: { id: 'meta-trending' }
+    centerElement: true
+- takeScreenshot: sources-12-metadata-trending
+- tapOn: { id: 'back-button' }
+
+# ---- Indexers
+- scrollUntilVisible:
+    element: { id: 'row-indexers' }
+    direction: UP
+    centerElement: true
+- tapOn: { id: 'row-indexers' }
+# The API-key field is a self-masking plain input, so leaving Metadata sources
+# must not raise iOS's Save Password sheet. That sheet is invisible to Maestro
+# but hides the screen under it: Indexers being visible is the assertion.
+- extendedWaitUntil:
+    visible: { id: 'screen-indexers' }
+    timeout: 8000
+- takeScreenshot: sources-13-indexers-empty
+- tapOn: { id: 'indexer-add' }
+- extendedWaitUntil:
+    visible: { id: 'screen-edit-indexer' }
+    timeout: 10000
+- tapOn: { id: 'ei-name' }
+- inputText: 'Harness Torznab'
+- tapOn: { id: 'ei-baseurl' }
+- inputText: 'http://indexer.invalid/api'
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+# iOS: Maestro cannot hide the keyboard here; Return puts it away.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+# Torznab needs an API key, and a content type to be searched at all.
+- scrollUntilVisible:
+    element: { id: 'ei-apikey-input' }
+    centerElement: true
+- tapOn: { id: 'ei-apikey-input' }
+- inputText: 'harness-indexer-key'
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+# iOS: Maestro cannot hide the keyboard here; Return puts it away.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+- scrollUntilVisible:
+    element: { id: 'ei-ct-manga' }
+    centerElement: true
+- tapOn: { id: 'ei-ct-manga' }
+- takeScreenshot: sources-14-indexer-edit
+- scrollUntilVisible:
+    element: { id: 'ei-save' }
+    centerElement: true
+- tapOn: { id: 'ei-save' }
+# iOS offers to save the API key as a password in a system sheet.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible: 'Not Now'
+          timeout: 5000
+          optional: true
+      - tapOn:
+          text: 'Not Now'
+          optional: true
+# Back on Indexers: the new one is listed below the Prowlarr card.
+- extendedWaitUntil:
+    visible: { id: 'screen-indexers' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: '.*Harness Torznab.*'
+    centerElement: true
+- assertVisible: { id: 'indexers-list' }
+- takeScreenshot: sources-15-indexers-list

@@ -1,34 +1,33 @@
 import type { ComponentType } from 'react';
 import type { LucideIcon } from 'lucide-react-native';
 import type { SettingsStackParamList } from '@/navigation/types';
+import type { ListRowTint } from '@/components/kit';
 import { CLOUD_FEATURES_ENABLED } from '@/lib/features';
 import {
-  RefreshCw,
-  Tag,
-  Sparkles,
-  SlidersHorizontal,
-  Trash2,
-  Search,
-  Globe,
-  Download,
-  Database,
-  Library,
-  BookMarked,
-  Newspaper,
-  ShieldCheck,
-  FolderSearch,
-  HardDrive,
-  RefreshCcw,
-  Compass,
+  AppWindow,
   Bell,
-  Users,
-  Lock,
-  KeyRound,
-  ScrollText,
-  FileText,
+  Bot,
   Cloud,
-  Monitor,
+  Database,
+  Download,
+  FolderInput,
+  FolderTree,
+  Globe,
+  HardDrive,
+  History,
   Info,
+  KeyRound,
+  Link2,
+  ListChecks,
+  Palette,
+  RefreshCw,
+  ScrollText,
+  Server,
+  Shield,
+  Smartphone,
+  Sparkles,
+  Users,
+  Wand2,
 } from 'lucide-react-native';
 import Appearance from '@/screens/settings/Appearance';
 import UpdatesScreen from '@/screens/settings/Updates';
@@ -46,18 +45,17 @@ import LogsScreen from '@/screens/settings/Logs';
 import CloudScreen from '@/screens/settings/Cloud';
 import VersionHistoryScreen from '@/screens/settings/VersionHistory';
 import { PushNotifications } from '@/screens/settings/PushNotifications';
-import ComicVineScreen from '@/screens/settings/ComicVine';
-import GoogleBooksScreen from '@/screens/settings/GoogleBooks';
-import MyAnimeListScreen from '@/screens/settings/MyAnimeList';
-import NewYorkTimesScreen from '@/screens/settings/NewYorkTimes';
-import SearchProvidersScreen from '@/screens/settings/SearchProviders';
 import QBittorrentScreen from '@/screens/settings/QBittorrent';
-import FlareSolverrScreen from '@/screens/settings/FlareSolverr';
 import IndexersScreen from '@/screens/settings/Indexers';
+import MetadataSourcesScreen from '@/screens/settings/MetadataSources';
+import SuwayomiLinksScreen from '@/screens/settings/SuwayomiLinks';
 import LibraryScanScreen from '@/screens/settings/LibraryScan';
-import DiscoverScreen from '@/screens/settings/Discover';
 import StorageScreen from '@/screens/settings/Storage';
 import LibrarySyncScreen from '@/screens/settings/LibrarySync';
+import MobSessionsScreen from '@/screens/settings/MobSessions';
+import MyApiKeysScreen from '@/screens/settings/MyApiKeys';
+import AgentsScreen from '@/screens/settings/Agents';
+import MyNotificationsScreen from '@/screens/settings/MyNotifications';
 
 type IconCmp = LucideIcon;
 
@@ -68,82 +66,158 @@ export interface SettingsNavItem {
   Component: ComponentType;
   status: 'native' | 'soon';
   adminOnly?: boolean;
+  /** Second line under the label on the hub. */
+  sub?: string;
   /** Stack route for phone navigation; native items only. */
   route?: keyof SettingsStackParamList;
   /** Whether the screen is fully usable with no server reachable.
-   *  Omitted ⇒ treated as 'server' (the fail-safe default for admin config). */
+   *  Omitted => treated as 'server' (the fail-safe default for admin config). */
   offline?: 'local' | 'server';
   /** Gated off behind CLOUD_FEATURES_ENABLED until the cloud service ships. */
   hidden?: boolean;
+  /** Listed only on tablet layouts (the phone reaches it from another page). */
+  tabletOnly?: boolean;
 }
 export interface SettingsNavGroup {
   label: string;
+  /** Solid tint of the group's row icon tiles. */
+  tint: ListRowTint;
   items: SettingsNavItem[];
 }
 
+/** Hub groups in display order (the mock's You / On this phone / ... sections). */
 export const SETTINGS_NAV: SettingsNavGroup[] = [
   {
-    label: 'General',
+    label: 'You',
+    tint: 'primary',
     items: [
       {
-        key: 'updates',
-        label: 'Updates',
-        Icon: RefreshCw,
+        key: 'devices',
+        label: 'Devices',
+        sub: "Where you're signed in",
+        Icon: Smartphone,
         status: 'native',
-        adminOnly: true,
-        Component: UpdatesScreen,
-        route: 'Updates',
+        Component: MobSessionsScreen,
+        route: 'MobSessions',
       },
       {
-        key: 'naming',
-        label: 'Naming',
-        Icon: Tag,
+        key: 'my-api-keys',
+        label: 'API keys',
+        sub: 'Personal keys for scripts',
+        Icon: KeyRound,
         status: 'native',
-        adminOnly: true,
-        Component: NamingScreen,
-        route: 'Naming',
+        Component: MyApiKeysScreen,
+        route: 'MyApiKeys',
       },
       {
-        key: 'auto-grab',
-        label: 'Auto-Grab',
-        Icon: Sparkles,
+        key: 'agents',
+        label: 'AI agents',
+        sub: 'Assistants that act as you',
+        Icon: Bot,
         status: 'native',
-        adminOnly: true,
-        Component: AutoGrabScreen,
-        route: 'AutoGrab',
+        Component: AgentsScreen,
+        route: 'Agents',
       },
       {
-        key: 'matcher',
-        label: 'Matcher',
-        Icon: SlidersHorizontal,
+        key: 'my-notifications',
+        label: 'Notifications',
+        sub: 'Email about your library',
+        Icon: Bell,
         status: 'native',
-        adminOnly: true,
-        Component: MatcherScreen,
-        route: 'Matcher',
+        Component: MyNotificationsScreen,
+        route: 'MyNotifications',
       },
       {
-        key: 'housekeeping',
-        label: 'Housekeeping',
-        Icon: Trash2,
+        key: 'appearance',
+        label: 'Appearance',
+        sub: 'Mode and accent colour',
+        Icon: Palette,
         status: 'native',
-        adminOnly: true,
-        Component: HousekeepingScreen,
-        route: 'Housekeeping',
+        Component: Appearance,
+        route: 'Appearance',
+        offline: 'local',
       },
     ],
   },
   {
-    label: 'Sources',
+    label: 'On this phone',
+    tint: 'info',
     items: [
       {
-        key: 'search-providers',
-        label: 'Search Providers',
-        Icon: Search,
+        key: 'downloads',
+        label: 'Downloads',
+        Icon: Download,
+        status: 'native',
+        Component: DownloadsScreen,
+        route: 'Downloads',
+        offline: 'local',
+      },
+      {
+        key: 'version',
+        label: 'About',
+        Icon: Info,
+        status: 'native',
+        Component: VersionHistoryScreen,
+        route: 'VersionHistory',
+        offline: 'local',
+      },
+      {
+        key: 'push',
+        label: 'Push notifications',
+        Icon: Bell,
+        status: 'native',
+        Component: PushNotifications,
+        route: 'PushNotifications',
+        hidden: true,
+      },
+    ],
+  },
+  {
+    label: 'Library',
+    tint: 'manga',
+    items: [
+      {
+        key: 'storage',
+        label: 'Storage',
+        Icon: HardDrive,
         status: 'native',
         adminOnly: true,
-        Component: SearchProvidersScreen,
-        route: 'SearchProviders',
+        Component: StorageScreen,
+        route: 'Storage',
       },
+      {
+        key: 'naming',
+        label: 'Naming',
+        Icon: FolderTree,
+        status: 'native',
+        // Members read it (the server's GET is open to them); editing is admin.
+        Component: NamingScreen,
+        route: 'Naming',
+      },
+      {
+        key: 'library-scan',
+        label: 'Import from disk',
+        Icon: FolderInput,
+        status: 'native',
+        adminOnly: true,
+        Component: LibraryScanScreen,
+        route: 'LibraryScan',
+      },
+      {
+        key: 'library-sync',
+        label: 'Library sync',
+        Icon: RefreshCw,
+        status: 'native',
+        adminOnly: true,
+        Component: LibrarySyncScreen,
+        route: 'LibrarySync',
+      },
+    ],
+  },
+  {
+    label: 'Downloads',
+    tint: 'audio',
+    items: [
       {
         key: 'indexers',
         label: 'Indexers',
@@ -155,102 +229,69 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
       },
       {
         key: 'qbittorrent',
-        label: 'Download Client',
-        Icon: Download,
+        label: 'Download clients',
+        sub: 'Torrent client and Suwayomi',
+        Icon: Server,
         status: 'native',
         adminOnly: true,
         Component: QBittorrentScreen,
         route: 'QBittorrent',
       },
       {
-        key: 'comicvine',
-        label: 'Metadata',
-        Icon: Database,
+        key: 'suwayomi-links',
+        label: 'Suwayomi links',
+        sub: 'Match series to a source title',
+        Icon: Link2,
         status: 'native',
         adminOnly: true,
-        Component: ComicVineScreen,
-        route: 'ComicVine',
+        Component: SuwayomiLinksScreen,
+        route: 'SuwayomiLinks',
+        tabletOnly: true,
       },
       {
-        key: 'googlebooks',
-        label: 'Google Books',
-        Icon: Library,
+        key: 'matcher',
+        label: 'Release matching',
+        Icon: Wand2,
         status: 'native',
         adminOnly: true,
-        Component: GoogleBooksScreen,
-        route: 'GoogleBooks',
+        Component: MatcherScreen,
+        route: 'Matcher',
       },
       {
-        key: 'mal',
-        label: 'MyAnimeList',
-        Icon: BookMarked,
+        key: 'auto-grab',
+        label: 'Automatic grabbing',
+        Icon: Sparkles,
         status: 'native',
         adminOnly: true,
-        Component: MyAnimeListScreen,
-        route: 'MyAnimeList',
-      },
-      {
-        key: 'nyt',
-        label: 'New York Times',
-        Icon: Newspaper,
-        status: 'native',
-        adminOnly: true,
-        Component: NewYorkTimesScreen,
-        route: 'NewYorkTimes',
-      },
-      {
-        key: 'flaresolverr',
-        label: 'FlareSolverr',
-        Icon: ShieldCheck,
-        status: 'native',
-        adminOnly: true,
-        Component: FlareSolverrScreen,
-        route: 'FlareSolverr',
+        Component: AutoGrabScreen,
+        route: 'AutoGrab',
       },
     ],
   },
   {
-    label: 'Library',
+    label: 'Metadata',
+    tint: 'novel',
     items: [
       {
-        key: 'library-scan',
-        label: 'Library Scan',
-        Icon: FolderSearch,
+        key: 'metadata',
+        label: 'Metadata sources',
+        sub: 'Titles, covers and keys',
+        Icon: Database,
         status: 'native',
         adminOnly: true,
-        Component: LibraryScanScreen,
-        route: 'LibraryScan',
+        Component: MetadataSourcesScreen,
+        route: 'MetadataSources',
       },
-      {
-        key: 'storage',
-        label: 'Storage',
-        Icon: HardDrive,
-        status: 'native',
-        adminOnly: true,
-        Component: StorageScreen,
-        route: 'Storage',
-      },
-      {
-        key: 'library-sync',
-        label: 'Library Sync',
-        Icon: RefreshCcw,
-        status: 'native',
-        adminOnly: true,
-        Component: LibrarySyncScreen,
-        route: 'LibrarySync',
-      },
-      {
-        key: 'discover',
-        label: 'Discover',
-        Icon: Compass,
-        status: 'native',
-        adminOnly: true,
-        Component: DiscoverScreen,
-        route: 'Discover',
-      },
+    ],
+  },
+  {
+    label: 'Alerts',
+    tint: 'warn',
+    items: [
       {
         key: 'notifications',
-        label: 'Notifications',
+        label: 'Server notifications',
+        sub: 'Discord and Apprise',
         Icon: Bell,
         status: 'native',
         adminOnly: true,
@@ -261,6 +302,7 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
   },
   {
     label: 'Access',
+    tint: 'ok',
     items: [
       {
         key: 'users',
@@ -273,8 +315,9 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
       },
       {
         key: 'auth',
-        label: 'Authentication',
-        Icon: Lock,
+        label: 'Sign-in',
+        sub: 'Password and single sign-on',
+        Icon: Shield,
         status: 'native',
         adminOnly: true,
         Component: AuthScreen,
@@ -282,8 +325,8 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
       },
       {
         key: 'api',
-        label: 'API Access',
-        Icon: KeyRound,
+        label: 'API access',
+        Icon: AppWindow,
         status: 'native',
         adminOnly: true,
         Component: ApiAccessScreen,
@@ -293,11 +336,30 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
   },
   {
     label: 'System',
+    tint: 'comic',
     items: [
       {
+        key: 'updates',
+        label: 'Updates',
+        Icon: Sparkles,
+        status: 'native',
+        adminOnly: true,
+        Component: UpdatesScreen,
+        route: 'Updates',
+      },
+      {
+        key: 'housekeeping',
+        label: 'Housekeeping',
+        Icon: ListChecks,
+        status: 'native',
+        adminOnly: true,
+        Component: HousekeepingScreen,
+        route: 'Housekeeping',
+      },
+      {
         key: 'audit',
-        label: 'Audit Log',
-        Icon: ScrollText,
+        label: 'Audit log',
+        Icon: History,
         status: 'native',
         adminOnly: true,
         Component: AuditScreen,
@@ -306,7 +368,7 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
       {
         key: 'logs',
         label: 'Logs',
-        Icon: FileText,
+        Icon: ScrollText,
         status: 'native',
         adminOnly: true,
         Component: LogsScreen,
@@ -324,59 +386,22 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
       },
     ],
   },
-  {
-    label: 'App',
-    items: [
-      {
-        key: 'appearance',
-        label: 'Appearance',
-        Icon: Monitor,
-        status: 'native',
-        Component: Appearance,
-        route: 'Appearance',
-        offline: 'local',
-      },
-      {
-        key: 'downloads',
-        label: 'Downloads',
-        Icon: Download,
-        status: 'native',
-        Component: DownloadsScreen,
-        route: 'Downloads',
-        offline: 'local',
-      },
-      {
-        key: 'push',
-        label: 'Push Notifications',
-        Icon: Bell,
-        status: 'native',
-        Component: PushNotifications,
-        route: 'PushNotifications',
-        hidden: true,
-      },
-      {
-        key: 'version',
-        label: 'Version History',
-        Icon: Info,
-        status: 'native',
-        Component: VersionHistoryScreen,
-        route: 'VersionHistory',
-        offline: 'local',
-      },
-    ],
-  },
 ];
 
-export function visibleGroups(isAdmin: boolean): SettingsNavGroup[] {
+/** `tablet` also lists the rows the phone reaches from another page. */
+export function visibleGroups(isAdmin: boolean, tablet = false): SettingsNavGroup[] {
   return SETTINGS_NAV.map((g) => ({
     ...g,
     items: g.items.filter(
-      (i) => (isAdmin || !i.adminOnly) && (CLOUD_FEATURES_ENABLED || !i.hidden),
+      (i) =>
+        (isAdmin || !i.adminOnly) &&
+        (CLOUD_FEATURES_ENABLED || !i.hidden) &&
+        (tablet || !i.tabletOnly),
     ),
   })).filter((g) => g.items.length > 0);
 }
 
-/** Connectivity class for a settings item; omitted field ⇒ 'server' (fail-safe). */
+/** Connectivity class for a settings item; omitted field => 'server' (fail-safe). */
 export function settingsItemOffline(item: SettingsNavItem): 'local' | 'server' {
   return item.offline ?? 'server';
 }

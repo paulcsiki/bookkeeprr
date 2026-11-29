@@ -1,0 +1,201 @@
+appId: com.bookkeeprr.app
+# Real-server Home flow: the redesigned dashboard against a LIVE server.
+#
+# Fresh seeded account (apps/web/scripts/e2e-seed-user.ts +
+# e2e-seed-readables.ts): no goals yet, so Home starts with "No goals set"
+# (and "Nothing in progress" when the flow runs on its own). The flow then sets goals through the goals
+# sheet (PUT /api/reader/goals), hides a widget through Customize home
+# (PUT /api/dashboard/prefs), reads the seeded comic to page 2 so it becomes
+# the Continue reading hero, resumes it from Home, and opens the account
+# sheet. Screenshots (home-*.png) land in the flow's artifacts for the design
+# check.
+#
+# Kit sheets: iOS closes with the round X (sheet-close); Android (M3) sheets
+# have no X, so the system back closes them.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+
+# --- Home on a fresh account ---
+- tapOn:
+    id: 'tab-home'
+    repeat: 2
+- extendedWaitUntil:
+    visible: { id: 'screen-home' }
+    timeout: 15000
+# Continue reading is empty on a fresh server, but the earlier real-server
+# flows of a suite run (readers, library tour) leave progress behind on the
+# shared seed, so accept either the empty card or the hero.
+- extendedWaitUntil:
+    visible: { id: 'home-continue-empty|home-continue-resume' }
+    timeout: 20000
+- assertVisible: { id: 'home-activity-button' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: home-01-new
+
+# --- Reading goals: set a weekly goal from the empty state ---
+- scrollUntilVisible:
+    element: { id: 'home-goals-set' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'home-goals-set' }
+- extendedWaitUntil:
+    visible: { id: 'goal-toggle-weekly' }
+    timeout: 10000
+- tapOn: { id: 'goal-toggle-weekly' }
+- extendedWaitUntil:
+    visible: { id: 'goal-weekly-pick-180' }
+    timeout: 5000
+- tapOn: { id: 'goal-weekly-pick-180' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: home-02-goals-sheet
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'sheet-done' }
+# The saved goals come back from the server: one ring per goal.
+- extendedWaitUntil:
+    visible: { id: 'home-goal-weekly' }
+    timeout: 15000
+- assertVisible: { id: 'home-goal-yearly' }
+
+# --- Customize home: hide Household activity ---
+# The last row of Home: it cannot scroll to the centre of the screen.
+- scrollUntilVisible:
+    element: { id: 'home-customize' }
+    timeout: 20000
+# It stops as soon as the button is on screen, which can still be under the floating
+# tab bar (the tap then opened Discover). A short swipe lifts it clear of the bar.
+- swipe: { start: '50%,70%', end: '50%,30%', duration: 400 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- tapOn: { id: 'home-customize' }
+- extendedWaitUntil:
+    visible: { id: 'customize-preset-household' }
+    timeout: 10000
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: home-03-customize
+- scrollUntilVisible:
+    element: { id: 'customize-feed' }
+    timeout: 10000
+- tapOn: { id: 'customize-feed' }
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: 'sheet-done' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- assertNotVisible: { id: 'home-widget-feed' }
+
+# --- Read the seeded comic to page 2 (series 2 / volume 2) ---
+- tapOn:
+    id: 'tab-library'
+    repeat: 2
+- scrollUntilVisible:
+    element: { id: 'grid-card-2' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-2' }
+- extendedWaitUntil:
+    visible: { id: 'screen-series-overview' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'btn-volumes' }
+    timeout: 10000
+    centerElement: true
+- tapOn: { id: 'btn-volumes' }
+- scrollUntilVisible:
+    element: { id: 'vol-2' }
+    timeout: 10000
+    centerElement: true
+- tapOn: { id: 'vol-2' }
+- extendedWaitUntil:
+    visible: { id: 'volume-action-read' }
+    timeout: 10000
+- tapOn: { id: 'volume-action-read' }
+- extendedWaitUntil:
+    visible: 'Page . of 3'
+    timeout: 20000
+# Normalise to page 1 (a retried attempt resumes where the last one left off),
+# then turn to page 2 so the progress row is in progress.
+- tapOn:
+    id: 'reader-tap-overlay'
+    point: '10%,50%'
+- tapOn:
+    id: 'reader-tap-overlay'
+    point: '10%,50%'
+- extendedWaitUntil:
+    visible: 'Page 1 of 3'
+    timeout: 10000
+- tapOn:
+    id: 'reader-tap-overlay'
+    point: '90%,50%'
+- extendedWaitUntil:
+    visible: 'Page 2 of 3'
+    timeout: 10000
+- tapOn: { id: 'reader-back' }
+
+# --- Continue reading hero on Home ---
+- tapOn:
+    id: 'tab-home'
+    repeat: 2
+- extendedWaitUntil:
+    visible: { id: 'screen-home' }
+    timeout: 15000
+- scrollUntilVisible:
+    element: { id: 'home-continue-resume' }
+    direction: UP
+    timeout: 20000
+- assertVisible: { id: 'continue-reading-rail' }
+- assertVisible: { id: 'continue-card-[0-9]+' }
+- scrollUntilVisible:
+    element: { id: 'home-avatar-btn' }
+    direction: UP
+    timeout: 10000
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: home-04-continue
+- scroll
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: home-05-widgets
+- scroll
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: home-06-widgets-more
+
+# Resume opens the reader at the saved page.
+- scrollUntilVisible:
+    element: { id: 'home-continue-resume' }
+    direction: UP
+    timeout: 10000
+- tapOn: { id: 'home-continue-resume' }
+- extendedWaitUntil:
+    visible: 'Page 2 of 3'
+    timeout: 20000
+- tapOn: { id: 'reader-back' }
+- extendedWaitUntil:
+    visible: { id: 'screen-home' }
+    timeout: 10000
+
+# --- Account sheet behind the avatar ---
+- scrollUntilVisible:
+    element: { id: 'home-avatar-btn' }
+    direction: UP
+    timeout: 10000
+- tapOn: { id: 'home-avatar-btn' }
+- extendedWaitUntil:
+    visible: { id: 'account-profile' }
+    timeout: 10000
+- assertVisible: { id: 'account-sign-out' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: home-07-account
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: { point: '50%,12%' }
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- waitForAnimationToEnd: { timeout: 3000 }
+- assertNotVisible: { id: 'account-profile' }

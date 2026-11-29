@@ -1,0 +1,32 @@
+appId: com.bookkeeprr.app
+# Tablet audiobook reader on a REAL tablet-size device (harness --tablet)
+# against the seeded real server: series 6 opens with the chapter list beside
+# the player in landscape.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: subflows/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd: { timeout: 5000 }
+
+# --- audiobook: chapter list beside the player ---
+- tapOn: { id: 'tab-library' }
+- tapOn: { id: 'tab-library' }
+- scrollUntilVisible:
+    element: { id: 'grid-card-6' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-6' }
+- extendedWaitUntil:
+    visible: { id: 'screen-series-overview' }
+    timeout: 15000
+- tapOn: { id: 'btn-primary-action' }
+- extendedWaitUntil:
+    visible: { id: 'reader-audio-chapters' }
+    timeout: 20000
+- takeScreenshot: reader-land-audio

@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react-native';
+import { render, screen, fireEvent, act } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 import { AuthProvider } from '@/auth/AuthContext';
@@ -26,6 +26,26 @@ jest.mock('@/auth/token-store', () => ({
 const mockUseReaderManifest = jest.fn();
 jest.mock('@/api/hooks/useReaderManifest', () => ({
   useReaderManifest: (...args: unknown[]) => mockUseReaderManifest(...args),
+}));
+
+// Offline: the stored manifest of a finished download stands in for the
+// server's. Each case drives what the disk lookup returns.
+const mockLoadOfflineManifest = jest.fn();
+jest.mock('@/state/readerDownloadsStore', () => ({
+  ...jest.requireActual('@/state/readerDownloadsStore'),
+  loadOfflineManifest: (...args: unknown[]) => mockLoadOfflineManifest(...args),
+}));
+const mockWriteStored = jest.fn();
+jest.mock('@/features/reader/lib/offline-download', () => ({
+  ...jest.requireActual('@/features/reader/lib/offline-download'),
+  writeStoredReaderManifest: (...args: unknown[]) => mockWriteStored(...args),
+}));
+
+// Online unless a case says otherwise: earlier cases' background requests can
+// flip the shared connectivity store, so pin what the reader sees.
+jest.mock('@/features/system/online', () => ({
+  ...jest.requireActual('@/features/system/online'),
+  useIsOnline: () => true,
 }));
 
 // The shell's job is dispatch, not the comics internals (covered in
@@ -63,9 +83,10 @@ jest.mock('@react-navigation/native', () => {
 });
 
 import Reader from '@/screens/reader/Reader';
+import { useReaderDownloads } from '@/state/readerDownloadsStore';
 
 async function renderReader() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   return render(
     <ThemeProvider>
       <AuthProvider>
@@ -99,6 +120,10 @@ const comicsManifest: ReaderManifest = {
 beforeEach(() => {
   mockGoBack.mockClear();
   mockUseReaderManifest.mockReset();
+  mockLoadOfflineManifest.mockReset();
+  mockLoadOfflineManifest.mockResolvedValue(null);
+  mockWriteStored.mockReset();
+  useReaderDownloads.setState({ downloads: {} });
 });
 
 it('passes the numeric fileId from route params to the hook', async () => {
@@ -119,6 +144,23 @@ it('shows an error message when the manifest fails', async () => {
   expect(screen.getByTestId('reader-error')).toBeTruthy();
 });
 
+it('maps the failure to a sentence and never shows the raw request string', async () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { ApiError } = require('@/api/client') as typeof import('@/api/client');
+  mockUseReaderManifest.mockReturnValue({
+    isLoading: false,
+    isError: true,
+    data: undefined,
+    error: new ApiError(415, null, 'GET /api/reader/manifest?fileId=42 failed: 415'),
+  });
+  await renderReader();
+  expect(screen.getByTestId('reader-error-body')).toHaveTextContent(
+    "This format can't be opened in the app.",
+  );
+  expect(screen.queryByText(/GET \/api\/reader\/manifest/)).toBeNull();
+  expect(screen.getByTestId('reader-error-detail')).toHaveTextContent('Error 415');
+});
+
 it('dispatches a comics manifest to the comics reader', async () => {
   mockUseReaderManifest.mockReturnValue({ isLoading: false, isError: false, data: comicsManifest });
   await renderReader();
@@ -130,4 +172,123 @@ it('pressing the back chevron pops the screen', async () => {
   await renderReader();
   await fireEvent.press(screen.getByTestId('reader-back'));
   expect(mockGoBack).toHaveBeenCalled();
+});
+
+it('shows the restart toast when a finished readable reopens from the beginning', async () => {
+  mockUseReaderManifest.mockReturnValue({
+    isLoading: false,
+    isError: false,
+    data: {
+      ...comicsManifest,
+      progress: {
+        ...comicsManifest.progress,
+        position: 0,
+        locator: null,
+        finished: true,
+        restartedFromFinish: true,
+      },
+    },
+  });
+  await renderReader();
+  expect(screen.getByTestId('reader-restart-toast')).toBeTruthy();
+});
+
+it('shows no restart toast for an ordinary resume', async () => {
+  mockUseReaderManifest.mockReturnValue({ isLoading: false, isError: false, data: comicsManifest });
+  await renderReader();
+  expect(screen.queryByTestId('reader-restart-toast')).toBeNull();
+});
+
+describe('offline', () => {
+  const paused = { isLoading: false, isError: false, data: undefined, fetchStatus: 'paused' };
+
+  it('opens a downloaded copy from its stored manifest while the query is paused', async () => {
+    mockUseReaderManifest.mockReturnValue(paused);
+    mockLoadOfflineManifest.mockResolvedValue(comicsManifest);
+    await renderReader();
+    expect(await screen.findByTestId('reader-comics')).toBeTruthy();
+    expect(mockLoadOfflineManifest).toHaveBeenCalledWith({ fileId: 42 });
+  });
+
+  it('a paused query with nothing stored says it is offline instead of spinning', async () => {
+    mockUseReaderManifest.mockReturnValue(paused);
+    await renderReader();
+    expect(await screen.findByTestId('reader-error')).toBeTruthy();
+    expect(screen.getByText(/offline and this file isn/)).toBeTruthy();
+  });
+
+  it('falls back to the stored manifest when the server request fails', async () => {
+    mockUseReaderManifest.mockReturnValue({ isLoading: false, isError: true, data: undefined });
+    mockLoadOfflineManifest.mockResolvedValue(comicsManifest);
+    await renderReader();
+    expect(await screen.findByTestId('reader-comics')).toBeTruthy();
+  });
+
+  it('a slow server falls back to the stored manifest after a few seconds', async () => {
+    jest.useFakeTimers();
+    try {
+      mockUseReaderManifest.mockReturnValue({
+        isLoading: true,
+        isError: false,
+        data: undefined,
+        fetchStatus: 'fetching',
+      });
+      mockLoadOfflineManifest.mockResolvedValue(comicsManifest);
+      await renderReader();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByTestId('reader-loading')).toBeTruthy();
+      await act(async () => {
+        jest.advanceTimersByTime(8_000);
+      });
+      expect(screen.getByTestId('reader-comics')).toBeTruthy();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('a slow server with nothing stored keeps loading', async () => {
+    jest.useFakeTimers();
+    try {
+      mockUseReaderManifest.mockReturnValue({
+        isLoading: true,
+        isError: false,
+        data: undefined,
+        fetchStatus: 'fetching',
+      });
+      await renderReader();
+      await act(async () => {
+        jest.advanceTimersByTime(10_000);
+      });
+      expect(screen.getByTestId('reader-loading')).toBeTruthy();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('stores the fresh manifest of an already-downloaded readable when opened online', async () => {
+    useReaderDownloads.setState({
+      downloads: {
+        'page:file:42': { state: 'done', pct: 100, bytes: 1, localPaths: ['reader/p/page-0'] },
+      },
+    });
+    mockUseReaderManifest.mockReturnValue({
+      isLoading: false,
+      isError: false,
+      data: comicsManifest,
+    });
+    await renderReader();
+    expect(mockWriteStored).toHaveBeenCalledWith(comicsManifest);
+  });
+
+  it('does not store a manifest for a readable that is not downloaded', async () => {
+    mockUseReaderManifest.mockReturnValue({
+      isLoading: false,
+      isError: false,
+      data: comicsManifest,
+    });
+    await renderReader();
+    expect(mockWriteStored).not.toHaveBeenCalled();
+  });
 });

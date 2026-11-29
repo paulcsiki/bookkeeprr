@@ -1,7 +1,13 @@
 import { redirect } from 'next/navigation';
+import { getActor } from '@/server/auth/get-actor';
+import { NON_ADMIN_SETTINGS_HOME, SETTINGS_HOME } from '@/components/shell/settings-nav';
 
-// Settings has no standalone landing — the left rail is the navigation.
-// Send /settings to the first category so the shell always shows a real page.
-export default function SettingsPage(): never {
-  redirect('/settings/updates');
+export const dynamic = 'force-dynamic';
+
+// Settings has no standalone landing: the left rail is the navigation. Each
+// viewer opens on the first page they may see.
+export default async function SettingsPage(): Promise<never> {
+  const actor = await getActor();
+  if (actor === null) redirect('/login?next=/settings');
+  redirect(actor.role === 'admin' ? SETTINGS_HOME : NON_ADMIN_SETTINGS_HOME);
 }

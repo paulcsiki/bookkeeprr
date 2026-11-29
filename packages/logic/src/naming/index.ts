@@ -15,3 +15,4 @@ export {
   type NamingKey,
   type ContentType,
 } from './defaults';
+export { namingSampleFor } from './samples';

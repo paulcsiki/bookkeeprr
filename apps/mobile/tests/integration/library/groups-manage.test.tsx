@@ -96,57 +96,74 @@ function wrap() {
   );
 }
 
-it('creates a group from the ghost row — scoped to the open group', async () => {
-  wrap();
+it('the More menu offers Rename all to admins and opens its preview', async () => {
+  await wrap();
+  await waitFor(() => expect(screen.getByTestId('library-more')).toBeTruthy(), {
+    timeout: 15_000,
+  });
+  await fireEvent.press(screen.getByTestId('library-more'));
+  await waitFor(() => expect(screen.getByTestId('library-action-rename-all')).toBeTruthy());
+  await fireEvent.press(screen.getByTestId('library-action-rename-all'));
+  await waitFor(() => expect(screen.getByTestId('rename-all-sheet')).toBeTruthy(), {
+    timeout: 5_000,
+  });
+});
+
+it('creates a group from the More menu and a subgroup from the group actions', async () => {
+  await wrap();
   await waitFor(() => expect(screen.getByTestId('group-row-1')).toBeTruthy(), {
     timeout: 15_000,
   });
 
-  // Root: ghost row opens the create sheet with the Library context line.
-  await fireEvent.press(screen.getByTestId('new-group-row'));
-  await waitFor(() => expect(screen.getByTestId('create-group-sheet')).toBeTruthy());
-  expect(screen.getByText('IN · LIBRARY')).toBeTruthy();
+  // Root: More (admin) -> New group opens the name sheet with the root context.
+  await fireEvent.press(screen.getByTestId('library-more'));
+  await waitFor(() => expect(screen.getByTestId('library-action-new-group')).toBeTruthy());
+  await fireEvent.press(screen.getByTestId('library-action-new-group'));
+  await waitFor(() => expect(screen.getByTestId('create-group-input')).toBeTruthy());
+  expect(screen.getByText('In Library root')).toBeTruthy();
+
+  // A duplicate sibling name is caught before the server.
+  await fireEvent.changeText(screen.getByTestId('create-group-input'), 'shonen');
+  expect(screen.getByTestId('create-group-error')).toBeTruthy();
+  expect(screen.getByTestId('create-group-confirm')).toBeDisabled();
 
   await fireEvent.changeText(screen.getByTestId('create-group-input'), 'Romance');
+  expect(screen.getByText('7/40')).toBeTruthy();
   await fireEvent.press(screen.getByTestId('create-group-confirm'));
 
-  // Sheet closes; the invalidated list refetches and the new row appears.
-  await waitFor(() => expect(screen.queryByTestId('create-group-sheet')).toBeNull());
-  await waitFor(() => expect(screen.getByText('Romance')).toBeTruthy());
+  // The invalidated list refetches and the new card appears.
+  await waitFor(() => expect(screen.getByTestId('group-row-100')).toBeTruthy());
 
-  // Inside a group the sheet is scoped to it (parentId = open path).
+  // Inside a group the header actions offer New subgroup, scoped to it.
   await fireEvent.press(screen.getByTestId('group-row-1'));
-  await waitFor(() => expect(screen.getByTestId('group-back-chip')).toBeTruthy());
-  await fireEvent.press(screen.getByTestId('new-group-row'));
-  await waitFor(() => expect(screen.getByText('IN · SHONEN')).toBeTruthy());
+  await waitFor(() => expect(screen.getByTestId('btn-group-actions')).toBeTruthy());
+  await fireEvent.press(screen.getByTestId('btn-group-actions'));
+  await waitFor(() => expect(screen.getByTestId('group-action-subgroup')).toBeTruthy());
+  await fireEvent.press(screen.getByTestId('group-action-subgroup'));
+  await waitFor(() => expect(screen.getByText('In Shonen')).toBeTruthy());
 }, 30_000);
 
-it('long-press → actions sheet → typed-name delete removes the row', async () => {
-  wrap();
+it('long-press -> actions sheet -> typed-name delete removes the card', async () => {
+  await wrap();
   await waitFor(() => expect(screen.getByTestId('group-row-1')).toBeTruthy(), {
     timeout: 15_000,
   });
 
   await fireEvent(screen.getByTestId('group-row-1'), 'longPress');
-  await waitFor(() => expect(screen.getByTestId('group-actions-sheet')).toBeTruthy());
-
+  await waitFor(() => expect(screen.getByTestId('group-action-delete')).toBeTruthy());
   await fireEvent.press(screen.getByTestId('group-action-delete'));
-  await waitFor(() => expect(screen.getByTestId('delete-group-sheet')).toBeTruthy());
-  // Shonen subtree: 2 groups, 2 recursive series → armed delete.
-  expect(
-    screen.getByText('Deletes 2 groups and 2 series from your library. Files on disk are untouched.'),
-  ).toBeTruthy();
+  await waitFor(() => expect(screen.getByTestId('delete-group-input')).toBeTruthy());
+  // Shonen subtree: 1 subgroup, 2 recursive series -> typed-name gate.
+  expect(screen.getByText(/from your library\. Files on disk are not touched\./)).toBeTruthy();
   expect(screen.getByTestId('delete-group-confirm')).toBeDisabled();
 
   await fireEvent.changeText(screen.getByTestId('delete-group-input'), 'Shonen');
   await fireEvent.press(screen.getByTestId('delete-group-confirm'));
 
-  // Sheet closes and the row disappears via invalidation.
-  await waitFor(() => expect(screen.queryByTestId('delete-group-sheet')).toBeNull());
   await waitFor(() => expect(screen.queryByTestId('group-row-1')).toBeNull());
 }, 30_000);
 
-it('actions sheet rename flows through to the renamed row', async () => {
+it('actions sheet rename flows through to the renamed card', async () => {
   server.use(
     http.patch(`${BASE}/api/library/groups/:id`, async ({ params, request }) => {
       const body = (await request.json()) as { name: string };
@@ -156,13 +173,13 @@ it('actions sheet rename flows through to the renamed row', async () => {
       return HttpResponse.json(groups.find((g) => g.id === Number(params.id)));
     }),
   );
-  wrap();
+  await wrap();
   await waitFor(() => expect(screen.getByTestId('group-row-1')).toBeTruthy(), {
     timeout: 15_000,
   });
 
   await fireEvent(screen.getByTestId('group-row-1'), 'longPress');
-  await waitFor(() => expect(screen.getByTestId('group-actions-sheet')).toBeTruthy());
+  await waitFor(() => expect(screen.getByTestId('group-action-rename')).toBeTruthy());
   await fireEvent.press(screen.getByTestId('group-action-rename'));
 
   await waitFor(() => expect(screen.getByTestId('rename-group-input')).toBeTruthy());
@@ -170,6 +187,23 @@ it('actions sheet rename flows through to the renamed row', async () => {
   await fireEvent.changeText(screen.getByTestId('rename-group-input'), 'Shounen');
   await fireEvent.press(screen.getByTestId('rename-group-confirm'));
 
-  await waitFor(() => expect(screen.queryByTestId('rename-group-input')).toBeNull());
   await waitFor(() => expect(screen.getByText('Shounen')).toBeTruthy());
+}, 30_000);
+
+it('members get no group management', async () => {
+  server.use(
+    http.get(`${BASE}/api/mobile/me`, () =>
+      HttpResponse.json({ id: 2, username: 'm', email: null, displayName: null, role: 'user' }),
+    ),
+  );
+  await wrap();
+  await waitFor(() => expect(screen.getByTestId('group-row-1')).toBeTruthy(), {
+    timeout: 15_000,
+  });
+  expect(screen.queryByTestId('library-more')).toBeNull();
+  await fireEvent(screen.getByTestId('group-row-1'), 'longPress');
+  expect(screen.queryByTestId('group-action-delete')).toBeNull();
+  await fireEvent.press(screen.getByTestId('group-row-1'));
+  await waitFor(() => expect(screen.getByTestId('group-back-chip')).toBeTruthy());
+  expect(screen.queryByTestId('btn-group-actions')).toBeNull();
 }, 30_000);

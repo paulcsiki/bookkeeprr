@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedDb, type SeedHandle } from '../helpers/seed';
+import { adminCookie } from '../../helpers/auth';
 import { insertScanMatch } from '@/server/db/scan-matches';
 import { GET } from '@/app/api/scan/groups/route';
 import { dirHash } from '@/lib/dir-hash';
@@ -7,8 +8,10 @@ import { expectShape } from '../../helpers/assert-spec';
 import { ScanGroupsResponse } from '@/server/openapi/schemas/scan';
 
 let h: SeedHandle;
+let admin: string;
 beforeEach(async () => {
   h = await seedDb({ anilistId: 105778 });
+  admin = await adminCookie();
 });
 afterEach(() => h.cleanup());
 
@@ -40,10 +43,14 @@ describe('GET /api/scan/groups', () => {
         },
       }),
     });
-    const res = await GET();
+    const res = await GET(new Request('http://x/api/scan/groups', { headers: { cookie: admin } }));
     expect(res.status).toBe(200);
     const { groups } = (await res.json()) as {
-      groups: Array<{ directory: string; proposedTitle: string | null; proposedCoverUrl: string | null }>;
+      groups: Array<{
+        directory: string;
+        proposedTitle: string | null;
+        proposedCoverUrl: string | null;
+      }>;
     };
     const g = groups.find((x) => x.directory === dir)!;
     expect(g.proposedTitle).toBe('Atomic Habits');
@@ -66,7 +73,7 @@ describe('GET /api/scan/groups', () => {
       confidence: 0.95,
       parserDebugJson: JSON.stringify({ aniListMatch: aniMatch }),
     });
-    const res = await GET();
+    const res = await GET(new Request('http://x/api/scan/groups', { headers: { cookie: admin } }));
     expect(res.status).toBe(200);
     await expectShape(ScanGroupsResponse, res, 'GET /api/scan/groups');
     const { groups } = (await res.json()) as {
@@ -107,7 +114,7 @@ describe('GET /api/scan/groups', () => {
       proposedChapter: '14',
       parserDebugJson: JSON.stringify({ aniListMatch: aniMatch }),
     });
-    const res = await GET();
+    const res = await GET(new Request('http://x/api/scan/groups', { headers: { cookie: admin } }));
     const { groups } = (await res.json()) as { groups: Array<{ inferredGranularity: string }> };
     expect(groups[0]!.inferredGranularity).toBe('chapter');
   });
@@ -123,7 +130,7 @@ describe('GET /api/scan/groups', () => {
       targetGroupId: null,
       structure: 'mirror',
     });
-    const res = await GET();
+    const res = await GET(new Request('http://x/api/scan/groups', { headers: { cookie: admin } }));
     await expectShape(ScanGroupsResponse, res, 'GET /api/scan/groups');
     const { groups } = (await res.json()) as {
       groups: Array<{ relativeDir: string; structure: string | null }>;
@@ -139,7 +146,7 @@ describe('GET /api/scan/groups', () => {
       proposedVolume: 1,
       parserDebugJson: JSON.stringify({ aniListMatch: aniMatch }),
     });
-    const res = await GET();
+    const res = await GET(new Request('http://x/api/scan/groups', { headers: { cookie: admin } }));
     await expectShape(ScanGroupsResponse, res, 'GET /api/scan/groups');
     const { groups } = (await res.json()) as { groups: Array<{ structure: string | null }> };
     expect(groups[0]!.structure).toBeNull();
@@ -161,7 +168,7 @@ describe('GET /api/scan/groups', () => {
       targetGroupId: null,
       structure: 'mirror',
     });
-    const res = await GET();
+    const res = await GET(new Request('http://x/api/scan/groups', { headers: { cookie: admin } }));
     const { groups } = (await res.json()) as {
       groups: Array<{ directory: string; relativeDir: string }>;
     };
@@ -169,7 +176,7 @@ describe('GET /api/scan/groups', () => {
   });
 
   it('returns empty array when no pending rows', async () => {
-    const res = await GET();
+    const res = await GET(new Request('http://x/api/scan/groups', { headers: { cookie: admin } }));
     await expectShape(ScanGroupsResponse, res, 'GET /api/scan/groups');
     const { groups } = (await res.json()) as { groups: unknown[] };
     expect(groups).toEqual([]);

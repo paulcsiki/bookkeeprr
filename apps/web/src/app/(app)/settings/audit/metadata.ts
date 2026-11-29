@@ -34,3 +34,6 @@ export function buildAuditMetadata(row: AuditEventRow): Record<string, unknown> 
   const hasValue = Object.entries(merged).some(([, v]) => v != null);
   return hasValue ? merged : null;
 }
+
+/** Audit events fetched per page (the API's maximum). */
+export const AUDIT_PAGE_SIZE = 200;

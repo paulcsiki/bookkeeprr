@@ -1,0 +1,28 @@
+appId: com.bookkeeprr.app
+# Real server. A link that cold-starts the app must open its route: stop the
+# app, then open bookkeeprr://library/series/1 (the seeded series). With a
+# UIScene manifest (required by the iOS 27 SDK) the launch options carry no
+# URL, so this guards the pull-based cold-start link (InitialLink in
+# AppDelegate.swift) as well as the live path.
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+onFlowStart:
+  - setOrientation: PORTRAIT
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn:
+    id: 'btn-update-dismiss'
+    optional: true
+- stopApp
+- openLink: 'bookkeeprr://library/series/1'
+# iOS asks 'Open in "Bookkeeprr"?' before handing a custom-scheme link to the app.
+- extendedWaitUntil:
+    visible: { text: 'Open' }
+    timeout: 15000
+    optional: true
+- tapOn: { text: 'Open', optional: true }
+- extendedWaitUntil:
+    visible: { id: 'series-tabs' }
+    timeout: 90000

@@ -12,7 +12,7 @@ describe('downloadGrabbedToHistoryRecord', () => {
   it('maps a grabbed event', () => {
     const row: GrabbedJoinRow = {
       downloadId: 1,
-      qbtHash: 'abc',
+      clientRef: 'abc',
       addedAt: new Date('2026-05-24T10:00:00Z'),
       releaseTitle: 'Foo v01',
       seriesId: 10,
@@ -37,7 +37,7 @@ describe('libraryFileImportedToHistoryRecord', () => {
       seriesId: 10,
       volumeId: 100,
       path: '/media/books/A/Foo v01.epub',
-      qbtHash: null,
+      clientRef: null,
     };
     const r = libraryFileImportedToHistoryRecord(row);
     expect(r.id).toBe('imported-5');
@@ -56,7 +56,7 @@ describe('libraryFileImportedToHistoryRecord', () => {
       seriesId: 10,
       volumeId: null,
       path: '/media/books/A/Foo.epub',
-      qbtHash: null,
+      clientRef: null,
     };
     const r = libraryFileImportedToHistoryRecord(row);
     expect(r.bookId).toBeNull();
@@ -67,7 +67,7 @@ describe('downloadFailedToHistoryRecord', () => {
   it('maps a failed event', () => {
     const row: FailedJoinRow = {
       downloadId: 2,
-      qbtHash: 'def',
+      clientRef: 'def',
       addedAt: new Date('2026-05-24T09:00:00Z'),
       releaseTitle: 'Bar v01',
       seriesId: 11,

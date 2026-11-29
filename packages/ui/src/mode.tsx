@@ -10,11 +10,13 @@ interface Ctx {
   mode: Mode;
   effectiveMode: 'light' | 'dark';
   setMode: (mode: Mode) => void;
+  /** False until the stored mode has been read (the first client render uses 'system'). */
+  hydrated: boolean;
 }
 
 const ModeContext = createContext<Ctx | null>(null);
 
-function resolveSystem(): 'light' | 'dark' {
+export function resolveSystem(): 'light' | 'dark' {
   if (typeof window === 'undefined' || !window.matchMedia) return 'dark';
   return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
 }
@@ -28,11 +30,13 @@ function readStored(): Mode {
 export function ModeProvider({ children }: { children: ReactNode }): React.JSX.Element {
   const [mode, setModeState] = useState<Mode>('system');
   const [effectiveMode, setEffectiveMode] = useState<'light' | 'dark'>('dark');
+  const [hydrated, setHydrated] = useState(false);
 
   // Hydration: read persisted value once on mount.
   useEffect(() => {
     const stored = readStored();
     setModeState(stored);
+    setHydrated(true);
   }, []);
 
   // Apply mode → data-mode attribute + listen to system if needed.
@@ -59,7 +63,11 @@ export function ModeProvider({ children }: { children: ReactNode }): React.JSX.E
     }
   }, []);
 
-  return <ModeContext.Provider value={{ mode, effectiveMode, setMode }}>{children}</ModeContext.Provider>;
+  return (
+    <ModeContext.Provider value={{ mode, effectiveMode, setMode, hydrated }}>
+      {children}
+    </ModeContext.Provider>
+  );
 }
 
 export function useMode(): Ctx {

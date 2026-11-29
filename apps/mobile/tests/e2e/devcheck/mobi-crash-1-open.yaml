@@ -1,0 +1,48 @@
+appId: com.bookkeeprr.app
+# Device check (Android), real server, run by hand in three steps, part 1:
+# open 'Seed Mobi' (series 5) and turn to its second section. Then kill the
+# WebView renderer from the host (the emulator's default image allows adb
+# root), and run part 2 without clearing state:
+#   maestro test -e BOOKKEEPRR_E2E_SERVER_URL=http://localhost:13120 \
+#     tests/e2e/devcheck/mobi-crash-1-open.yaml
+#   adb root; adb shell 'kill -9 $(pidof -s com.android.webview:sandboxed_process0 \
+#     || pgrep -f sandboxed_process)'
+#   maestro test tests/e2e/devcheck/mobi-crash-2-reload.yaml
+# Part 2 expects the "reader stopped" state, taps Reload and checks the book
+# reopens at the second section (the latest reported position), not at the
+# start.
+---
+- runFlow: { file: subflows/sign-in.yaml }
+- scrollUntilVisible:
+    element: { id: 'grid-card-5' }
+    centerElement: true
+    timeout: 20000
+- tapOn: { id: 'grid-card-5' }
+- scrollUntilVisible:
+    element: { id: 'btn-primary-action' }
+    timeout: 15000
+    centerElement: true
+- tapOn: { id: 'btn-primary-action' }
+- extendedWaitUntil:
+    visible: 'The first section of a tiny MOBI fixture.'
+    timeout: 30000
+# Next page: swipe left (a tap on the edge can toggle the chrome instead).
+- swipe:
+    start: '85%,50%'
+    end: '15%,50%'
+- runFlow:
+    when:
+      notVisible: 'The second section of a tiny MOBI fixture.'
+    commands:
+      - swipe:
+          start: '85%,50%'
+          end: '15%,50%'
+- extendedWaitUntil:
+    visible: 'The second section of a tiny MOBI fixture.'
+    timeout: 15000
+# Let the relocate report and the progress save land.
+- extendedWaitUntil:
+    visible: { id: 'never-present' }
+    timeout: 4000
+    optional: true
+- takeScreenshot: mobi-crash-01-second-section

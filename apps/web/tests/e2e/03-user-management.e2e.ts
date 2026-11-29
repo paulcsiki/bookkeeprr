@@ -26,6 +26,25 @@ test.describe('User management', () => {
     expect(r.ok()).toBe(true);
   });
 
+  test('Add user form sets an optional display name shown in the users list', async ({ page }) => {
+    await signIn(page, 'admin', 'hunter22');
+    await page.goto('/settings/users/new');
+    await page.locator('#create-email').fill('erin@example.org');
+    await page.locator('#create-display-name').fill('Erin Example');
+    await page.locator('#create-password').fill('erinpwd1234');
+    await page.getByRole('button', { name: 'Add user' }).click();
+    await expect(page).toHaveURL(/\/settings\/users$/);
+    await expect(page.getByTestId('user-row-erin@example.org')).toContainText('Erin Example');
+
+    // Right-clicking the row opens the same actions as its ellipsis button.
+    await page.getByTestId('user-row-erin@example.org').click({ button: 'right' });
+    const rowMenu = page.getByRole('menu', { name: 'Actions for Erin Example' });
+    await expect(rowMenu.getByRole('menuitem', { name: 'Reset password' })).toBeVisible();
+    await expect(rowMenu.getByRole('menuitem', { name: 'Delete user' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(rowMenu).toHaveCount(0);
+  });
+
   test('newly-created user can sign in via /login form', async ({ browser, page }) => {
     await signIn(page, 'admin', 'hunter22');
     await page.request.post('/api/users', {

@@ -1,6 +1,7 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import Library from '@/screens/library/LibraryHome';
+import { KitPlatformProvider } from '@/components/kit';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 import { AuthProvider } from '@/auth/AuthContext';
 import { useLibraryFilter } from '@/state/libraryFilterStore';
@@ -19,13 +20,15 @@ jest.mock('@/auth/token-store', () => ({
   },
 }));
 
-function wrap() {
+function wrap(platform: 'ios' | 'android') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <ThemeProvider>
       <AuthProvider>
         <QueryClientProvider client={qc}>
-          <Library />
+          <KitPlatformProvider platform={platform}>
+            <Library />
+          </KitPlatformProvider>
         </QueryClientProvider>
       </AuthProvider>
     </ThemeProvider>,
@@ -34,34 +37,44 @@ function wrap() {
 
 beforeEach(() => useLibraryFilter.getState().reset());
 
-// Regression: a search that matched nothing used to drop the whole screen to a
-// bare EmptyState with no AppBar — hiding the search field and filter button, so
-// the only way to clear the query was to restart the app. The search field must
-// stay mounted and an inline "no matches" message must render instead.
-it('keeps the search field mounted and shows "no matches" on an empty result', async () => {
-  wrap();
-  await waitFor(() => expect(screen.getByText('Vinland Saga')).toBeTruthy(), { timeout: 15_000 });
+// iOS has one global search screen (shell); the Library page has no search field.
+it('iOS: no page-level search field', async () => {
+  await wrap('ios');
+  await waitFor(() => expect(screen.getByTestId('grid-card-1')).toBeTruthy(), { timeout: 15_000 });
+  expect(screen.queryByTestId('library-search-bar')).toBeNull();
+  expect(screen.queryByTestId('search-input')).toBeNull();
+}, 25_000);
 
-  fireEvent.press(screen.getByTestId('btn-search'));
-  const input = await screen.findByTestId('input-library-search');
-  fireEvent.changeText(input, 'zzz-no-such-series');
+// Regression: an empty result must keep the field mounted (clearable) and show
+// an inline "no matches" state with a clear action.
+it('Android: the M3 search view keeps the field and shows "no matches"', async () => {
+  await wrap('android');
+  await waitFor(() => expect(screen.getByTestId('grid-card-1')).toBeTruthy(), { timeout: 15_000 });
+
+  await fireEvent.press(screen.getByTestId('library-search-bar'));
+  const input = await screen.findByTestId('search-input');
+  await fireEvent.changeText(input, 'zzz-no-such-series');
 
   await waitFor(() => expect(screen.getByTestId('library-no-matches')).toBeTruthy(), {
     timeout: 15_000,
   });
-  // The field is still on screen and still holds the query → it's clearable.
-  expect(screen.getByTestId('input-library-search')).toBeTruthy();
-  expect(screen.getByTestId('input-library-search').props.value).toBe('zzz-no-such-series');
+  expect(screen.getByText('No titles match "zzz-no-such-series"')).toBeTruthy();
+  expect(screen.getByTestId('search-input').props.value).toBe('zzz-no-such-series');
+
+  await fireEvent.press(screen.getByTestId('library-clear-filters'));
+  await waitFor(() => expect(screen.getByTestId('search-input').props.value).toBe(''));
 }, 25_000);
 
-it('shows matching series and hides non-matches when searching', async () => {
-  wrap();
-  await waitFor(() => expect(screen.getByText('Vinland Saga')).toBeTruthy(), { timeout: 15_000 });
+it('Android: matching series show, the rest hide; back closes the search view', async () => {
+  await wrap('android');
+  await waitFor(() => expect(screen.getByTestId('grid-card-1')).toBeTruthy(), { timeout: 15_000 });
 
-  fireEvent.press(screen.getByTestId('btn-search'));
-  const input = await screen.findByTestId('input-library-search');
-  fireEvent.changeText(input, 'vinland');
+  await fireEvent.press(screen.getByTestId('library-search-bar'));
+  await fireEvent.changeText(await screen.findByTestId('search-input'), 'vinland');
 
-  await waitFor(() => expect(screen.queryByText('Berserk')).toBeNull(), { timeout: 15_000 });
-  expect(screen.getByText('Vinland Saga')).toBeTruthy();
+  await waitFor(() => expect(screen.queryByTestId('grid-card-2')).toBeNull(), { timeout: 15_000 });
+  expect(screen.getByTestId('grid-card-1')).toBeTruthy();
+
+  await fireEvent.press(screen.getByTestId('search-back'));
+  expect(screen.getByTestId('library-search-bar')).toBeTruthy();
 }, 25_000);

@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
+import { requireAdmin } from '@/server/auth/require-admin';
 import { promises as fs } from 'node:fs';
-import { dirname, isAbsolute, relative, sep } from 'node:path';
-import { and, eq } from 'drizzle-orm';
+import { dirname } from 'node:path';
+import { and, eq, inArray } from 'drizzle-orm';
 import { getDb } from '@/server/db/client';
 import {
   scanMatches,
@@ -12,10 +13,11 @@ import {
 } from '@/server/db/schema';
 import { dirHash } from '@/lib/dir-hash';
 import { getSeriesByAniListId, insertSeries } from '@/server/db/series';
-import { createGroup, listGroups } from '@/server/db/library-groups';
+import { resolveImportGroup } from '@/server/importer/import-group';
 import { seedDefaultQualityProfile } from '@/server/db/quality-profiles';
 import { enqueueJob } from '@/server/db/jobs';
 import { logger } from '@/server/logger';
+import { syncAfterLibraryChange } from '@/server/library-sync';
 import { withWriteLock } from '@/server/db/write-lock';
 import { recordAuditEvent } from '@/server/audit/record';
 import { auditActor, auditContext } from '@/server/audit/request';
@@ -66,57 +68,67 @@ function stashProposal(stash: Stash): ScanProposal | null {
 
 type RouteContext = { params: Promise<{ dirHash: string }> };
 
-async function findOrCreateGroup(name: string, parentId: number | null): Promise<number> {
-  const find = async () =>
-    (await listGroups()).find((g) => g.name === name && g.parentId === parentId);
-  const existing = await find();
-  if (existing) return existing.id;
-  try {
-    return (await createGroup(name, parentId)).id;
-  } catch (err) {
-    // createGroup throws on a sibling-name conflict — another confirm in the
-    // same session beat us to it. Re-find; anything else is a real error.
-    const raced = await find();
-    if (raced) return raced.id;
-    throw err;
-  }
-}
-
 /**
  * Confirm-time group assignment for NEWLY created series (pre-existing matched
- * series keep their group — never moved by an import).
- * - flat (or no session params): the scan's targetGroupId (null = library root).
- * - mirror: the series directory's path relative to the scan root — minus the
- *   series folder itself — materializes as nested groups under the target.
- *   Series folders directly at the scan root land in the target itself.
+ * series keep their group, never moved by an import): the scan session's
+ * target group and flat/mirror structure, see `resolveImportGroup`.
  */
-async function resolveImportGroup(row: ScanMatchRow): Promise<number | null> {
-  const target = row.targetGroupId ?? null;
-  if (row.structure !== 'mirror' || !row.scanRootPath) return target;
-  const seriesDir = dirname(row.filePath);
-  const rel = relative(row.scanRootPath, seriesDir);
-  // Files outside the scan root (e.g. another library root swept by the same
-  // job) get the flat behavior — never materialize '..' segments as groups.
-  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return target;
-  const segments = rel.split(sep).filter(Boolean);
-  segments.pop(); // the series folder itself is the series, not a group
-  let parentId: number | null = target;
-  for (const name of segments) {
-    parentId = await findOrCreateGroup(name, parentId);
-  }
-  return parentId;
+function groupForRow(row: ScanMatchRow): Promise<number | null> {
+  return resolveImportGroup({
+    targetGroupId: row.targetGroupId ?? null,
+    structure: row.structure === 'mirror' ? 'mirror' : 'flat',
+    scanRoot: row.scanRootPath,
+    seriesDir: dirname(row.filePath),
+  });
 }
 
 export async function POST(req: Request, ctx: RouteContext): Promise<NextResponse> {
+  // "Import from disk" is admin-only, like /api/library/import*.
+  const auth = await requireAdmin(req);
+  if ('status' in auth)
+    return NextResponse.json({ message: auth.message }, { status: auth.status });
+
   const { dirHash: targetHash } = await ctx.params;
 
   const allPending = (await getDb()
     .select()
     .from(scanMatches)
     .where(eq(scanMatches.status, 'pending'))) as ScanMatchRow[];
-  const groupRows = allPending.filter((r) => dirHash(dirname(r.filePath)) === targetHash);
-  if (groupRows.length === 0) {
+  const pendingInGroup = allPending.filter((r) => dirHash(dirname(r.filePath)) === targetHash);
+  if (pendingInGroup.length === 0) {
     return NextResponse.json({ error: 'group not found or already resolved' }, { status: 404 });
+  }
+
+  // Files already in the library are dropped from the group: re-adding them
+  // would only create an empty duplicate series. When some are tracked, their
+  // series is the natural owner of the rest of the folder.
+  const trackedRows = await getDb()
+    .select({ path: libraryFiles.path, seriesId: libraryFiles.seriesId })
+    .from(libraryFiles)
+    .where(
+      inArray(
+        libraryFiles.path,
+        pendingInGroup.map((r) => r.filePath),
+      ),
+    );
+  const trackedPaths = new Set(trackedRows.map((r) => r.path));
+  const trackedOwner = trackedRows[0]?.seriesId ?? null;
+  if (trackedPaths.size > 0) {
+    await getDb()
+      .update(scanMatches)
+      .set({ status: 'confirmed', reviewedAt: new Date(), proposedSeriesId: trackedOwner })
+      .where(
+        and(eq(scanMatches.status, 'pending'), inArray(scanMatches.filePath, [...trackedPaths])),
+      );
+  }
+  const groupRows = pendingInGroup.filter((r) => !trackedPaths.has(r.filePath));
+  if (groupRows.length === 0) {
+    // Nothing new to add: resolve the group against the series that owns the
+    // files, never a fresh (empty) one.
+    return NextResponse.json(
+      { seriesId: trackedOwner, importedCount: 0, skippedCount: trackedPaths.size },
+      { status: 200 },
+    );
   }
 
   let proposedSeriesId: number | null = null;
@@ -127,6 +139,8 @@ export async function POST(req: Request, ctx: RouteContext): Promise<NextRespons
       proposedSeriesId = r.proposedSeriesId;
     if (proposal === null) proposal = stashProposal(parseStash(r.parserDebugJson));
   }
+
+  if (proposedSeriesId === null) proposedSeriesId = trackedOwner;
 
   if (proposedSeriesId === null && proposal === null) {
     return NextResponse.json({ error: 'match required before confirm' }, { status: 400 });
@@ -153,7 +167,7 @@ export async function POST(req: Request, ctx: RouteContext): Promise<NextRespons
       seriesId = existing.id;
     } else {
       const qpId = await seedDefaultQualityProfile();
-      const groupId = await resolveImportGroup(groupRows[0]!);
+      const groupId = await groupForRow(groupRows[0]!);
       seriesId = await insertSeries({
         groupId,
         contentType: p.contentType,
@@ -195,7 +209,7 @@ export async function POST(req: Request, ctx: RouteContext): Promise<NextRespons
   }
 
   let importedCount = 0;
-  let skippedCount = 0;
+  let skippedCount = trackedPaths.size;
 
   await withWriteLock(() =>
     getDb().transaction((tx) => {
@@ -264,6 +278,8 @@ export async function POST(req: Request, ctx: RouteContext): Promise<NextRespons
       }
     }),
   );
+
+  if (importedCount > 0) await syncAfterLibraryChange([seriesId]);
 
   if (createdNewSeries && importedCount > 0) {
     // Hydrate from the source matching the content type — previously this always

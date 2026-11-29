@@ -1,0 +1,64 @@
+appId: com.bookkeeprr.app
+env:
+  EXPO_PUBLIC_MOBILE_E2E: '1'
+  EXPO_PUBLIC_MOBILE_E2E_REAL_SERVER: '1'
+  EXPO_PUBLIC_MOBILE_E2E_AUTOAUTH: '1'
+---
+- runFlow: { file: ../onboarding/connected-real-server.yaml }
+- tapOn: { id: 'btn-update-dismiss', optional: true }
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil: { visible: { id: 'screen-settings' }, timeout: 10000 }
+
+# App in Light while the sim is in dark mode (the harness sets the sim dark).
+- scrollUntilVisible: { element: { id: 'row-appearance' }, centerElement: true }
+- tapOn: { id: 'row-appearance' }
+- extendedWaitUntil: { visible: { id: 'screen-appearance' }, timeout: 10000 }
+- tapOn: { id: 'mode-light' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: light-01-appearance
+- tapOn: { id: 'back-button' }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: light-02-settings
+# relaunch (keeps the saved mode): screenshots across the launch
+- launchApp
+- takeScreenshot: light-03-launch-a
+- takeScreenshot: light-04-launch-b
+- extendedWaitUntil: { visible: { id: 'tab-settings' }, timeout: 30000 }
+- tapOn: { id: 'tab-settings' }
+- extendedWaitUntil: { visible: { id: 'screen-settings' }, timeout: 10000 }
+- takeScreenshot: light-05-settings-after-launch
+# rotation to landscape and back
+- setOrientation: LANDSCAPE_LEFT
+- takeScreenshot: light-06-landscape-mid
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: light-07-landscape
+- setOrientation: PORTRAIT
+- takeScreenshot: light-08-portrait-mid
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: light-09-portrait
+# overscroll at the top and bottom
+- swipe: { start: '50%,25%', end: '50%,92%', duration: 250 }
+- takeScreenshot: light-10-overscroll-top
+- swipe: { start: '50%,85%', end: '50%,10%', duration: 120 }
+- swipe: { start: '50%,85%', end: '50%,10%', duration: 120 }
+- swipe: { start: '50%,85%', end: '50%,10%', duration: 120 }
+- swipe: { start: '50%,85%', end: '50%,10%', duration: 120 }
+- takeScreenshot: light-11-overscroll-bottom
+- tapOn: { id: 'tab-library' }
+- extendedWaitUntil: { visible: { id: 'grid-card-.*' }, timeout: 20000 }
+- takeScreenshot: light-12-library
+# sheet and keyboard gaps
+- tapOn: { id: 'btn-filter', optional: true }
+- waitForAnimationToEnd: { timeout: 2000 }
+- takeScreenshot: light-13-filter-sheet
+- tapOn: { id: 'sheet-close', optional: true }
+# back to dark for the comparison
+- tapOn: { id: 'tab-settings' }
+- scrollUntilVisible: { element: { id: 'row-appearance' }, direction: UP, centerElement: true }
+- tapOn: { id: 'row-appearance' }
+- tapOn: { id: 'mode-dark' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: light-14-dark-mode
+- tapOn: { id: 'mode-system' }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: light-15-system-mode

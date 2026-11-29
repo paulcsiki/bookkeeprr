@@ -1,3 +1,4 @@
+import { deliveryStatusSetting } from '@/server/notifications/delivery';
 import { NextResponse } from 'next/server';
 import { NotificationsPatchBody } from '@/server/openapi/schemas/settings';
 import {
@@ -9,13 +10,16 @@ import {
 import { requireAdmin } from '@/server/auth/require-admin';
 import { recordAuditEvent } from '@/server/audit/record';
 import { shallowDiff } from '@/server/audit/diff';
-import { extractProxyIp, extractClientIp } from '@/server/auth/forward-auth/peer';
+import { extractPeerIp, extractClientIp } from '@/server/auth/forward-auth/peer';
 
 export const dynamic = 'force-dynamic';
 
 const MASK = '••••••••';
 
-export async function GET(): Promise<NextResponse> {
+/** Admin only, like the settings page it serves. */
+export async function GET(req: Request): Promise<NextResponse> {
+  const ctx = await requireAdmin(req);
+  if ('status' in ctx) return NextResponse.json({ message: ctx.message }, { status: ctx.status });
   const cfg = await notificationsSetting.get();
   return NextResponse.json({
     discordWebhookUrl: isDiscordConfigured(cfg) ? MASK : null,
@@ -28,6 +32,7 @@ export async function GET(): Promise<NextResponse> {
     eventImportSuccess: cfg.eventImportSuccess,
     eventFailure: cfg.eventFailure,
     eventUpdateAvailable: cfg.eventUpdateAvailable,
+    deliveryStatus: await deliveryStatusSetting.get(),
   });
 }
 
@@ -79,7 +84,7 @@ export async function PATCH(req: Request): Promise<NextResponse> {
       ),
     },
     context: {
-      peerIp: extractProxyIp(req),
+      peerIp: extractPeerIp(req),
       clientIp: extractClientIp(req),
       userAgent: req.headers.get('user-agent'),
     },

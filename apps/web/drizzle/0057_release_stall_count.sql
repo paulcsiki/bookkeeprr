@@ -1,0 +1,1 @@
+ALTER TABLE `releases` ADD `stall_count` integer DEFAULT 0 NOT NULL;

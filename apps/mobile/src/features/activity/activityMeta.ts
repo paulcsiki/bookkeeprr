@@ -1,4 +1,5 @@
 import type { Download, DownloadStatus, KnownDownloadStatus, ContentType } from '@/api/schemas';
+import type { Tokens } from '@/theme/tokens';
 import type { StatusKind } from '@/components/StatusDot';
 
 const STATUS_KIND: Record<KnownDownloadStatus, StatusKind> = {
@@ -24,26 +25,27 @@ export const downloadTitle = (d: Download): string =>
 /** The series cover reference for a download row, or null when none is known. */
 export const downloadCoverUrl = (d: Download): string | null => d.series?.coverUrl ?? null;
 
-/**
- * Content-type hue values mirroring the design system's per-type accents.
- * Used for the gradient placeholder when the series has no cover image yet.
- */
-const CONTENT_TYPE_HUE: Record<ContentType, number> = {
-  manga: 12,
-  comic: 45,
-  novel: 220,
-  ebook: 160,
-  audio: 290,
-};
+/** Hue (0-359) of an `rgb(r, g, b)` token string, or null when unparseable. */
+function rgbHue(color: string): number | null {
+  const m = /^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i.exec(color);
+  if (!m) return null;
+  const [r, g, b] = [+m[1]! / 255, +m[2]! / 255, +m[3]! / 255];
+  const max = Math.max(r, g, b);
+  const d = max - Math.min(r, g, b);
+  if (d === 0) return 0;
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return Math.round((h * 60 + 360) % 360);
+}
 
 /**
- * Hue for the cover gradient. Uses the content-type accent when available
- * (so placeholders are predictably colour-coded), falling back to a hash of
- * the title string for downloads whose series info has been lost.
+ * Hue for the cover gradient placeholder. Derived from the theme's content-type
+ * token so placeholders stay colour-coded with the rest of the UI, falling back
+ * to a hash of the title for downloads whose series info has been lost.
  */
-export function downloadCoverHue(d: Download): number {
+export function downloadCoverHue(d: Download, t: Pick<Tokens, ContentType>): number {
   const ct = d.series?.contentType;
-  if (ct && ct in CONTENT_TYPE_HUE) return CONTENT_TYPE_HUE[ct];
+  const fromToken = ct ? rgbHue(t[ct]) : null;
+  if (fromToken !== null) return fromToken;
   // Stable hash fallback so the same title always gets the same hue.
   const s = downloadTitle(d);
   let h = 0;

@@ -56,6 +56,9 @@ export function provisionExternalUser(
     ctx.policy.allowedGroups.length === 0 || intersects(ctx.policy.allowedGroups, claims.groups);
 
   if (ctx.existingUser !== null) {
+    // Group membership is checked on every sign-in, so removing a user from
+    // the allowed groups at the identity provider revokes their access.
+    if (!hasAllowedGroup) return { kind: 'denied', reason: 'no_allowed_group' };
     const wouldDemoteOnlyAdmin =
       ctx.existingUser.role === 'admin' && desiredRole === 'user' && ctx.activeAdminCount <= 1;
     const newRole: 'admin' | 'user' = wouldDemoteOnlyAdmin ? 'admin' : desiredRole;

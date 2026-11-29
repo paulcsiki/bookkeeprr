@@ -2,11 +2,7 @@ import { type NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { parseReadableKey, ContentTypeSchema } from '@bookkeeprr/types';
 import { requireUserId } from '@/server/auth/require-user';
-import {
-  getProgress,
-  upsertProgress,
-  deleteProgress,
-} from '@/server/db/reading-progress';
+import { getProgress, upsertProgress, deleteProgress } from '@/server/db/reading-progress';
 import { markVolumeChaptersRead } from '@/server/db/chapter-read';
 import { queueNextInSeries } from '@/server/reader/queue-next';
 import { recordActivity } from '@/server/db/activity-events';
@@ -31,6 +27,14 @@ const PutBody = z
     deviceId: z.string().max(128).nullable().optional(),
     /** Human-readable label for the writing device, e.g. "Chrome on macOS". */
     deviceName: z.string().max(256).nullable().optional(),
+    /**
+     * Set only on a replayed offline write: when it was made (epoch ms or ISO
+     * 8601). A replay made before the stored progress was last saved is
+     * ignored (200 with `stale: true`), so it can't overwrite newer progress
+     * from another device. Future times are clamped to now. Live writes omit
+     * it and always apply; the stored time is always server time.
+     */
+    clientUpdatedAt: z.union([z.number().int().nonnegative(), z.string().datetime()]).optional(),
   })
   .strict();
 
@@ -117,7 +121,19 @@ export async function PUT(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
   // "finished" event on the transition (not on every save while at 100%).
   const wasFinished = (await getProgress(userId, key))?.finished ?? false;
 
-  await upsertProgress({
+  const clientUpdatedAt =
+    body.clientUpdatedAt === undefined
+      ? undefined
+      : new Date(
+          Math.min(
+            typeof body.clientUpdatedAt === 'number'
+              ? body.clientUpdatedAt
+              : Date.parse(body.clientUpdatedAt),
+            Date.now(),
+          ),
+        );
+
+  const { written } = await upsertProgress({
     userId,
     readableKey: key,
     seriesId: body.seriesId,
@@ -128,7 +144,20 @@ export async function PUT(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
     locator: body.locator ?? null,
     deviceId: body.deviceId ?? null,
     deviceName: body.deviceName ?? null,
+    ...(clientUpdatedAt ? { clientUpdatedAt } : {}),
   });
+
+  // Older than what's stored (e.g. a replayed offline write): keep the newer
+  // progress and tell the client so.
+  if (!written) {
+    const current = await getProgress(userId, key);
+    return NextResponse.json(
+      current === null
+        ? { readableKey: key, position: 0, locator: null, finished: false, stale: true }
+        : { ...serializeProgress(current), stale: true },
+      { status: 200 },
+    );
+  }
 
   // Reader finish: when this save flips `finished` true, emit a feed event.
   // Best-effort — recordActivity never throws into this flow.

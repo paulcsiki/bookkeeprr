@@ -4,13 +4,20 @@ import { insertSeries } from '@/server/db/series';
 import * as dal from '@/server/db/book-series';
 
 let h: SeedHandle;
-beforeEach(async () => { h = await seedDb({ skipDefaultSeries: true }); });
-afterEach(() => { h.cleanup(); });
+beforeEach(async () => {
+  h = await seedDb({ skipDefaultSeries: true });
+});
+afterEach(() => {
+  h.cleanup();
+});
 
 async function ebook(title: string): Promise<number> {
   return insertSeries({
-    contentType: 'ebook', status: 'finished', rootPath: `/tmp/${title}`,
-    qualityProfileId: h.qpId, titleEnglish: title,
+    contentType: 'ebook',
+    status: 'finished',
+    rootPath: `/tmp/${title}`,
+    qualityProfileId: h.qpId,
+    titleEnglish: title,
   });
 }
 
@@ -22,7 +29,11 @@ describe('listAllMemberships', () => {
 
   it('returns all junction rows across all book series', async () => {
     const bs1 = await dal.createBookSeries({ name: 'HDM', contentType: 'ebook', source: 'manual' });
-    const bs2 = await dal.createBookSeries({ name: 'Discworld', contentType: 'ebook', source: 'manual' });
+    const bs2 = await dal.createBookSeries({
+      name: 'Discworld',
+      contentType: 'ebook',
+      source: 'manual',
+    });
     const s1 = await ebook('Northern Lights');
     const s2 = await ebook('The Subtle Knife');
     const s3 = await ebook('The Amber Spyglass');

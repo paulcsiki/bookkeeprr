@@ -31,6 +31,23 @@ describe('toSheetHit (manga)', () => {
     expect(target.hit.titleEnglish).toBe('MAL Only Manga');
   });
 
+  it('carries the mangadexId and null provider ids for a MangaDex-only result', () => {
+    const result: DiscoverResult = {
+      ...base,
+      contentType: 'manga',
+      sourceId: 'mdex:abc-uuid',
+      title: 'MangaDex Only',
+      source: 'mangadex',
+      malId: null,
+      sources: { mangadex: 'abc-uuid' },
+    };
+    const target = toSheetHit(result);
+    if (target.type !== 'manga') throw new Error('expected manga target');
+    expect(target.hit.anilistId).toBeNull();
+    expect(target.hit.malId).toBeNull();
+    expect(target.hit.mangadexId).toBe('abc-uuid');
+  });
+
   it('carries both ids for a cross-linked result', () => {
     const result: DiscoverResult = {
       ...base,

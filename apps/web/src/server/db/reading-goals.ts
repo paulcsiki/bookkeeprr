@@ -58,8 +58,7 @@ export async function setGoals(userId: number, input: SetGoalsInput): Promise<Re
         input.yearlyBooks !== undefined ? input.yearlyBooks : (prev?.yearlyBooks ?? null),
       weeklyMinutes:
         input.weeklyMinutes !== undefined ? input.weeklyMinutes : (prev?.weeklyMinutes ?? null),
-      streakDays:
-        input.streakDays !== undefined ? input.streakDays : (prev?.streakDays ?? null),
+      streakDays: input.streakDays !== undefined ? input.streakDays : (prev?.streakDays ?? null),
     };
     await getDb()
       .insert(readingGoals)

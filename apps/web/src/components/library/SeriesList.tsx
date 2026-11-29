@@ -5,6 +5,7 @@ import { ContentTypePill } from '@/components/ContentTypePill';
 import { Cover } from '@/components/Cover';
 import { acquisitionState } from '@/lib/acquisition';
 import { formatBytes } from '@/lib/format';
+import { cardCounts, cardMetaLine } from './seriesMeta';
 import { libraryCoverSrc } from '@/server/images/allowlist';
 import type { SeriesRow } from '@/server/db/schema';
 import type { AcquisitionCounts } from '@/server/db/series';
@@ -14,6 +15,8 @@ type Props = {
   acquisition?: Map<number, AcquisitionCounts>;
   /** Per-series on-disk size in bytes, keyed by series id. */
   sizes?: Map<number, number>;
+  /** Per-series primary file format ('EPUB', 'CBZ', ...), keyed by series id. */
+  formats?: Map<number, string>;
   cacheEnabled?: boolean;
 };
 
@@ -32,20 +35,18 @@ const statusLabel: Record<SeriesRow['status'], string> = {
 
 /**
  * Series list view — design's `.list-table` / `.list-row` 7-col grid.
- * Source: docs/design/bookkeeprr-design-system.html lines 669-703.
- * Columns: cover-mini | title | type | vols | (size placeholder) | status | actions
+ * Columns: cover-mini | title | type | details | size | status | actions
  */
 export function SeriesList({
   series,
   acquisition,
   sizes,
+  formats,
   cacheEnabled = false,
 }: Props): React.JSX.Element {
   if (series.length === 0) {
     return (
-      <p className="text-muted-foreground py-8 text-center">
-        No series match the current filter.
-      </p>
+      <p className="text-muted-foreground py-8 text-center">No series match the current filter.</p>
     );
   }
 
@@ -56,7 +57,7 @@ export function SeriesList({
         <span></span>
         <span>Series</span>
         <span>Type</span>
-        <span>Vols</span>
+        <span>Details</span>
         <span>Size</span>
         <span>Status</span>
         <span></span>
@@ -66,7 +67,11 @@ export function SeriesList({
       {series.map((s) => {
         const title = s.titleEnglish ?? s.titleRomaji ?? s.titleNative ?? `#${s.id}`;
         const acqCounts = acquisition?.get(s.id);
-        const acq = acquisitionState(acqCounts?.owned ?? 0, acqCounts?.total ?? 0);
+        const counts = cardCounts(s, acqCounts);
+        const acq = acquisitionState(counts.owned, counts.total ?? 0);
+        const meta = cardMetaLine(s, acqCounts, formats?.get(s.id) ?? null, null, {
+          omitStatus: true,
+        });
         return (
           <Link key={s.id} href={`/library/${s.id}`} className="list-row">
             {/* Cover mini */}
@@ -95,8 +100,10 @@ export function SeriesList({
               <ContentTypePill type={s.contentType} />
             </span>
 
-            {/* Volumes */}
-            <span className="num">{s.totalVolumes ?? '—'}</span>
+            {/* Details: per-type count and format (status has its own column) */}
+            <span className="num truncate" title={meta}>
+              {meta}
+            </span>
 
             {/* On-disk size (sum of imported library-file bytes) */}
             <span className="num">{formatBytes(sizes?.get(s.id))}</span>

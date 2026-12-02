@@ -1843,3 +1843,23 @@
     animation: none !important;
   }
 }
+
+/* 404 shelf slot hatch + subtle top glow (token-only) */
+.not-found-hatch {
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in oklab, var(--color-primary) 7%, var(--color-sunken)),
+    color-mix(in oklab, var(--color-primary) 7%, var(--color-sunken)) 8px,
+    var(--color-sunken) 8px,
+    var(--color-sunken) 16px
+  );
+  border: 1.5px dashed color-mix(in oklab, var(--color-primary) 55%, var(--color-border));
+}
+
+.not-found-glow {
+  background: radial-gradient(
+    55% 50% at 50% 0%,
+    color-mix(in oklab, var(--color-primary) 12%, transparent),
+    transparent 72%
+  );
+}

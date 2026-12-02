@@ -6,26 +6,42 @@ env:
 ---
 - runFlow: { file: ../onboarding/connected-real-server.yaml }
 - tapOn: { id: 'btn-update-dismiss', optional: true }
+# Start an audiobook first so we verify playback + mini player survive OS scheme switches.
+- scrollUntilVisible: { element: { id: 'grid-card-6' }, centerElement: true, timeout: 20000 }
+- tapOn: { id: 'grid-card-6' }
+- extendedWaitUntil: { visible: { id: 'screen-series-overview' }, timeout: 15000 }
+- tapOn: { id: 'btn-primary-action' }
+- extendedWaitUntil: { visible: { id: 'reader-audio-playpause' }, timeout: 20000 }
+- tapOn: { id: 'reader-audio-playpause' }
+- waitForAnimationToEnd: { timeout: 2000 }
+- tapOn: { id: 'reader-back' }
+- extendedWaitUntil: { visible: { id: 'mini-player' }, timeout: 10000 }
 - tapOn: { id: 'tab-settings' }
 - extendedWaitUntil: { visible: { id: 'screen-settings' }, timeout: 10000 }
-# Android: switching the in-app mode must not recreate the activity (navigation survives).
+# Android: switching the in-app mode must not recreate the activity (navigation + audio survive)
+# and must update the system navigation bar appearance.
 - scrollUntilVisible: { element: { id: 'row-appearance' }, centerElement: true }
 - tapOn: { id: 'row-appearance' }
 - extendedWaitUntil: { visible: { id: 'screen-appearance' }, timeout: 10000 }
 - tapOn: { id: 'mode-light' }
 - waitForAnimationToEnd: { timeout: 3000 }
 - assertVisible: { id: 'screen-appearance' }
+- assertVisible: { id: 'mini-player' }
 - takeScreenshot: mode-1-light
 - tapOn: { id: 'mode-dark' }
 - waitForAnimationToEnd: { timeout: 3000 }
 - assertVisible: { id: 'screen-appearance' }
+- assertVisible: { id: 'mini-player' }
 - takeScreenshot: mode-2-dark
 - tapOn: { id: 'mode-system' }
 - waitForAnimationToEnd: { timeout: 3000 }
 - assertVisible: { id: 'screen-appearance' }
+- assertVisible: { id: 'mini-player' }
 - takeScreenshot: mode-3-system
 - tapOn: { id: 'mode-light' }
 - waitForAnimationToEnd: { timeout: 3000 }
 - assertVisible: { id: 'screen-appearance' }
+- assertVisible: { id: 'mini-player' }
 - tapOn: { id: 'mode-system' }
 - assertVisible: { id: 'screen-appearance' }
+- assertVisible: { id: 'mini-player' }

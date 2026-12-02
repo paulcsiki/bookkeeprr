@@ -55,6 +55,18 @@ const VERB: Record<string, { v: string; tone: string }> = {
   moved: { v: 'moved to group', tone: '--color-primary' },
 };
 
+/** Verb + tone for a timeline row; audiobooks are listened to, not read. */
+export function activityVerb(
+  kind: string,
+  contentType: ContentType | null,
+): { v: string; tone: string } {
+  const base = VERB[kind] ?? { v: kind, tone: '--color-muted-foreground' };
+  if (contentType !== 'audiobook') return base;
+  if (kind === 'started') return { ...base, v: 'started listening to' };
+  if (kind === 'finished') return { ...base, v: 'listened to' };
+  return base;
+}
+
 function volumeLabel(
   contentType: ContentType,
   volumeNumber: number | null,
@@ -258,7 +270,7 @@ export function ActivityTimeline({ items }: { items: ActivityFeedItem[] }): Reac
           <div className="absolute bottom-1.5 left-[15px] top-1.5 w-px bg-border" />
           <div className="flex flex-col gap-0.5">
             {items.map((a) => {
-              const verb = VERB[a.kind] ?? { v: a.kind, tone: '--color-muted-foreground' };
+              const verb = activityVerb(a.kind, a.contentType);
               const title = a.seriesTitle ?? 'a title';
               return (
                 <div key={a.id} className="relative flex gap-3.5 py-2">

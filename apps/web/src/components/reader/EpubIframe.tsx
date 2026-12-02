@@ -89,10 +89,64 @@ const GAP = 56;
 /** Body horizontal padding (left + right) — kept in sync with the injected CSS. */
 const PAD_X = 48;
 
-/** Build the resource URL for a spine item's html. */
+/** Build the resource URL for a spine item's html (or an in-book sub-resource). */
 function resourceUrl(fileId: number, opfDir: string | undefined, href: string): string {
   const entry = entryPathFor(opfDir, href);
   return `/api/reader/epub/${fileId}/resource?path=${encodeURIComponent(entry)}`;
+}
+
+const XLINK_NS = 'http://www.w3.org/1999/xlink';
+
+/**
+ * Rewrite relative sub-resource attributes (`<link href>`, `<img src>`, SVG
+ * `<image href / xlink:href>`) inside the loaded EPUB document so they point at
+ * `/api/reader/epub/{fileId}/resource?path=...`. Without this, relative URLs in
+ * a document loaded from `.../resource?path=OEBPS%2Fch1.xhtml` resolve against
+ * `/api/reader/epub/{fileId}/` and 404.
+ */
+export function rewriteEpubSubresources(
+  doc: Document,
+  fileId: number,
+  itemEntry: string,
+  onAssetLoad?: () => void,
+): void {
+  const slash = itemEntry.lastIndexOf('/');
+  const itemDir = slash === -1 ? '' : itemEntry.slice(0, slash);
+  const toResource = (raw: string | null): string | null => {
+    if (!raw || raw.startsWith('#') || raw.startsWith('/')) return null;
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) return null;
+    const hashIdx = raw.indexOf('#');
+    const rel = hashIdx === -1 ? raw : raw.slice(0, hashIdx);
+    const frag = hashIdx === -1 ? '' : raw.slice(hashIdx);
+    if (!rel) return null;
+    const resolved = entryPathFor(itemDir, rel);
+    return `/api/reader/epub/${fileId}/resource?path=${encodeURIComponent(resolved)}${frag}`;
+  };
+
+  for (const el of doc.querySelectorAll('link[href]')) {
+    const next = toResource(el.getAttribute('href'));
+    if (next) {
+      if (onAssetLoad) el.addEventListener('load', onAssetLoad, { once: true });
+      el.setAttribute('href', next);
+    }
+  }
+  for (const el of doc.querySelectorAll('img[src]')) {
+    const next = toResource(el.getAttribute('src'));
+    if (next) {
+      if (onAssetLoad) el.addEventListener('load', onAssetLoad, { once: true });
+      el.setAttribute('src', next);
+    }
+  }
+  for (const el of doc.querySelectorAll('image')) {
+    const nextHref = toResource(el.getAttribute('href'));
+    if (nextHref) el.setAttribute('href', nextHref);
+    const xlink = el.getAttributeNS(XLINK_NS, 'href') ?? el.getAttribute('xlink:href');
+    const nextXlink = toResource(xlink);
+    if (nextXlink) {
+      el.setAttributeNS(XLINK_NS, 'xlink:href', nextXlink);
+      if (!el.hasAttribute('href')) el.setAttribute('href', nextXlink);
+    }
+  }
 }
 
 /**
@@ -136,7 +190,10 @@ export function EpubIframe({
   onScrollPosRef.current = onScrollPos;
   const scrollSeedRef = useRef(scrollSeed);
   scrollSeedRef.current = scrollSeed;
+  const pageRef = useRef(page);
+  pageRef.current = page;
 
+  const itemEntry = entryPathFor(opfDir, item.href);
   const src = resourceUrl(fileId, opfDir, item.href);
   const paged = pageMode === 'paged';
 
@@ -146,49 +203,52 @@ export function EpubIframe({
   }, [src]);
 
   /** Inject the controlled stylesheet + measure. Returns the measured count. */
-  const apply = useCallback((): number => {
-    const iframe = iframeRef.current;
-    const container = containerRef.current;
-    if (!iframe || !container) return 1;
-    const doc = iframe.contentDocument;
-    if (!doc || !doc.body) return 1;
+  const apply = useCallback(
+    (onAssetLoad?: () => void): number => {
+      const iframe = iframeRef.current;
+      const container = containerRef.current;
+      if (!iframe || !container) return 1;
+      const doc = iframe.contentDocument;
+      if (!doc || !doc.body) return 1;
 
-    const vw = container.clientWidth;
-    const vh = container.clientHeight;
-    const fontDecl = fontFamilyDecl(fontKey);
+      const vw = container.clientWidth;
+      const vh = container.clientHeight;
+      const fontDecl = fontFamilyDecl(fontKey);
 
-    // The `--reader-*` tokens are defined on the parent's themed element and
-    // do not cross the iframe boundary. Resolve them from the nearest
-    // `data-reader-theme` ancestor (ReaderRoot's div) and mirror the computed
-    // literals into the iframe so the `var()` references below resolve.
-    const themed =
-      container.closest('[data-reader-theme]') ??
-      (typeof document !== 'undefined' ? document.documentElement : null);
-    let rootVars = '';
-    if (themed && typeof getComputedStyle === 'function') {
-      const cs = getComputedStyle(themed);
-      const decls = READER_VARS.map((name) => {
-        const value = cs.getPropertyValue(name).trim();
-        return value ? `${name}: ${value};` : '';
-      }).join(' ');
-      rootVars = `:root { ${decls} }`;
-    }
+      rewriteEpubSubresources(doc, fileId, itemEntry, onAssetLoad);
 
-    // The dyslexic font's @font-face (data: URLs) lives in its own element so
-    // the large rule is written once, not on every re-measure.
-    const faceCss = fontFaceCss(fontKey);
-    syncFontFace(doc, faceCss);
+      // The `--reader-*` tokens are defined on the parent's themed element and
+      // do not cross the iframe boundary. Resolve them from the nearest
+      // `data-reader-theme` ancestor (ReaderRoot's div) and mirror the computed
+      // literals into the iframe so the `var()` references below resolve.
+      const themed =
+        container.closest('[data-reader-theme]') ??
+        (typeof document !== 'undefined' ? document.documentElement : null);
+      let rootVars = '';
+      if (themed && typeof getComputedStyle === 'function') {
+        const cs = getComputedStyle(themed);
+        const decls = READER_VARS.map((name) => {
+          const value = cs.getPropertyValue(name).trim();
+          return value ? `${name}: ${value};` : '';
+        }).join(' ');
+        rootVars = `:root { ${decls} }`;
+      }
 
-    let style = doc.getElementById('rd-inject') as HTMLStyleElement | null;
-    if (!style) {
-      style = doc.createElement('style');
-      style.id = 'rd-inject';
-      doc.head.appendChild(style);
-    }
+      // The dyslexic font's @font-face (data: URLs) lives in its own element so
+      // the large rule is written once, not on every re-measure.
+      const faceCss = fontFaceCss(fontKey);
+      syncFontFace(doc, faceCss);
 
-    const common = `
+      let style = doc.getElementById('rd-inject') as HTMLStyleElement | null;
+      if (!style) {
+        style = doc.createElement('style');
+        style.id = 'rd-inject';
+        doc.head.appendChild(style);
+      }
+
+      const common = `
       ${rootVars}
-      html, body { margin: 0; }
+      html, body { margin: 0 !important; }
       body {
         ${fontDecl}
         font-size: ${fontSize}px;
@@ -201,30 +261,36 @@ export function EpubIframe({
       a { color: var(--reader-accent, inherit); }
     `;
 
-    if (paged) {
-      style.textContent = `
+      if (paged) {
+        style.textContent = `
         ${common}
         html, body { height: ${vh}px; overflow: hidden; }
         body {
-          column-width: ${vw}px;
+          column-width: ${vw - PAD_X}px;
           column-gap: ${GAP}px;
           column-fill: auto;
           height: ${vh}px;
-          padding: 0 ${PAD_X / 2}px;
-          transition: transform .34s cubic-bezier(.4,0,.2,1);
+          padding: 0 ${PAD_X / 2}px !important;
         }
+        svg { max-height: 100%; }
       `;
-      // Force reflow before measuring.
-      void doc.body.offsetWidth;
-      // Single source of truth for the item's real page count. The previous
-      // ceil((scrollWidth + GAP) / step) ignored the body padding and added a
-      // spurious GAP, so it over-counted by one — the keyboard/tap stepper
-      // would then walk onto that phantom blank trailing column while the
-      // slider (which always lands on page 0 of an item) never did.
-      return epubColumnPageCount(doc.body.scrollWidth, vw, GAP, PAD_X);
-    }
+        // Force reflow before measuring.
+        void doc.body.offsetWidth;
+        // Place the page by scrolling the multi-column body rather than sliding
+        // it with a CSS transform: WebKit/Safari leaves columns outside the first
+        // viewport unpainted under translateX when a chapter opens past page 0.
+        const step = vw - PAD_X + GAP;
+        doc.body.style.transform = '';
+        doc.body.scrollLeft = pageRef.current * step;
+        // Single source of truth for the item's real page count. The previous
+        // ceil((scrollWidth + GAP) / step) ignored the body padding and added a
+        // spurious GAP, so it over-counted by one — the keyboard/tap stepper
+        // would then walk onto that phantom blank trailing column while the
+        // slider (which always lands on page 0 of an item) never did.
+        return epubColumnPageCount(doc.body.scrollWidth, vw - PAD_X, GAP, PAD_X);
+      }
 
-    style.textContent = `
+      style.textContent = `
       ${common}
       html, body { height: auto; }
       body {
@@ -234,14 +300,17 @@ export function EpubIframe({
         overflow-x: hidden;
       }
     `;
-    return 1;
-  }, [fontKey, fontSize, lineH, paged, themeKey]);
+      return 1;
+    },
+    [fileId, fontKey, fontSize, itemEntry, lineH, paged, themeKey],
+  );
 
-  // Re-measure on load, on settings change, and on container resize.
+  // Re-measure on load, on settings change, on rewritten stylesheet/image load,
+  // and on container resize.
   useLayoutEffect(() => {
     if (!loaded) return;
     const run = () => {
-      const count = apply();
+      const count = apply(run);
       onPageCountRef.current(count);
     };
     run();
@@ -254,15 +323,19 @@ export function EpubIframe({
     return () => ro.disconnect();
   }, [loaded, apply]);
 
-  // Apply the per-page translateX imperatively (paged mode).
+  // Place the multi-column body on `page` by scrolling (Safari/WebKit leaves
+  // off-first-page columns blank when slid via CSS transform).
   useLayoutEffect(() => {
     if (!loaded || !paged) return;
     const iframe = iframeRef.current;
     const container = containerRef.current;
     const doc = iframe?.contentDocument;
     if (!doc?.body || !container) return;
-    const step = container.clientWidth + GAP;
-    doc.body.style.transform = `translateX(${-page * step}px)`;
+    // One column is the content box (the width less the body padding): a
+    // wider column-width is clamped to it, so the strip steps by this much.
+    const step = container.clientWidth - PAD_X + GAP;
+    doc.body.style.transform = '';
+    doc.body.scrollLeft = page * step;
   }, [loaded, paged, page, fontKey, fontSize, lineH]);
 
   // Scroll-mode: seed offset on entry; report position on scroll.

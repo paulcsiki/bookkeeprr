@@ -594,14 +594,13 @@ export function FloatingBar({
     Keyboard.isVisible() ? (Keyboard.metrics()?.height ?? 0) : 0,
   );
   useEffect(() => {
-    const show = Keyboard.addListener(
-      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
-      (e) => setKeyboard(e.endCoordinates.height),
+    // Lift after the keyboard has settled (`keyboardDidShow`), not on
+    // `keyboardWillShow`: on iOS 27 lifting mid-animation leaves UIKit's
+    // accessibility frame for the floating bar at its pre-keyboard position.
+    const show = Keyboard.addListener('keyboardDidShow', (e) =>
+      setKeyboard(e.endCoordinates.height),
     );
-    const hide = Keyboard.addListener(
-      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide',
-      () => setKeyboard(0),
-    );
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboard(0));
     return () => {
       show.remove();
       hide.remove();

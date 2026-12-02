@@ -96,15 +96,16 @@ export function StatTile({
       <View
         style={{
           flexDirection: 'row',
+          flexWrap: 'wrap',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 4,
+          columnGap: 4,
+          rowGap: 2,
         }}
       >
-        <Text
-          numberOfLines={1}
-          style={[text.eyebrow, { flexShrink: 1, fontSize: 10.5, color: t.textMuted }]}
-        >
+        {/* The label never truncates: when the label and the trailing delta
+            don't fit on one line (narrow tiles), the delta wraps below. */}
+        <Text numberOfLines={1} style={[text.eyebrow, { fontSize: 10.5, color: t.textMuted }]}>
           {label}
         </Text>
         {trailing}

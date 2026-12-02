@@ -84,7 +84,7 @@ describe('MobileAppDialog', () => {
       within(row)
         .getByRole('link', { name: /Google Play/i })
         .getAttribute('href'),
-    ).toBe('https://play.google.com/store/apps/details?id=com.bookkeeprr.app');
+    ).toBe('https://play.google.com/apps/testing/com.bookkeeprr.app');
     expect(within(row).getAllByRole('link')).toHaveLength(2);
   });
 

@@ -1,13 +1,15 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { pageMetadata } from '../../lib/seo';
 import { Topbar } from '../components/Topbar';
 import { Footer } from '../components/Footer';
 
-export const metadata: Metadata = {
-  title: 'Privacy Policy · bookkeeprr',
+export const metadata: Metadata = pageMetadata({
+  title: 'Privacy Policy - bookkeeprr',
   description:
-    'What bookkeeprr collects: nothing. Self-hosted software with no telemetry, and a static website with no tracking or analytics.',
-};
+    'What bookkeeprr collects: nothing. Self-hosted software with no telemetry, and a website with no tracking or analytics.',
+  path: '/privacy/',
+});
 
 const muted = { color: 'var(--muted)' } as const;
 const h2 = {
@@ -82,7 +84,8 @@ export default function Privacy(): React.JSX.Element {
               <li>
                 The only outbound network traffic is to the services you configure yourself: your
                 indexers, the metadata providers you enable (such as AniList, Google Books, and Open
-                Library), and your qBittorrent instance.
+                Library), and the download clients you connect (such as qBittorrent, rTorrent, or
+                Suwayomi).
               </li>
               <li>
                 For convenience the app can query GitHub&apos;s public releases API to check whether

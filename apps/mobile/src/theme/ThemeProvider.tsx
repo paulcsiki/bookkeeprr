@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Appearance, Platform, useColorScheme } from 'react-native';
+import { Appearance, useColorScheme } from 'react-native';
 import * as SecureStore from '@/lib/secure-storage';
 import {
   tokens as TOKEN_MAP,
@@ -67,17 +67,16 @@ export function ThemeProvider({
   const [hydrated, setHydrated] = useState(false);
   const systemScheme = useColorScheme();
   // Tell the OS which scheme the app is in, so the window, system alerts,
-  // pickers, the keyboard and the Save Password sheet follow the app's own pick
-  // and not only the phone's. 'unspecified' hands control back to the phone.
-  // `useColorScheme` then reports the forced value, so leaving a forced mode
-  // must re-read it: its store is refreshed synchronously by setColorScheme, and
-  // the tick re-renders this provider to pick the real device value up again.
-  // iOS only: on Android this is AppCompatDelegate.setDefaultNightMode, which can
-  // recreate the activity (losing navigation and reader state), also at launch.
-  // Owed: verify on the Android harness, then drop the gate (mobile-handoff.md).
+  // pickers, the keyboard, the Android navigation bar and the iOS Save Password
+  // sheet follow the app's own pick and not only the phone's. 'unspecified'
+  // hands control back to the phone. `useColorScheme` then reports the forced
+  // value, so leaving a forced mode must re-read it: its store is refreshed
+  // synchronously by setColorScheme, and the tick re-renders this provider to
+  // pick the real device value up again. On Android `uiMode` is in
+  // `MainActivity`'s `configChanges`, so `setDefaultNightMode` updates the
+  // configuration and system bars in place without recreating the activity.
   const [, setTick] = useState(0);
   useEffect(() => {
-    if (Platform.OS !== 'ios') return;
     Appearance.setColorScheme(mode === 'system' ? 'unspecified' : mode);
     setTick((n) => n + 1);
   }, [mode]);

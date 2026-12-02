@@ -7,7 +7,10 @@ import { EmptyState, Ring } from '@/components/kit';
 import type { DashboardResponse } from '@/api/schemas';
 import { minsLabel } from '../model';
 import { HeaderTextButton } from './parts';
-import { WidgetCard } from './panel';
+import { WidgetCard, useWidgetPanel } from './panel';
+
+/** Below this card width, three goal tiles side-by-side clip their labels; stack as rows. */
+export const GOALS_STACK_BELOW_WIDTH = 340;
 
 type GoalItem = {
   key: 'yearly' | 'weekly' | 'streak';
@@ -35,6 +38,7 @@ export function GoalsWidget({
   editDisabled?: boolean | undefined;
 }) {
   const t = useTokens();
+  const panel = useWidgetPanel();
   const g = goals.goals;
   const items: GoalItem[] = [];
   if (g.yearlyBooks != null) {
@@ -87,6 +91,8 @@ export function GoalsWidget({
     );
   }
 
+  const stacked = panel.width != null && panel.width < GOALS_STACK_BELOW_WIDTH && items.length > 1;
+
   return (
     <WidgetCard
       testID="home-widget-goals"
@@ -101,9 +107,66 @@ export function GoalsWidget({
         />
       }
     >
-      <View style={{ flexDirection: 'row', gap: 8 }}>
+      <View testID="home-goals-list" style={{ flexDirection: stacked ? 'column' : 'row', gap: 8 }}>
         {items.map((it) => {
           const done = it.max > 0 && it.value >= it.max;
+          if (stacked) {
+            return (
+              <View
+                key={it.key}
+                testID={`home-goal-${it.key}`}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 12,
+                  borderRadius: 14,
+                  backgroundColor: t.elevated,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                }}
+              >
+                <Ring
+                  value={it.value}
+                  max={it.max}
+                  size={44}
+                  thickness={5}
+                  color={done ? t.ok : t.primary}
+                  track={t.elevated2}
+                >
+                  {done ? (
+                    <View testID={`home-goal-${it.key}-met`}>
+                      <Check size={16} color={t.ok} strokeWidth={3} />
+                    </View>
+                  ) : (
+                    it.inner
+                  )}
+                </Ring>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      fontFamily: fonts.sans.semibold,
+                      fontSize: 13,
+                      color: t.text,
+                    }}
+                  >
+                    {it.label}
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      marginTop: 2,
+                      fontFamily: fonts.mono.regular,
+                      fontSize: 11,
+                      color: t.textMuted,
+                    }}
+                  >
+                    {it.fact}
+                  </Text>
+                </View>
+              </View>
+            );
+          }
           return (
             <View
               key={it.key}

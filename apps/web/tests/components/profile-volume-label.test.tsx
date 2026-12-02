@@ -138,3 +138,14 @@ describe('ActivityTimeline — volume label', () => {
     expect(screen.queryByText(/Issue/)).toBeNull();
   });
 });
+
+describe('activityVerb', () => {
+  it('says listened for audiobooks and read for everything else', async () => {
+    const { activityVerb } = await import('@/app/(app)/profile/[userId]/ProfileSections');
+    expect(activityVerb('started', 'audiobook').v).toBe('started listening to');
+    expect(activityVerb('finished', 'audiobook').v).toBe('listened to');
+    expect(activityVerb('started', 'ebook').v).toBe('started reading');
+    expect(activityVerb('grabbed', 'audiobook').v).toBe('grabbed');
+    expect(activityVerb('weird', null).v).toBe('weird');
+  });
+});

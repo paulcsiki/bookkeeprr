@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useLayout } from '@/responsive/useLayout';
+import { readerChromeInsets } from './lib/chrome-insets';
 import { WebView } from 'react-native-webview';
 import type { WebViewMessageEvent } from 'react-native-webview';
 import { useAuth } from '@/auth/AuthContext';
@@ -104,7 +106,7 @@ type WebViewMsg =
  * never the account bearer. A `<meta name="referrer" content="no-referrer">` is
  * injected so the token-bearing URL is not leaked via the Referer header.
  */
-function buildInjectedJs(opts: {
+export function buildInjectedJs(opts: {
   palette: ReaderPalette;
   fontScale: number;
   lineHeight: number;
@@ -154,27 +156,75 @@ function buildInjectedJs(opts: {
     // carrying the current token is left alone so nothing refetches for no
     // reason.
     var tok=${JSON.stringify(resourceToken)};
-    if(tok){
-      var origin=window.location.origin;
-      var withTok=function(url){
+    if(window.location.protocol!=='file:'){
+      var cur;
+      try{ cur=new URL(window.location.href); }catch(e){ cur=null; }
+      var docPath=cur&&cur.pathname.slice(-9)==='/resource'?cur.searchParams.get('path'):null;
+      var docDir=docPath&&docPath.indexOf('/')!==-1?docPath.slice(0,docPath.lastIndexOf('/')):'';
+      var joinRel=function(base, rel){
+        var raw=(base?base+'/'+rel:rel).split('/');
+        var out=[];
+        for(var k=0;k<raw.length;k++){
+          var seg=raw[k];
+          if(!seg||seg==='.') continue;
+          try{ seg=decodeURIComponent(seg); }catch(e){}
+          if(seg==='..') out.pop();
+          else out.push(seg);
+        }
+        return out.join('/');
+      };
+      var rewriteUrl=function(url){
+        if(!url||url.charAt(0)==='#') return url;
+        if(cur&&docPath!==null&&url.charAt(0)!=='/'&&!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url)){
+          var hi=url.indexOf('#');
+          var rp=hi===-1?url:url.slice(0,hi);
+          var fg=hi===-1?'':url.slice(hi);
+          if(rp){
+            var ru=new URL(cur.pathname, cur.origin);
+            ru.searchParams.set('path', joinRel(docDir, rp));
+            if(tok) ru.searchParams.set('token', tok);
+            return ru.href+fg;
+          }
+        }
+        if(!tok||!cur) return url;
         try{
           var u=new URL(url, window.location.href);
-          if(u.origin!==origin) return url;
+          if(u.origin!==cur.origin) return url;
           if(u.searchParams.get('token')===tok) return url;
           u.searchParams.set('token', tok);
           return u.href;
         }catch(e){ return url; }
       };
+      var notifyAsset=function(){
+        try{ window.ReactNativeWebView.postMessage(JSON.stringify({type:'fontReady'})); }catch(e){}
+      };
       var retok=function(el, attr){
         var v=el.getAttribute(attr);
         if(!v) return;
-        var next=withTok(v);
-        if(next!==v) el.setAttribute(attr, next);
+        var next=rewriteUrl(v);
+        if(next!==v){
+          if(el.addEventListener) el.addEventListener('load', notifyAsset, {once:true});
+          el.setAttribute(attr, next);
+        }
       };
       var links=document.querySelectorAll('link[href]');
       for(var i=0;i<links.length;i++) retok(links[i], 'href');
       var imgs=document.querySelectorAll('img[src]');
       for(var j=0;j<imgs.length;j++) retok(imgs[j], 'src');
+      var svgImgs=document.querySelectorAll('image');
+      var xns='http://www.w3.org/1999/xlink';
+      for(var m=0;m<svgImgs.length;m++){
+        retok(svgImgs[m], 'href');
+        var xv=(svgImgs[m].getAttributeNS&&svgImgs[m].getAttributeNS(xns,'href'))||svgImgs[m].getAttribute('xlink:href');
+        if(xv){
+          var xn=rewriteUrl(xv);
+          if(xn!==xv){
+            if(svgImgs[m].setAttributeNS) svgImgs[m].setAttributeNS(xns,'xlink:href',xn);
+            else svgImgs[m].setAttribute('xlink:href',xn);
+            if(!svgImgs[m].getAttribute('href')) svgImgs[m].setAttribute('href',xn);
+          }
+        }
+      }
     }
     var ink=${JSON.stringify(ink)};
     var pageBg=${JSON.stringify(pageBg)};
@@ -199,7 +249,7 @@ function buildInjectedJs(opts: {
     var s=document.getElementById('rd-inject');
     if(!s){ s=document.createElement('style'); s.id='rd-inject'; hostEl.appendChild(s); }
     var vw=window.innerWidth, vh=window.innerHeight;
-    var common='html,body{margin:0;}'
+    var common='html,body{margin:0 !important;}'
       +'body{font-size:'+fontSize+'px !important;line-height:'+lineH+';color:'+ink+' !important;background:'+pageBg+' !important;box-sizing:border-box;-webkit-text-size-adjust:100%;}'
       +'p,li,blockquote,dd{line-height:'+lineH+';}'
       +'img,svg,video{max-width:100%;height:auto;}'
@@ -208,20 +258,22 @@ function buildInjectedJs(opts: {
       +fontRule;
     if(paged){
       var twoCols=${columns === 2 ? 'true' : 'false'};
-      // Two columns: the content box (device width less the 24px side padding)
-      // holds exactly two columns and a gap, so a page turn moves one content
-      // width plus a gap. One column keeps the original strip geometry.
+      // The content box (device width less the 24px side padding) holds one
+      // column, or two and a gap, so a page turn moves one content width plus
+      // a gap: exactly the device width. The column width is set to fit the
+      // box, never wider: a wider column is clamped to the box and the strip
+      // then steps by less than a page turn moves (text cut at the left edge).
       var contentW=vw-48;
-      var colW=twoCols?Math.max(80,Math.floor((contentW-gap)/2)):vw;
+      var colW=twoCols?Math.max(80,Math.floor((contentW-gap)/2)):contentW;
       s.textContent=common
         +'html,body{height:'+vh+'px;overflow:hidden;}'
-        +'body{column-width:'+colW+'px;column-gap:'+gap+'px;column-fill:auto;height:'+vh+'px;padding:${padTop}px 24px ${padBottom}px;transition:transform .3s ease;}';
+        +'body{column-width:'+colW+'px;column-gap:'+gap+'px;column-fill:auto;height:'+vh+'px;padding:${padTop}px 24px ${padBottom}px !important;}';
       void document.body.offsetWidth;
-      var step=twoCols?(contentW+gap):(vw+gap);
-      var count=twoCols
-        ?Math.max(1,Math.ceil((document.body.scrollWidth-24+gap)/step-0.1))
-        :Math.max(1,Math.ceil((document.body.scrollWidth+gap)/step));
-      document.body.style.transform='translateX('+(-page*step)+'px)';
+      var step=contentW+gap;
+      var count=Math.max(1,Math.ceil((document.body.scrollWidth-24+gap)/step-0.1));
+      // Place the chapter on its page by scrolling the body (see pageTurnJs).
+      document.body.style.transform='';
+      document.body.scrollLeft=page*step;
       window.ReactNativeWebView.postMessage(JSON.stringify({type:'pageCount',count:count}));
     } else {
       s.textContent=common
@@ -253,6 +305,17 @@ function buildInjectedJs(opts: {
     }
     true;
   })();`;
+}
+
+/**
+ * Move the column strip to `page`. The body is the scroll container of its
+ * columns (overflow hidden, so only code scrolls it): scrolling it keeps
+ * WKWebView painting the page. Sliding the body with a CSS transform left
+ * every column outside the first unpainted (a blank page) when a chapter
+ * opened on a later page, until a relayout (a settings change) repainted it.
+ */
+export function pageTurnJs(page: number): string {
+  return `(function(){var vw=window.innerWidth;document.body.scrollLeft=${page}*(vw);})();true;`;
 }
 
 export interface EpubWebViewProps {
@@ -321,8 +384,8 @@ export function EpubWebView({
   const insets = useSafeAreaInsets();
   // Keep the first and last lines clear of the floating top bar and the
   // bottom action bar's resting edge.
-  const padTop = insets.top + 56;
-  const padBottom = insets.bottom + 48;
+  const { isTablet } = useLayout();
+  const { top: padTop, bottom: padBottom } = readerChromeInsets(isTablet, insets);
   const { state } = useAuth();
   // The account bearer authenticates the MAIN document via the Authorization
   // header only — it is never placed in a URL.
@@ -574,9 +637,7 @@ export function EpubWebView({
   // (a changed `injectedJavaScript` prop only runs on the next load).
   useEffect(() => {
     if (!loadedRef.current || scrollMode) return;
-    webRef.current?.injectJavaScript(
-      `(function(){var vw=window.innerWidth;document.body.style.transform='translateX('+(-${page}*(${columns === 2 ? 'vw' : 'vw+48'}))+'px)';})();true;`,
-    );
+    webRef.current?.injectJavaScript(pageTurnJs(page));
   }, [page, scrollMode, columns]);
 
   const commitAt = useCallback(
@@ -693,7 +754,7 @@ export function EpubWebView({
         var el=document.getElementById(f)||(document.getElementsByName(f)||[])[0];
         if(!el) return;
         if(${scrollMode ? 'true' : 'false'}){ el.scrollIntoView(); return; }
-        var vw=window.innerWidth, step=${columns === 2 ? 'vw' : 'vw+48'};
+        var vw=window.innerWidth, step=vw;
         var x=el.getBoundingClientRect().left+${pageRef.current}*step;
         window.ReactNativeWebView.postMessage(JSON.stringify({type:'fragmentPage',page:Math.max(0,Math.floor(x/step))}));
       })();true;`);

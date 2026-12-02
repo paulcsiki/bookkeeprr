@@ -147,6 +147,12 @@ describe('unit line', () => {
     expect(unitLine(e({ contentType: 'audio', seriesTitle: 'Dune' }))).toBe('');
     expect(unitLine(e({ contentType: 'audio', volumeTitle: 'Dune Messiah' }))).toBe('Dune Messiah');
   });
+  it('drops a placeholder title that only repeats the number', () => {
+    expect(unitLine(e({ volumeNumber: 112, volumeTitle: 'Volume 112' }))).toBe('Vol. 112');
+    expect(unitLine(e({ contentType: 'comic', volumeNumber: 51, volumeTitle: 'Issue 51' }))).toBe(
+      '#51',
+    );
+  });
 });
 
 describe('filters and counts', () => {

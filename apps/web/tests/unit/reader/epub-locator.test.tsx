@@ -43,6 +43,7 @@ vi.mock('@/lib/api-fetch', () => ({
 }));
 
 import { TextReader } from '@/components/reader/TextReader';
+import { rewriteEpubSubresources } from '@/components/reader/EpubIframe';
 
 function manifest(locator: ReaderLocator = null, position = 0): ReaderManifest {
   return {
@@ -231,8 +232,28 @@ describe('EPUB locator format', () => {
     expect(decodeURIComponent(container.querySelector('iframe')!.getAttribute('src')!)).toContain(
       'ch2.xhtml',
     );
-    expect(body.style.transform).toBe(`translateX(${-2 * 456}px)`);
+    // One page steps a column: the 400px frame less 48px of padding, plus the 56px gap.
+    // Placed via scrollLeft (not translateX, which leaves off-first pages blank in Safari).
+    expect(body.style.transform).toBe('');
+    expect(body.scrollLeft).toBe(2 * 408);
     // Spine item 2 of 2, page 3 of 4: (1 + 2/4) / 2 = 75%.
     expect(screen.getByTestId('reader-rail-right').textContent).toBe('75%');
+  });
+
+  it('rewrites relative stylesheet, img and SVG image URLs to the EPUB resource route', () => {
+    const doc = document.implementation.createHTMLDocument('ch');
+    doc.head.innerHTML = '<link rel="stylesheet" href="../Styles/book.css" />';
+    doc.body.innerHTML =
+      '<img src="images/fig%201.png" /><svg><image xlink:href="../cover.jpeg" /></svg>';
+    rewriteEpubSubresources(doc, 66, 'OEBPS/Text/ch1.xhtml');
+    expect(doc.querySelector('link')!.getAttribute('href')).toBe(
+      '/api/reader/epub/66/resource?path=OEBPS%2FStyles%2Fbook.css',
+    );
+    expect(doc.querySelector('img')!.getAttribute('src')).toBe(
+      '/api/reader/epub/66/resource?path=OEBPS%2FText%2Fimages%2Ffig%201.png',
+    );
+    expect(doc.querySelector('image')!.getAttribute('href')).toBe(
+      '/api/reader/epub/66/resource?path=OEBPS%2Fcover.jpeg',
+    );
   });
 });

@@ -1,7 +1,12 @@
 package com.bookkeeprr.app
 
+import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowInsetsControllerCompat
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -12,10 +17,45 @@ import com.swmansion.rnscreens.fragment.restoration.RNScreensFragmentFactory
 import com.zoontek.rnbootsplash.RNBootSplash
 
 class MainActivity : ReactActivity() {
+  private var lastUiNightMode: Int = -1
+
   override fun onCreate(savedInstanceState: Bundle?) {
     supportFragmentManager.fragmentFactory = RNScreensFragmentFactory()
     RNBootSplash.init(this, R.style.BootTheme)
     super.onCreate(null)
+    syncSystemBars(resources.configuration)
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    if ((newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK) != lastUiNightMode) {
+      syncSystemBars(newConfig)
+    }
+  }
+
+  /**
+   * Keeps the edge-to-edge navigation and status bars matching the active
+   * night mode (`Appearance.setColorScheme` or the phone's own setting under
+   * System), since `uiMode` is handled in place without recreating the activity.
+   */
+  private fun syncSystemBars(config: Configuration) {
+    val nightBits = config.uiMode and Configuration.UI_MODE_NIGHT_MASK
+    lastUiNightMode = nightBits
+    val isNight = nightBits == Configuration.UI_MODE_NIGHT_YES
+    val barStyle =
+      if (isNight) {
+        SystemBarStyle.dark(Color.TRANSPARENT)
+      } else {
+        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+      }
+    enableEdgeToEdge(barStyle, barStyle)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      window.isNavigationBarContrastEnforced = false
+    }
+    WindowInsetsControllerCompat(window, window.decorView).let { controller ->
+      controller.isAppearanceLightNavigationBars = !isNight
+      controller.isAppearanceLightStatusBars = !isNight
+    }
   }
 
   /**

@@ -1,7 +1,9 @@
+import type { DownloadUnit } from '@/features/downloads/model';
 import {
   buildDownloadGroups,
   fmtBytes,
   groupPickState,
+  groupProgress,
   pickedBytes,
   pickedLabel,
   sortGroups,
@@ -182,4 +184,47 @@ it('volumeReadableKey matches unit keys per content type', () => {
   expect(volumeReadableKey('manga', { id: 3, libraryFileId: 12 })).toBe('page:file:12');
   expect(volumeReadableKey('manga', { id: 3, libraryFileId: null })).toBeNull();
   expect(volumeReadableKey('audio', { id: 3 })).toBe('audio:vol:3');
+});
+
+describe('groupProgress', () => {
+  const unit = (state: DownloadUnit['state'], pct?: number, key = 'a') => ({
+    key,
+    readableKey: key,
+    source: 'store' as const,
+    label: key,
+    bytes: 5 * MB,
+    state,
+    pct,
+    downloadedAt: 0,
+  });
+  const grp = (units: DownloadUnit[]) => ({
+    id: 'g',
+    title: 'Bleach',
+    type: 'manga' as const,
+    coverUrl: null,
+    seriesId: 1,
+    units,
+    bytes: 0,
+    latest: 0,
+  });
+
+  it('is null when everything is done', () => {
+    expect(groupProgress(grp([unit('done', undefined, 'a')]))).toBeNull();
+  });
+  it('averages pct across all units with a known total', () => {
+    const p = groupProgress(grp([unit('downloading', 50, 'a'), unit('done', undefined, 'b')]));
+    expect(p).toEqual({ state: 'downloading', pct: 75, active: 1 });
+  });
+  it('is indeterminate while downloading at 0', () => {
+    expect(groupProgress(grp([unit('downloading', 0)]))?.pct).toBeNull();
+  });
+  it('reports paused and failed with their last pct', () => {
+    expect(groupProgress(grp([unit('paused', 40)]))).toMatchObject({ state: 'paused', pct: 40 });
+    expect(groupProgress(grp([unit('failed', 10)]))).toMatchObject({ state: 'failed', pct: 10 });
+  });
+  it('prefers downloading over paused', () => {
+    expect(groupProgress(grp([unit('paused', 10, 'a'), unit('downloading', 10, 'b')]))?.state).toBe(
+      'downloading',
+    );
+  });
 });

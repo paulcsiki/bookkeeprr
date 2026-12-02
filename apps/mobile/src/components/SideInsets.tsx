@@ -56,9 +56,33 @@ export function useNativeModalSidePadding(): ViewStyle {
   return nativeModalSidePadding(Platform.OS, useWindowSideInsets());
 }
 
+/**
+ * iOS 27's foldable inner display (`951x669` landscape, sensor strip on the
+ * right) can report its 84 pt sensor-strip inset on `top` (`top >= 64, left = 0,
+ * right = 0`) when the root scene switches displays. No iPad (`top <= 25` in
+ * landscape) or landscape iPhone (`top = 0`) ever reports `top >= 64` while
+ * `width > height`; move that mis-rotated sensor-strip inset to `right`.
+ */
+export function normalizeFoldableInsets<
+  T extends { top: number; bottom: number; left: number; right: number },
+>(os: string, width: number, height: number, insets: T): T {
+  if (
+    os === 'ios' &&
+    width > height &&
+    insets.top >= 64 &&
+    insets.left === 0 &&
+    insets.right === 0
+  ) {
+    return { ...insets, top: 0, right: insets.top };
+  }
+  return insets;
+}
+
 export function SideInsetsRoot({ children }: { children: ReactNode }) {
   const t = useTokens();
-  const insets = useSafeAreaInsets();
+  const rawInsets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
+  const insets = normalizeFoldableInsets(Platform.OS, width, height, rawInsets);
   const { left, right } = insets;
   const sides = useMemo(() => ({ left, right }), [left, right]);
   const inner = useMemo(() => ({ ...insets, left: 0, right: 0 }), [insets]);
@@ -103,7 +127,9 @@ export function OwnWindowInsets({ children }: { children: ReactNode }) {
 }
 
 function MeasuredWindowSides({ children }: { children: ReactNode }) {
-  const insets = useSafeAreaInsets();
+  const rawInsets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
+  const insets = normalizeFoldableInsets(Platform.OS, width, height, rawInsets);
   const { left, right } = insets;
   const sides = useMemo(() => ({ left, right }), [left, right]);
   const inner = useMemo(() => ({ ...insets, left: 0, right: 0 }), [insets]);

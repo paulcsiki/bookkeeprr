@@ -6,7 +6,6 @@ import {
   KeyboardAvoidingView,
   Modal,
   PanResponder,
-  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -235,9 +234,8 @@ export function Sheet({
       setKeyboard(0);
       return;
     }
-    const ios = Platform.OS === 'ios';
     let focusTimer: ReturnType<typeof setTimeout> | undefined;
-    const show = Keyboard.addListener(ios ? 'keyboardWillShow' : 'keyboardDidShow', (e) => {
+    const show = Keyboard.addListener('keyboardDidShow', (e) => {
       setKeyboard(e.endCoordinates.height);
       // Bring the focused field into view once the panel has resized.
       clearTimeout(focusTimer);
@@ -263,9 +261,7 @@ export function Sheet({
         );
       }, 120);
     });
-    const hide = Keyboard.addListener(ios ? 'keyboardWillHide' : 'keyboardDidHide', () =>
-      setKeyboard(0),
-    );
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboard(0));
     return () => {
       // A pending scroll must not fire after the sheet (or a test) is gone.
       clearTimeout(focusTimer);
@@ -377,7 +373,12 @@ export function Sheet({
                   marginRight: Math.max(side.right, 8),
                   marginBottom: Math.max(insets.bottom, 8),
                 }
-              : null),
+              : !android
+                ? {
+                    marginLeft: side.left,
+                    marginRight: side.right,
+                  }
+                : null),
           }}
         >
           {floating ? (
@@ -393,8 +394,9 @@ export function Sheet({
               {body}
             </Glass>
           ) : (
-            // Docked: tall iOS sheets (card, hairline top) and every Android
-            // M3 sheet (solid elevated surface, 28dp top corners, no border).
+            // Docked: tall iOS sheets (card, hairline top, inset clear of
+            // notch / foldable sensor strips) and every Android M3 sheet
+            // (solid elevated surface, 28dp top corners, no border).
             <View
               testID={`${testID}-panel`}
               style={{
@@ -402,8 +404,7 @@ export function Sheet({
                 borderTopLeftRadius: 28,
                 borderTopRightRadius: 28,
                 paddingBottom: compact ? 0 : Math.max(insets.bottom, 16),
-                paddingLeft: side.left,
-                paddingRight: side.right,
+                ...(android ? { paddingLeft: side.left, paddingRight: side.right } : null),
                 backgroundColor: android ? t.elevated : t.surface,
                 ...(android ? null : { borderTopWidth: 1, borderColor: t.border }),
               }}

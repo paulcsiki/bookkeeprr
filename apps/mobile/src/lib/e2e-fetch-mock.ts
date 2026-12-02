@@ -836,7 +836,7 @@ on('PATCH', /^\/api\/settings\/matcher\/(?:weights|adult-filter)$/, async (req) 
 on('POST', /^\/api\/settings\/matcher\/replays\/(\d+)\/adopt$/, async (req) =>
   json({ adopted: (await bodyOf<{ replayIds: number[] }>(req)).replayIds.length, failed: [] }),
 );
-on('GET', /^\/api\/settings\/auto-grab$/, () => json({ dryRun: false }));
+on('GET', /^\/api\/settings\/auto-grab$/, () => json({ dryRun: false, stallTimeoutMinutes: 30 }));
 on('PATCH', /^\/api\/settings\/auto-grab$/, async (req) =>
   json({ config: await bodyOf<object>(req) }),
 );

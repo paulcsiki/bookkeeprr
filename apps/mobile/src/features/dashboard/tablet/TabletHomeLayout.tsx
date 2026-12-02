@@ -169,11 +169,19 @@ export function TabletHomeLayout({
             </Text>
           </View>
 
-          <View style={{ marginTop: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <View style={{ flex: 1, minWidth: 0 }}>{chips}</View>
+          <View
+            testID="home-toolbar"
+            style={{
+              marginTop: 16,
+              flexDirection: contentWidth < 820 ? 'column' : 'row',
+              alignItems: contentWidth < 820 ? 'stretch' : 'center',
+              gap: 12,
+            }}
+          >
+            <View style={contentWidth < 820 ? undefined : { flex: 1, minWidth: 0 }}>{chips}</View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               {showPeriod ? (
-                <View style={{ width: 280 }}>
+                <View style={{ width: 280, flexShrink: 1 }}>
                   <Segmented
                     testID="home-period"
                     size="sm"

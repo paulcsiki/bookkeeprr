@@ -1,5 +1,33 @@
 # Changelog
 
+## v1.2.1 - 2026-12-02
+
+### Added
+- Context-aware 404 page inside the web app shell, so a missing page keeps the navigation around it.
+- Custom shelf-themed 404 page on the website.
+- Stalled download timeout setting in Automatic grabbing.
+- Android system color scheme and navigation bar now follow the app's light/dark mode.
+
+### Changed
+- Website SEO metadata, canonical domain, structured data, sitemap and social preview are now aligned.
+- Download progress now shows on collapsed Downloads title rows in the mobile app.
+- Audiobook activity now says "listened" and uses a headphones icon.
+- The Upcoming chips on the calendar now count the Upcoming list.
+- README refreshed with current features, environment variables, Node version and docs links.
+
+### Fixed
+- EPUB pages were blank or misaligned in the paged reader; web EPUB pages are now placed correctly and relative sub-resources load.
+- EPUB text now clears the floating reader bars on tablets and phones.
+- iOS floating save bar and sheets now lift above the keyboard (VoiceOver).
+- iOS tall sheets and the reader's blurred cover no longer overlap side insets.
+- Toolbars and goal tiles no longer truncate on 7-inch and 10-inch tablets; Home and Calendar toolbars wrap on compact screens.
+- Stat tile labels no longer truncate next to their delta.
+- Tablet Home hero backdrop no longer bleeds over the "Also in progress" rail.
+- Calendar no longer repeats placeholder volume titles (e.g. "Vol. 112 · Volume 112").
+- Audiobook player fills the leading column in the portrait two-pane tablet layout.
+- Foldable inner landscape screens with a mis-rotated sensor-strip inset are now handled correctly.
+- Android MainActivity edge-to-edge setup fixed.
+
 ## v1.2.0 - 2026-11-29
 
 ### Security

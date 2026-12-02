@@ -24,19 +24,23 @@
 
 Sonarr and Radarr nailed TV and movies. Readarr and LazyLibrarian handle books reluctantly. **bookkeeprr** is built from the ground up for the formats they treat as second-class: manga, comics, light novels, ebooks, and audiobooks - with the metadata adapters, quality profiles, and naming logic each one actually needs.
 
-It's a single container, self-hosted, runs on **your** database, **your** library, and **your** indexer credentials. No telemetry, no phone-home - the only outbound traffic is the API calls you configure. You bring your own qBittorrent.
+It's a single container, self-hosted, runs on **your** database, **your** library, and **your** indexer credentials. No telemetry, no phone-home - the only outbound traffic is the API calls you configure. You bring your own torrent client (qBittorrent or rTorrent).
 
 ## Features
 
 - **Five content types, first-class** - manga, comics, light novels, ebooks, audiobooks, each with type-aware metadata, covers, and flows.
-- **Rich metadata hydration** - AniList, MangaDex, Google Books, Open Library, ComicVine, and NovelUpdates, with cover + year backfill chains per content type.
+- **Rich metadata hydration** - AniList, MangaDex, MyAnimeList, Google Books, Open Library, ComicVine, NovelUpdates, iTunes, and Audnex, with cover + year backfill chains per content type.
 - **Indexer-driven** - sits on top of the indexers you bring (Prowlarr/Torznab, Nyaa, MyAnonaMouse, and more) and orchestrates search, matching, and grabs.
-- **qBittorrent automation** - monitors series, grabs new volumes, and routes downloads into a clean, templated library.
+- **qBittorrent and rTorrent automation** - monitors series, grabs new volumes, and routes downloads into a clean, templated library, with remote path mapping.
+- **Suwayomi sources** - link a series to a Suwayomi source, browse it in Discover, and pull chapters into the library.
 - **Configurable naming engine** - per-content-type templates so every grab lands where you expect.
 - **Import & scan** - point it at existing folders; read-only by default, with an opt-in one-time rename.
+- **Collections** - group separate books into one collection, or convert standalone books into one.
+- **Release calendar** - upcoming volumes, chapters, and issues, subscribable from any calendar app.
 - **Built-in reader** - read manga, comics, ebooks (EPUB/MOBI/AZW3 via foliate-js), and more, on web and mobile, with progress sync and offline downloads.
 - **Library groups, eight themes, light/dark** - an opinionated, polished UI that's actually pleasant to live in.
-- **Optional auth** - forms, OIDC federation, or reverse-proxy, configured at runtime under Settings. No secrets in your compose file.
+- **Multi-user** - accounts with roles, two-factor, and API keys; sign in with email and password, OIDC, or forward-auth from your reverse proxy, all configured at runtime under Settings. No secrets in your compose file.
+- **Mobile app** - an iOS and Android app for your library, the readers with offline downloads, and settings.
 - **Notifications** - stay on top of new releases and grabs.
 - **AI agents (MCP)** - connect Claude Code, claude.ai, Codex and other MCP clients with just your server URL; approvals are time-limited and can be read-only. See [`docs/mcp.md`](./docs/mcp.md).
 
@@ -49,7 +53,7 @@ bookkeeprr ships as a single image. Drop this `docker-compose.yml` into your sta
 ```yaml
 services:
   bookkeeprr:
-    image: ghcr.io/paulcsiki/bookkeeprr:1.2.0 # or :latest for the newest build
+    image: ghcr.io/paulcsiki/bookkeeprr:1.2.1 # or :latest for the newest build
     container_name: bookkeeprr
     restart: unless-stopped
     ports:
@@ -70,21 +74,23 @@ services:
 docker compose up -d
 ```
 
-Then open `http://localhost:3000`, point it at your qBittorrent and indexers under **Settings**, and add your first series. To upgrade: bump the tag and `docker compose pull && docker compose up -d` - bookkeeprr migrates its database itself.
+Then open `http://localhost:3000`, point it at your torrent client and indexers under **Settings**, and add your first series. To upgrade: bump the tag and `docker compose pull && docker compose up -d` - bookkeeprr migrates its database itself.
 
 ### Configuration
 
 Everything operational is configured in the **Settings** UI at runtime. A few low-level knobs are environment variables (all optional - sensible defaults ship in the container):
 
-| Variable                    | Purpose                                                                                                  | Default (container)     |
-| --------------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------- |
-| `BOOKKEEPRR_DB_PATH`        | SQLite database file                                                                                     | `/config/bookkeeprr.db` |
-| `BOOKKEEPRR_CONFIG_DIR`     | Mutable config (DB, backups, logs)                                                                       | `/config`               |
-| `BOOKKEEPRR_MEDIA_ROOT`     | Parent of your library folders                                                                           | `/media`                |
-| `BOOKKEEPRR_DOWNLOADS_ROOT` | Staging area for Suwayomi chapter downloads and volume bundling (`suwayomi-staging/`, `bundle-staging/`) | `/media/downloads`      |
-| `BOOKKEEPRR_PORT`           | HTTP port                                                                                                | `3000`                  |
-| `BOOKKEEPRR_LOG_LEVEL`      | `fatal`\|`error`\|`warn`\|`info`\|`debug`\|`trace`                                                       | `info`                  |
-| `TZ`                        | Timezone                                                                                                 | -                       |
+| Variable                     | Purpose                                                                                                                                           | Default (container)     |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| `BOOKKEEPRR_DB_PATH`         | SQLite database file                                                                                                                              | `/config/bookkeeprr.db` |
+| `BOOKKEEPRR_CONFIG_DIR`      | Mutable config (DB, backups, logs)                                                                                                                | `/config`               |
+| `BOOKKEEPRR_MEDIA_ROOT`      | Parent of your library folders                                                                                                                    | `/media`                |
+| `BOOKKEEPRR_DOWNLOADS_ROOT`  | Staging area for Suwayomi chapter downloads and volume bundling (`suwayomi-staging/`, `bundle-staging/`)                                          | `/media/downloads`      |
+| `BOOKKEEPRR_PORT`            | HTTP port                                                                                                                                         | `3000`                  |
+| `BOOKKEEPRR_LOG_LEVEL`       | `fatal`\|`error`\|`warn`\|`info`\|`debug`\|`trace`                                                                                                | `info`                  |
+| `BOOKKEEPRR_TRUSTED_PROXIES` | Your reverse proxy addresses or CIDRs; set this if bookkeeprr runs behind a proxy (see the [reverse proxy guide](./docs/deploy.md#reverse-proxy)) | -                       |
+| `BOOKKEEPRR_SETUP_TOKEN`     | Optional token the first-run setup asks for, so nobody else can claim a fresh install                                                             | -                       |
+| `TZ`                         | Timezone                                                                                                                                          | -                       |
 
 See [`docs/deploy.md`](./docs/deploy.md) for the full deployment guide and [`apps/web/.env.example`](./apps/web/.env.example) for the complete list.
 
@@ -98,6 +104,7 @@ See [`docs/deploy.md`](./docs/deploy.md) for the full deployment guide and [`app
 | [`docs/mcp.md`](./docs/mcp.md)           | Connecting AI agents (MCP)   |
 | [`docs/build.md`](./docs/build.md)       | Building from source         |
 | [`docs/maintain.md`](./docs/maintain.md) | Operations & maintenance     |
+| [`docs/features/`](./docs/features)      | How each feature works       |
 
 ## Building from source
 
@@ -113,7 +120,7 @@ pnpm lint         # lint gate
 pnpm build:web    # production build of the web app
 ```
 
-Requires Node 20+ and [pnpm](https://pnpm.io) (`packageManager` is pinned in `package.json`). Full contributor guide: [`docs/build.md`](./docs/build.md).
+Requires Node 26+ and [pnpm](https://pnpm.io) (`packageManager` is pinned in `package.json`). Full contributor guide: [`docs/build.md`](./docs/build.md).
 
 ### Monorepo layout
 
@@ -121,7 +128,7 @@ Requires Node 20+ and [pnpm](https://pnpm.io) (`packageManager` is pinned in `pa
 | ------------------ | ----------------------------------------------------- |
 | `apps/web/`        | Next.js 16 + worker app - the main bookkeeprr service |
 | `apps/mobile/`     | React Native app (iOS/Android)                        |
-| `apps/website/`    | Marketing site (static export)                        |
+| `apps/website/`    | Marketing site (Next.js, server-rendered)             |
 | `packages/tokens/` | Design tokens (CSS + JS), consumed by all apps        |
 | `packages/types/`  | Shared Zod schemas + TS types for domain models       |
 | `packages/logic/`  | Pure helpers (ISBN, formatters) - React Native safe   |

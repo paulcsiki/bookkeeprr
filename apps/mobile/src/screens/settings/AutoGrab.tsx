@@ -18,8 +18,13 @@ import { useIsOnline, useOnlineGate } from '@/features/system/online';
 
 interface Draft {
   dryRun: boolean;
+  stallTimeoutMinutes: number;
   minSeeders: number;
 }
+
+/** Bounds of the stall timeout, as the server validates them. */
+const STALL_MIN = 5;
+const STALL_MAX = 1440;
 
 export default function AutoGrab() {
   const online = useIsOnline();
@@ -31,9 +36,13 @@ export default function AutoGrab() {
 
   const saved: Draft | null =
     grab.data && matcher.data
-      ? { dryRun: grab.data.dryRun, minSeeders: matcher.data.weights.minSeeders }
+      ? {
+          dryRun: grab.data.dryRun,
+          stallTimeoutMinutes: grab.data.stallTimeoutMinutes,
+          minSeeders: matcher.data.weights.minSeeders,
+        }
       : null;
-  const form = useDirty<Draft>(saved ?? { dryRun: false, minSeeders: 1 });
+  const form = useDirty<Draft>(saved ?? { dryRun: false, stallTimeoutMinutes: 30, minSeeders: 1 });
   const { dirty, rebase } = form;
   const seedKey = saved ? JSON.stringify(saved) : '';
   useEffect(() => {
@@ -47,7 +56,12 @@ export default function AutoGrab() {
     if (!saved || !matcher.data) return;
     try {
       // The two settings live behind different endpoints; save what changed.
-      if (d.dryRun !== saved.dryRun) await saveGrab.mutateAsync({ dryRun: d.dryRun });
+      const grabPatch: { dryRun?: boolean; stallTimeoutMinutes?: number } = {};
+      if (d.dryRun !== saved.dryRun) grabPatch.dryRun = d.dryRun;
+      if (d.stallTimeoutMinutes !== saved.stallTimeoutMinutes) {
+        grabPatch.stallTimeoutMinutes = d.stallTimeoutMinutes;
+      }
+      if (Object.keys(grabPatch).length > 0) await saveGrab.mutateAsync(grabPatch);
       if (d.minSeeders !== saved.minSeeders) {
         await saveWeights.mutateAsync({ ...matcher.data.weights, minSeeders: d.minSeeders });
       }
@@ -119,6 +133,21 @@ export default function AutoGrab() {
               onChange={(minSeeders) => form.set({ minSeeders: Math.round(minSeeders) })}
               min={0}
               max={10000}
+            />
+            <NumberStepper
+              testID="autograb-stall-timeout"
+              label="Stalled download timeout"
+              unit="min"
+              hint="A torrent that makes no progress for this long is failed and removed from the torrent client. Its downloaded data is kept. A release that stalls twice is never grabbed again."
+              value={d.stallTimeoutMinutes}
+              onChange={(v) =>
+                form.set({
+                  stallTimeoutMinutes: Math.min(STALL_MAX, Math.max(STALL_MIN, Math.round(v))),
+                })
+              }
+              min={STALL_MIN}
+              max={STALL_MAX}
+              step={5}
             />
           </Card>
         </View>

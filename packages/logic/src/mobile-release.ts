@@ -7,5 +7,5 @@
 export const LATEST_MOBILE_APP = {
   version: '1.0',
   appStoreUrl: 'https://apps.apple.com/ie/app/bookkeeprr/id6773873313',
-  playStoreUrl: 'https://play.google.com/store/apps/details?id=com.bookkeeprr.app',
+  playStoreUrl: 'https://play.google.com/apps/testing/com.bookkeeprr.app',
 } as const;

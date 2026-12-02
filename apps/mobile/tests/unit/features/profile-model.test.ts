@@ -75,7 +75,12 @@ describe('profile model', () => {
     );
     expect(readingTitle([])).toBe("You're reading");
     expect(finishedTitle([{ contentType: 'audio' }])).toBe('Recently listened');
-    expect(activityVerb('finished', 'audio')).toEqual({ verb: 'Listened to', glyph: 'book' });
+    expect(activityVerb('finished', 'audio')).toEqual({ verb: 'Listened to', glyph: 'headphones' });
+    expect(activityVerb('started', 'audio')).toEqual({
+      verb: 'Started listening to',
+      glyph: 'headphones',
+    });
+    expect(activityVerb('started', 'ebook').glyph).toBe('book');
     expect(activityVerb('started', 'manga').verb).toBe('Started reading');
     expect(activityVerb('grabbed', 'manga').glyph).toBe('download');
     expect(activityVerb('imported', null).glyph).toBe('plus');

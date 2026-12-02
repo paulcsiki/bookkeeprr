@@ -290,6 +290,21 @@ describe('audiobook split', () => {
     expect(screen.getByTestId('reader-toc-item-1')).toBeTruthy();
     expect(screen.getByTestId('reader-audio-playpause')).toBeTruthy();
     expect(screen.getByTestId('reader-bookmark-btn')).toBeTruthy();
+    expect(screen.queryByTestId('reader-audio-cover-stage')).toBeNull();
+  });
+
+  it('13-inch tablet portrait (tall two-pane) stacks a flexible cover stage above metadata and controls', async () => {
+    mockSize = { width: 1032, height: 1376 };
+    await renderReader(<AudioReader manifest={audio} onBack={jest.fn()} />);
+    expect(screen.getByTestId('reader-audio-chapters')).toBeTruthy();
+    const stage = screen.getByTestId('reader-audio-cover-stage');
+    expect(stage.props.style).toMatchObject({ flex: 1 });
+    await fireEvent(stage, 'layout', {
+      nativeEvent: { layout: { width: 460, height: 880 } },
+    });
+    expect(screen.getByTestId('reader-audio-cover-placeholder')).toBeTruthy();
+    expect(screen.getByTestId('reader-bookmark-btn')).toBeTruthy();
+    expect(screen.getByTestId('reader-audio-playpause')).toBeTruthy();
   });
 
   it('tablet portrait stacks the same list under the controls', async () => {
@@ -297,6 +312,7 @@ describe('audiobook split', () => {
     await renderReader(<AudioReader manifest={audio} onBack={jest.fn()} />);
     expect(screen.getByTestId('reader-audio-chapters')).toBeTruthy();
     expect(screen.getByTestId('reader-audio-playpause')).toBeTruthy();
+    expect(screen.queryByTestId('reader-audio-cover-stage')).toBeNull();
   });
 
   it('phone keeps the single column with the Chapters button', async () => {

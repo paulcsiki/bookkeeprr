@@ -22,6 +22,7 @@ import {
 import type { ContentType } from '@/api/schemas';
 import {
   Cover,
+  ProgressBar,
   SwipeRow,
   Toggle,
   TypePill,
@@ -36,6 +37,7 @@ import { fonts, text } from '@/theme/typography';
 import type { Tokens } from '@/theme/tokens';
 import {
   fmtBytes,
+  groupProgress,
   type DownloadGroup,
   type DownloadUnit,
   type PickState,
@@ -162,6 +164,62 @@ function stateLine(
     case 'failed':
       return { label: "Couldn't finish", tone: t.err };
   }
+}
+
+const GROUP_STATE_LABEL: Record<Exclude<UnitState, 'done'>, string> = {
+  downloading: 'Downloading',
+  queued: 'Queued',
+  'waiting-wifi': 'Waiting for Wi-Fi',
+  paused: 'Paused',
+  failed: "Couldn't finish",
+};
+
+/** Collapsed title row progress: state label, percentage and a bar (spinner when the total is unknown). */
+function GroupProgressLine({ group }: { group: DownloadGroup }) {
+  const t = useTokens();
+  const p = groupProgress(group);
+  if (!p) return null;
+  const tone =
+    p.state === 'downloading'
+      ? t.info
+      : p.state === 'failed'
+        ? t.err
+        : p.state === 'waiting-wifi'
+          ? t.warn
+          : t.textMuted;
+  const barTone =
+    p.state === 'downloading'
+      ? 'info'
+      : p.state === 'failed'
+        ? 'err'
+        : p.state === 'waiting-wifi'
+          ? 'warn'
+          : 'neutral';
+  const gid = tid(group.id);
+  return (
+    <View testID={`download-group-progress-${gid}`} style={{ marginTop: 6 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        {p.pct === null && p.state === 'downloading' ? (
+          <ActivityIndicator size="small" color={t.info} style={{ height: 12, width: 12 }} />
+        ) : null}
+        <Text
+          testID={`download-group-state-${gid}`}
+          numberOfLines={1}
+          style={{ fontFamily: fonts.mono.regular, fontSize: 11, color: tone }}
+        >
+          {`${GROUP_STATE_LABEL[p.state]}${p.pct !== null ? ` · ${p.pct}%` : ''}`}
+        </Text>
+      </View>
+      {p.pct !== null ? (
+        <ProgressBar
+          pct={p.pct}
+          tone={barTone}
+          testID={`download-group-bar-${gid}`}
+          style={{ marginTop: 4 }}
+        />
+      ) : null}
+    </View>
+  );
 }
 
 /** Round 40px action on an item row. */
@@ -365,6 +423,7 @@ export function DownloadGroupCard({
                 {`${done}/${g.units.length} · ${fmtBytes(g.bytes)}`}
               </Text>
             </View>
+            <GroupProgressLine group={g} />
           </View>
           {!selecting ? <Chevron size={16} color={t.textMuted} /> : null}
         </Pressable>

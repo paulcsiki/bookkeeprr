@@ -6,6 +6,7 @@ import {
   ServerWidget,
 } from '@/features/dashboard/widgets/StatsWidgets';
 import { GoalsWidget } from '@/features/dashboard/widgets/GoalsWidget';
+import { WidgetPanelProvider } from '@/features/dashboard/widgets/panel';
 import { FeedWidget, LeaderboardWidget } from '@/features/dashboard/widgets/HouseholdWidgets';
 import { RecentWidget, ReleasesWidget } from '@/features/dashboard/widgets/LibraryWidgets';
 import { renderKit } from '../components/kit/helpers';
@@ -74,6 +75,23 @@ describe('GoalsWidget', () => {
     expect(screen.queryByTestId('home-goal-yearly-met')).toBeNull();
     await fireEvent.press(screen.getByTestId('home-goals-edit'));
     expect(onEdit).toHaveBeenCalled();
+  });
+
+  it('stacks goal tiles vertically when paired inside a narrow rail (< 340dp)', async () => {
+    const { StyleSheet } = jest.requireActual('react-native');
+    await renderKit(
+      <WidgetPanelProvider value={{ tablet: true, paired: true, width: 285 }}>
+        <GoalsWidget
+          goals={{ ...D.goals, goals: { yearlyBooks: 52, weeklyMinutes: 300, streakDays: 30 } }}
+          year={2026}
+          onEdit={jest.fn()}
+        />
+      </WidgetPanelProvider>,
+    );
+    expect(
+      StyleSheet.flatten(screen.getByTestId('home-goals-list').props.style).flexDirection,
+    ).toBe('column');
+    expect(screen.getByText('2026 books')).toBeTruthy();
   });
 
   it('no goals: "No goals set" with Set a goal', async () => {

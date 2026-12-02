@@ -129,7 +129,7 @@ describe('ThemeProvider', () => {
     }
   });
 
-  it('does not touch the OS scheme on Android (activity recreation)', async () => {
+  it('tells the OS the scheme on Android too (uiMode handled in place without recreation)', async () => {
     const spy = jest.spyOn(Appearance, 'setColorScheme').mockImplementation(() => {});
     const os = Platform.OS;
     Platform.OS = 'android';
@@ -139,9 +139,12 @@ describe('ThemeProvider', () => {
           <Probe />
         </ThemeProvider>,
       );
+      expect(spy).toHaveBeenLastCalledWith('dark');
       await fireEvent.press(screen.getByTestId('set-light'));
       await waitFor(() => expect(screen.getByTestId('scheme').props.children).toBe('light'));
-      expect(spy).not.toHaveBeenCalled();
+      expect(spy).toHaveBeenLastCalledWith('light');
+      await fireEvent.press(screen.getByTestId('set-system'));
+      await waitFor(() => expect(spy).toHaveBeenLastCalledWith('unspecified'));
     } finally {
       Platform.OS = os;
       spy.mockRestore();

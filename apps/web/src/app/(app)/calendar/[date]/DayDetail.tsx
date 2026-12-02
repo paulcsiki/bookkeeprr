@@ -1,5 +1,6 @@
 'use client';
 
+import { meaningfulVolumeTitle } from '@bookkeeprr/logic';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { ContentTypePill } from '@/components/ContentTypePill';
@@ -130,8 +131,10 @@ function ReleaseRow({ entry }: { entry: CalendarEntry }): React.JSX.Element {
           <div className="mt-2 flex flex-wrap items-center gap-2.5">
             <ContentTypePill type={entry.contentType} />
             <MonitorStatus monitoring={entry.monitoring} preFloor={entry.preFloor} />
-            {entry.volumeTitle && (
-              <span className="truncate text-[12px] text-foreground/70">{entry.volumeTitle}</span>
+            {meaningfulVolumeTitle(entry.volumeTitle, entry.volumeNumber) && (
+              <span className="truncate text-[12px] text-foreground/70">
+                {meaningfulVolumeTitle(entry.volumeTitle, entry.volumeNumber)}
+              </span>
             )}
           </div>
         </div>

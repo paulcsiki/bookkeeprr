@@ -102,6 +102,22 @@ describe('container-aware widgets', () => {
     expect(screen.getByTestId('continue-card-3')).toBeTruthy();
   });
 
+  it('Continue reading: the scaled backdrop is clipped to the hero column, not the rail', async () => {
+    await renderKit(
+      <WidgetPanelProvider value={tabletPanel(1116)}>
+        <ContinueWidget
+          items={[{ ...cr(1, 'Berserk'), coverUrl: '/api/img/1' }, ...ITEMS.slice(1)]}
+          onOpen={jest.fn()}
+          onOpenSeries={jest.fn()}
+          onSeeAll={jest.fn()}
+          onDiscover={jest.fn()}
+        />
+      </WidgetPanelProvider>,
+    );
+    const backdrop = screen.getByTestId('home-continue-backdrop');
+    expect(styleOf(backdrop.parent!).overflow).toBe('hidden');
+  });
+
   it('phone: the shelf stays outside the hero card (no tablet rest pane)', async () => {
     await renderKit(continueWidget());
     expect(screen.queryByTestId('home-continue-rest')).toBeNull();

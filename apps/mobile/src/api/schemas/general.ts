@@ -64,6 +64,9 @@ export type UpdatesRateLimited = z.infer<typeof UpdatesRateLimited>;
 
 export const AutoGrabConfig = z.object({
   dryRun: z.boolean(),
+  // Minutes without progress before a torrent is failed and removed (data kept).
+  // `.default(30)` keeps older servers (whose GET omits the field) parseable.
+  stallTimeoutMinutes: z.number().int().default(30),
 });
 export type AutoGrabConfig = z.infer<typeof AutoGrabConfig>;
 

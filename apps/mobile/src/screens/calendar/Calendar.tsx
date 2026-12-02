@@ -107,6 +107,16 @@ export default function Calendar() {
     () => filterEntries(upcoming.data?.entries ?? [], type, monitoredOnly),
     [upcoming.data, type, monitoredOnly],
   );
+  // The chips count what the current view lists: the month on Month, the
+  // whole upcoming list on Upcoming (it spans months).
+  const chipBase = useMemo(
+    () =>
+      view === 'month'
+        ? countBase
+        : filterEntries(upcoming.data?.entries ?? [], 'all', monitoredOnly),
+    [view, countBase, upcoming.data, monitoredOnly],
+  );
+
   const nextAfter = nextAfterMonth(upcomingVisible, monthStart);
   const agenda = agendaDays(upcomingVisible, today);
 
@@ -424,8 +434,8 @@ export default function Calendar() {
           <CalendarChips
             type={type}
             onType={setType}
-            counts={typeCounts(countBase)}
-            total={countBase.length}
+            counts={typeCounts(chipBase)}
+            total={chipBase.length}
             monitoredOnly={monitoredOnly}
             onMonitoredOnly={setMonitoredOnly}
           />

@@ -88,7 +88,7 @@ export function finishedUnit(favType: ContentType | null): string {
   return favType === 'audio' ? 'listened' : 'books';
 }
 
-export type ActivityGlyph = 'download' | 'plus' | 'book';
+export type ActivityGlyph = 'download' | 'plus' | 'book' | 'headphones';
 
 /** Activity verb + glyph per kind (audiobooks are listened to, not read). */
 export function activityVerb(
@@ -96,11 +96,12 @@ export function activityVerb(
   type: ContentType | null,
 ): { verb: string; glyph: ActivityGlyph } {
   const audio = type === 'audio';
+  const readGlyph: ActivityGlyph = audio ? 'headphones' : 'book';
   switch (kind) {
     case 'finished':
-      return { verb: audio ? 'Listened to' : 'Finished', glyph: 'book' };
+      return { verb: audio ? 'Listened to' : 'Finished', glyph: readGlyph };
     case 'started':
-      return { verb: audio ? 'Started listening to' : 'Started reading', glyph: 'book' };
+      return { verb: audio ? 'Started listening to' : 'Started reading', glyph: readGlyph };
     case 'added':
       return { verb: 'Added', glyph: 'plus' };
     case 'imported':

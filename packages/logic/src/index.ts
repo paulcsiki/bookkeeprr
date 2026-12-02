@@ -14,3 +14,4 @@ export * from './server-url-security';
 export * from './mobile-release';
 export * from './pair-status';
 export * from './epub-path';
+export * from './volume-title';

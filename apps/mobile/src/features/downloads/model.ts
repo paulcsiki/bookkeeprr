@@ -274,3 +274,34 @@ export function volumeReadableKey(
   if (type === 'audio') return `audio:vol:${v.id}`;
   return v.libraryFileId != null ? `page:file:${v.libraryFileId}` : null;
 }
+
+export interface GroupProgress {
+  /** The most urgent unfinished state in the group (downloading first). */
+  state: Exclude<UnitState, 'done'>;
+  /** 0..100 across every unit (finished ones count as 100); null = unknown (indeterminate). */
+  pct: number | null;
+  /** How many units are unfinished. */
+  active: number;
+}
+
+const PROGRESS_ORDER: readonly Exclude<UnitState, 'done'>[] = [
+  'downloading',
+  'queued',
+  'waiting-wifi',
+  'paused',
+  'failed',
+];
+
+/** Summary of a group's unfinished work for the collapsed title row; null when everything is done. */
+export function groupProgress(g: DownloadGroup): GroupProgress | null {
+  const open = g.units.filter((u) => u.state !== 'done');
+  if (open.length === 0) return null;
+  const state = PROGRESS_ORDER.find((s) => open.some((u) => u.state === s)) ?? 'queued';
+  const sum = g.units.reduce((a, u) => a + (u.state === 'done' ? 100 : (u.pct ?? 0)), 0);
+  const pct = Math.min(99, Math.round(sum / g.units.length));
+  return {
+    state,
+    pct: pct === 0 && (state === 'downloading' || state === 'queued') ? null : pct,
+    active: open.length,
+  };
+}

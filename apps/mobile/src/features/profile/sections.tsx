@@ -12,6 +12,7 @@ import {
   Download,
   Flame,
   Grid3x3,
+  Headphones,
   Plus,
   TrendingUp,
   Trophy,
@@ -446,7 +447,14 @@ export function ActivitySection({
         <View>
           {rows.map((a, i) => {
             const v = activityVerb(a.kind, a.contentType);
-            const Glyph = v.glyph === 'download' ? Download : v.glyph === 'plus' ? Plus : BookOpen;
+            const Glyph =
+              v.glyph === 'download'
+                ? Download
+                : v.glyph === 'plus'
+                  ? Plus
+                  : v.glyph === 'headphones'
+                    ? Headphones
+                    : BookOpen;
             const vol = a.contentType
               ? volumeLabel(a.contentType, a.volumeNumber, a.volumeTitle)
               : null;

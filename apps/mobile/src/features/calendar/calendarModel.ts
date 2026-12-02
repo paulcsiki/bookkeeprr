@@ -3,6 +3,7 @@
 // calendar, so releases land on the same cells regardless of device timezone.
 
 import type { CalendarEntry, ContentType } from '@/api/schemas';
+import { meaningfulVolumeTitle } from '@bookkeeprr/logic';
 import { addDaysUtc, parseYmd, unitLabelBesideTitle, ymd } from '@/lib/calendar';
 
 export const CAL_TYPES: readonly ContentType[] = ['manga', 'novel', 'comic', 'ebook', 'audio'];
@@ -129,7 +130,8 @@ export function floorUnit(e: Pick<CalendarEntry, 'futureFloor'>): string {
 /** "Vol. 3 · Town of Strife": content-aware unit plus the volume title, or ''. */
 export function unitLine(e: CalendarEntry): string {
   const unit = unitLabelBesideTitle(e);
-  const title = e.volumeTitle && e.volumeTitle !== unit ? e.volumeTitle : null;
+  const t = meaningfulVolumeTitle(e.volumeTitle, e.volumeNumber);
+  const title = t && t !== unit ? t : null;
   return [unit, title].filter((x): x is string => !!x).join(' · ');
 }
 

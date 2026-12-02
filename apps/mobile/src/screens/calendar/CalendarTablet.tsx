@@ -131,6 +131,16 @@ export default function CalendarTablet() {
     () => filterEntries(upcoming.data?.entries ?? [], type, monitoredOnly),
     [upcoming.data, type, monitoredOnly],
   );
+  // The chips count what the current view lists: the month on Month, the
+  // whole upcoming list on Upcoming (it spans months).
+  const chipBase = useMemo(
+    () =>
+      view === 'month'
+        ? countBase
+        : filterEntries(upcoming.data?.entries ?? [], 'all', monitoredOnly),
+    [view, countBase, upcoming.data, monitoredOnly],
+  );
+
   const nextAfter = nextAfterMonth(upcomingVisible, monthStart);
   const agenda = agendaDays(upcomingVisible, today);
   // A day popover lists the visible releases of that day, whichever view opened it.
@@ -213,7 +223,7 @@ export default function CalendarTablet() {
       <Skeleton testID="cal-stats-skeleton" width={208} height={12} />
     </View>
   ) : nothingMonitored || calFailed || view === 'agenda' ? null : (
-    <Text testID="cal-stats" style={[text.mono, { color: t.textMuted }]}>
+    <Text testID="cal-stats" numberOfLines={1} style={[text.mono, { color: t.textMuted }]}>
       {stats.total} in {monthName(monthStart)} / {stats.disk} on disk
       {stats.missing > 0 ? (
         <>
@@ -225,85 +235,108 @@ export default function CalendarTablet() {
     </Text>
   );
 
-  const toolbar = (
-    <View
-      testID="cal-toolbar"
-      style={{
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        paddingHorizontal: 20,
-        paddingTop: android ? Math.max(insets.top, 20) + 8 : 16,
-        paddingBottom: 8,
-        paddingRight: 20 + trailing,
-      }}
-    >
-      <BackButton testID="cal-back" label="Back to Home" onBack={() => nav.goBack()} />
-      <View style={{ flex: 1, minWidth: 0, paddingLeft: 8 }}>
-        <Text
-          testID="cal-title"
-          accessibilityRole="header"
-          numberOfLines={1}
-          style={
-            android
-              ? { fontFamily: fonts.sans.regular, fontSize: 22, lineHeight: 28, color: t.text }
-              : {
-                  fontFamily: fonts.display.semibold,
-                  fontSize: 30,
-                  lineHeight: 36,
-                  letterSpacing: -0.6,
-                  color: t.text,
-                }
-          }
-        >
-          {view === 'month'
-            ? `${monthName(monthStart)} ${monthStart.getUTCFullYear()}`
-            : 'Upcoming'}
-        </Text>
-        {statsLine}
-      </View>
-      {view === 'month' ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-          {pill('Today', () => showMonth(monthKey(todayUtc()), today), 'cal-today')}
-          <BarIconButton
-            testID="cal-prev"
-            icon={ChevronLeft}
-            iconSize={20}
-            label="Previous month"
-            onPress={() => go(-1)}
-          />
-          <BarIconButton
-            testID="cal-next"
-            icon={ChevronRight}
-            iconSize={20}
-            label="Next month"
-            onPress={() => go(1)}
-          />
-        </View>
-      ) : null}
-      <View style={{ width: 220 }}>
-        <Segmented
-          label="View"
-          testID="cal-view"
-          size="sm"
-          value={view}
-          onChange={(v: CalView) => {
-            setPop(null);
-            setView(v);
-          }}
-          options={[
-            { value: 'month', label: 'Month' },
-            { value: 'agenda', label: 'Upcoming' },
-          ]}
+  const compactToolbar = layout.width - (android ? 96 : 0) - trailing < 680;
+  const monthNav =
+    view === 'month' ? (
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        {pill('Today', () => showMonth(monthKey(todayUtc()), today), 'cal-today')}
+        <BarIconButton
+          testID="cal-prev"
+          icon={ChevronLeft}
+          iconSize={20}
+          label="Previous month"
+          onPress={() => go(-1)}
+        />
+        <BarIconButton
+          testID="cal-next"
+          icon={ChevronRight}
+          iconSize={20}
+          label="Next month"
+          onPress={() => go(1)}
         />
       </View>
-      <BarIconButton
-        testID="cal-subscribe"
-        icon={CalendarPlus}
-        iconSize={20}
-        label="Subscribe to this calendar"
-        onPress={() => setSubscribe(true)}
+    ) : null;
+  const viewPicker = (
+    <View style={{ width: 220, flexShrink: 1 }}>
+      <Segmented
+        label="View"
+        testID="cal-view"
+        size="sm"
+        value={view}
+        onChange={(v: CalView) => {
+          setPop(null);
+          setView(v);
+        }}
+        options={[
+          { value: 'month', label: 'Month' },
+          { value: 'agenda', label: 'Upcoming' },
+        ]}
       />
+    </View>
+  );
+
+  const toolbar = (
+    <View testID="cal-toolbar">
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 8,
+          paddingHorizontal: 20,
+          paddingTop: android ? Math.max(insets.top, 20) + 8 : 16,
+          paddingBottom: 8,
+          paddingRight: 20 + trailing,
+        }}
+      >
+        <BackButton testID="cal-back" label="Back to Home" onBack={() => nav.goBack()} />
+        <View style={{ flex: 1, minWidth: 0, paddingLeft: 8 }}>
+          <Text
+            testID="cal-title"
+            accessibilityRole="header"
+            numberOfLines={1}
+            style={
+              android
+                ? { fontFamily: fonts.sans.regular, fontSize: 22, lineHeight: 28, color: t.text }
+                : {
+                    fontFamily: fonts.display.semibold,
+                    fontSize: 30,
+                    lineHeight: 36,
+                    letterSpacing: -0.6,
+                    color: t.text,
+                  }
+            }
+          >
+            {view === 'month'
+              ? `${monthName(monthStart)} ${monthStart.getUTCFullYear()}`
+              : 'Upcoming'}
+          </Text>
+          {statsLine}
+        </View>
+        {compactToolbar ? null : monthNav}
+        {compactToolbar ? null : viewPicker}
+        <BarIconButton
+          testID="cal-subscribe"
+          icon={CalendarPlus}
+          iconSize={20}
+          label="Subscribe to this calendar"
+          onPress={() => setSubscribe(true)}
+        />
+      </View>
+      {compactToolbar ? (
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            paddingHorizontal: 20,
+            paddingBottom: 8,
+          }}
+        >
+          {monthNav ?? <View />}
+          {viewPicker}
+        </View>
+      ) : null}
     </View>
   );
 
@@ -313,8 +346,8 @@ export default function CalendarTablet() {
         bleed={0}
         type={type}
         onType={setType}
-        counts={typeCounts(countBase)}
-        total={countBase.length}
+        counts={typeCounts(chipBase)}
+        total={chipBase.length}
         monitoredOnly={monitoredOnly}
         onMonitoredOnly={setMonitoredOnly}
       />

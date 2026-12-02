@@ -1,10 +1,15 @@
-import { Keyboard, Text, useWindowDimensions } from 'react-native';
+import { Keyboard, StyleSheet, Text, useWindowDimensions } from 'react-native';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { act, render, screen, within } from '@testing-library/react-native';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 import { KitPlatformProvider, Sheet } from '@/components/kit';
 import { focusScrollTarget, sheetMaxHeight } from '@/components/kit/Sheet';
 import { quickReturnHidden } from '@/components/kit/useQuickReturn';
-import { nativeModalSidePadding } from '@/components/SideInsets';
+import {
+  SideInsetsRoot,
+  nativeModalSidePadding,
+  normalizeFoldableInsets,
+} from '@/components/SideInsets';
 import { iosTabBarOverlay } from '@/components/kit/TabBarInset';
 import { phoneColumns, phoneColumnsFor } from '@/features/library/libraryModel';
 import { phoneShelfColumns } from '@/features/discover/model';
@@ -225,5 +230,41 @@ describe('focusScrollTarget', () => {
   });
   it('keeps the field in view when scrolling to the end would hide it', () => {
     expect(focusScrollTarget(60, 80, 100, 400)).toBe(44);
+  });
+});
+
+describe('iOS tall Sheet clears foldable / notch side insets', () => {
+  it('margins the sheet wrapper instead of bleeding panel surface into the sensor strip', async () => {
+    mockDims.mockReturnValue({ width: 466, height: 678, scale: 3, fontScale: 1 });
+    await render(
+      <ThemeProvider>
+        <SafeAreaInsetsContext.Provider value={{ top: 0, bottom: 20, left: 0, right: 84 }}>
+          <SideInsetsRoot>
+            <KitPlatformProvider platform="ios">
+              <Sheet open tall onClose={() => undefined} label="Display settings" testID="s">
+                <Text>Theme</Text>
+              </Sheet>
+            </KitPlatformProvider>
+          </SideInsetsRoot>
+        </SafeAreaInsetsContext.Provider>
+      </ThemeProvider>,
+    );
+    const wrapperStyle = StyleSheet.flatten(screen.getByTestId('s').props.style);
+    const panelStyle = StyleSheet.flatten(screen.getByTestId('s-panel').props.style);
+    expect(wrapperStyle.marginRight).toBe(84);
+    expect(panelStyle.paddingRight).toBeUndefined();
+  });
+
+  it('moves mis-rotated foldable inner landscape top sensor-strip inset to right', () => {
+    expect(
+      normalizeFoldableInsets('ios', 951, 669, { top: 84, bottom: 20, left: 0, right: 0 }),
+    ).toEqual({ top: 0, bottom: 20, left: 0, right: 84 });
+    // iPad landscape (top=24) and portrait iPhone (width<height) are untouched.
+    expect(
+      normalizeFoldableInsets('ios', 1376, 1032, { top: 24, bottom: 20, left: 0, right: 0 }),
+    ).toEqual({ top: 24, bottom: 20, left: 0, right: 0 });
+    expect(
+      normalizeFoldableInsets('ios', 466, 678, { top: 0, bottom: 20, left: 0, right: 84 }),
+    ).toEqual({ top: 0, bottom: 20, left: 0, right: 84 });
   });
 });

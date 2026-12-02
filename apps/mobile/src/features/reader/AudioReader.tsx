@@ -186,7 +186,8 @@ export function AudioReader({ manifest, onBack, onFinished }: AudioReaderProps) 
   const t = useTokens();
   const { palette } = useReaderTheme();
   const insets = useSafeAreaInsets();
-  const { isTablet, twoPane } = useLayout();
+  const { isTablet, twoPane, width: layoutW, height: layoutH } = useLayout();
+  const tallTwoPane = twoPane && layoutH > layoutW * 1.15;
   const android = useKitPlatform() === 'android';
   const { state } = useAuth();
   const token = state.status === 'authenticated' ? state.creds.token : '';
@@ -495,12 +496,19 @@ export function AudioReader({ manifest, onBack, onFinished }: AudioReaderProps) 
       excerpt: manifest.title,
     }));
 
-  // Fit the cover into the space left above the controls (max 250 wide).
+  // Fit the cover into the space left above the controls (max 250 wide on phone,
+  // max 380 wide in a tall two-pane portrait column such as 13" iPad portrait).
   const [coverBox, setCoverBox] = useState({ w: 250, h: 375 });
   const onCoverArea = (e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
     const w = Math.max(80, Math.min(250, width, (height * 2) / 3));
     setCoverBox({ w, h: (w * 3) / 2 });
+  };
+  const [tallCoverBox, setTallCoverBox] = useState({ w: 340, h: 510 });
+  const onTallCoverArea = (e: LayoutChangeEvent) => {
+    const { width, height } = e.nativeEvent.layout;
+    const w = Math.max(160, Math.min(380, width, (height * 2) / 3));
+    setTallCoverBox({ w, h: (w * 3) / 2 });
   };
   const coverSource = useCoverSource(manifest.coverUrl);
 
@@ -708,8 +716,64 @@ export function AudioReader({ manifest, onBack, onFinished }: AudioReaderProps) 
 
   // Tablets and unfolded screens (spec: 2026-11-23-tablet-reader-activity-design.md):
   // cover, title and transport on the leading side with the chapter list always
-  // visible beside them; below `twoPane` the list sits under the controls.
+  // visible beside them; below `twoPane` the list sits under the controls. In a
+  // tall two-pane column (e.g. 13" iPad portrait, 1032x1376 pt) the cover stacks
+  // large above the title and controls so the leading column fills cleanly.
   const coverW = twoPane ? 220 : 200;
+  const tabletMetaBlock = (
+    <View style={tallTwoPane ? { marginTop: 20 } : { flex: 1, minWidth: 0 }}>
+      <Text
+        numberOfLines={2}
+        style={{ fontFamily: fonts.mono.medium, fontSize: 12.5, color: palette.accent }}
+      >
+        {`${chapter?.title ?? manifest.title}${chapters.length > 0 ? ` · ${chapterIdx + 1} of ${chapters.length}` : ''}`}
+      </Text>
+      <Text
+        style={{
+          marginTop: 6,
+          fontFamily: fonts.display.semibold,
+          fontSize: 30,
+          lineHeight: 36,
+          color: palette.ink,
+        }}
+      >
+        {manifest.volumeLabel ? `${manifest.title} · ${manifest.volumeLabel}` : manifest.title}
+      </Text>
+      {manifest.author ? (
+        <Text style={[text.body, { marginTop: 4, fontSize: 15, color: palette.inkSoft }]}>
+          {manifest.author}
+        </Text>
+      ) : null}
+      <Pressable
+        testID="reader-bookmark-btn"
+        accessibilityRole="button"
+        accessibilityLabel={bookmarked ? 'Remove bookmark' : 'Add a bookmark here'}
+        onPress={toggleBookmark}
+        style={({ pressed }) => ({
+          alignSelf: 'flex-start',
+          marginTop: 16,
+          height: 40,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 8,
+          paddingHorizontal: 16,
+          borderRadius: 20,
+          borderWidth: 1,
+          borderColor: bookmarked ? palette.accent : palette.line2,
+          backgroundColor: pressed ? palette.chrome2 : undefined,
+        })}
+      >
+        {bookmarked ? (
+          <BookmarkCheck size={16} color={palette.accent} />
+        ) : (
+          <Bookmark size={16} color={palette.ink} />
+        )}
+        <Text style={{ fontFamily: fonts.sans.medium, fontSize: 14, color: palette.ink }}>
+          Bookmark here
+        </Text>
+      </Pressable>
+    </View>
+  );
   const tabletLayout = (
     <View testID="reader-audio" style={{ flex: 1, backgroundColor: palette.page }}>
       <BlurredCover
@@ -756,75 +820,63 @@ export function AudioReader({ manifest, onBack, onFinished }: AudioReaderProps) 
           paddingBottom: Math.max(insets.bottom, 16) + 8,
         }}
       >
-        <View style={twoPane ? { width: '50%', maxWidth: 520 } : undefined}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 24 }}>
-            <View style={{ width: coverW, height: (coverW * 3) / 2 }}>
-              <Cover
-                testID={coverSource ? 'reader-audio-cover' : 'reader-audio-cover-placeholder'}
-                uri={coverSource?.uri ?? null}
-                title={manifest.title}
-                type={type}
-                radius={16}
-              />
-              {playing ? <Equalizer /> : null}
-            </View>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text
-                numberOfLines={2}
-                style={{ fontFamily: fonts.mono.medium, fontSize: 12.5, color: palette.accent }}
-              >
-                {`${chapter?.title ?? manifest.title}${chapters.length > 0 ? ` · ${chapterIdx + 1} of ${chapters.length}` : ''}`}
-              </Text>
-              <Text
+        <View
+          testID="reader-audio-lead"
+          style={
+            twoPane ? { width: '50%', maxWidth: 520, minHeight: 0, paddingBottom: 12 } : undefined
+          }
+        >
+          {tallTwoPane ? (
+            <>
+              <View
+                testID="reader-audio-cover-stage"
+                onLayout={onTallCoverArea}
                 style={{
-                  marginTop: 6,
-                  fontFamily: fonts.display.semibold,
-                  fontSize: 30,
-                  lineHeight: 36,
-                  color: palette.ink,
+                  flex: 1,
+                  minHeight: 180,
+                  alignItems: 'center',
+                  justifyContent: 'center',
                 }}
               >
-                {manifest.volumeLabel
-                  ? `${manifest.title} · ${manifest.volumeLabel}`
-                  : manifest.title}
-              </Text>
-              {manifest.author ? (
-                <Text style={[text.body, { marginTop: 4, fontSize: 15, color: palette.inkSoft }]}>
-                  {manifest.author}
-                </Text>
-              ) : null}
-              <Pressable
-                testID="reader-bookmark-btn"
-                accessibilityRole="button"
-                accessibilityLabel={bookmarked ? 'Remove bookmark' : 'Add a bookmark here'}
-                onPress={toggleBookmark}
-                style={({ pressed }) => ({
-                  alignSelf: 'flex-start',
-                  marginTop: 16,
-                  height: 40,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 8,
-                  paddingHorizontal: 16,
-                  borderRadius: 20,
-                  borderWidth: 1,
-                  borderColor: bookmarked ? palette.accent : palette.line2,
-                  backgroundColor: pressed ? palette.chrome2 : undefined,
-                })}
+                <View style={{ width: tallCoverBox.w, height: tallCoverBox.h }}>
+                  <Cover
+                    testID={coverSource ? 'reader-audio-cover' : 'reader-audio-cover-placeholder'}
+                    uri={coverSource?.uri ?? null}
+                    title={manifest.title}
+                    type={type}
+                    radius={20}
+                  />
+                  {playing ? <Equalizer /> : null}
+                </View>
+              </View>
+              {tabletMetaBlock}
+              <View style={{ marginTop: 12 }}>{sliderBlock}</View>
+              {transportRow}
+            </>
+          ) : (
+            <>
+              <View
+                style={[
+                  { flexDirection: 'row', alignItems: 'center', gap: 24 },
+                  twoPane ? { flex: 1, minHeight: 0 } : null,
+                ]}
               >
-                {bookmarked ? (
-                  <BookmarkCheck size={16} color={palette.accent} />
-                ) : (
-                  <Bookmark size={16} color={palette.ink} />
-                )}
-                <Text style={{ fontFamily: fonts.sans.medium, fontSize: 14, color: palette.ink }}>
-                  Bookmark here
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-          <View style={{ marginTop: 8 }}>{sliderBlock}</View>
-          {transportRow}
+                <View style={{ width: coverW, height: (coverW * 3) / 2 }}>
+                  <Cover
+                    testID={coverSource ? 'reader-audio-cover' : 'reader-audio-cover-placeholder'}
+                    uri={coverSource?.uri ?? null}
+                    title={manifest.title}
+                    type={type}
+                    radius={16}
+                  />
+                  {playing ? <Equalizer /> : null}
+                </View>
+                {tabletMetaBlock}
+              </View>
+              <View style={{ marginTop: 8 }}>{sliderBlock}</View>
+              {transportRow}
+            </>
+          )}
         </View>
         <AudioChapterList
           rows={rows}

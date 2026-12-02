@@ -874,6 +874,8 @@ export async function downloadReadable(args: DownloadArgs): Promise<DownloadResu
 
   // Per-file byte tallies so aggregate progress can sum live bytes across files.
   const fileBytes = new Array<number>(total).fill(0);
+  // Per-file expected sizes (0 = unknown), so the in-flight file counts by bytes.
+  const fileTotals = new Array<number>(total).fill(0);
 
   try {
     // Ensure the target directory exists (no-op in mock).
@@ -885,9 +887,10 @@ export async function downloadReadable(args: DownloadArgs): Promise<DownloadResu
         url,
         headers,
         savePath,
-        (received) => {
+        (received, fileTotal) => {
           fileBytes[i] = received;
-          report(onProgress, i, total, fileBytes);
+          fileTotals[i] = fileTotal > 0 ? fileTotal : 0;
+          report(onProgress, i, total, fileBytes, fileTotals);
         },
         args.onTask,
       );
@@ -1167,17 +1170,22 @@ async function downloadEpub(
 
 /**
  * Emit aggregate progress: completed files contribute a full share, the
- * in-flight file contributes nothing to the file-count fraction (its bytes are
- * still summed for the byte readout). `done` = number of files fully complete.
+ * in-flight file contributes its received/total fraction when the server
+ * reported a size (else nothing; its bytes are still summed for the byte
+ * readout). Never 100 until `done` = total. `done` = files fully complete.
  */
 function report(
   onProgress: DownloadArgs['onProgress'],
   done: number,
   total: number,
   fileBytes: number[],
+  fileTotals: number[] = [],
 ): void {
   if (!onProgress) return;
-  const pct = total === 0 ? 100 : Math.min(100, Math.round((done / total) * 100));
+  const cur = done < total ? (fileTotals[done] ?? 0) : 0;
+  const frac = cur > 0 ? Math.min(1, (fileBytes[done] ?? 0) / cur) : 0;
+  const raw = total === 0 ? 100 : Math.round(((done + frac) / total) * 100);
+  const pct = done < total ? Math.min(99, raw) : Math.min(100, raw);
   const bytes = fileBytes.reduce((a, b) => a + b, 0);
   onProgress(pct, bytes);
 }

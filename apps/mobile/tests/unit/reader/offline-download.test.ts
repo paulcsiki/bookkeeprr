@@ -176,6 +176,8 @@ describe('downloadReadable — comics', () => {
     expect(seen.some(([, bytes]) => bytes === 512)).toBe(true);
     // And a terminal 100% was reported on completion.
     expect(seen.some(([pct]) => pct === 100)).toBe(true);
+    // The in-flight file counts by bytes (512 of 1024), so a single-file title is not stuck at 0.
+    expect(seen.some(([pct, bytes]) => bytes === 512 && pct === 50)).toBe(true);
   });
 
   it('writes an offline manifest JSON mapping the readableKey', async () => {

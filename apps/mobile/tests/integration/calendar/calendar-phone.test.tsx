@@ -139,6 +139,17 @@ it('Upcoming lists releases from today on, grouped by day', async () => {
   expect(screen.getByTestId('cal-release-9108')).toBeTruthy();
 }, 20_000);
 
+it('Upcoming chips count the upcoming list, not the month', async () => {
+  await renderCalendar();
+  await ready();
+  await fireEvent.press(screen.getByTestId('cal-view-agenda'));
+  await waitFor(() => expect(screen.getByTestId('cal-release-9108')).toBeTruthy(), {
+    timeout: 10_000,
+  });
+  const listed = screen.getAllByTestId(/^cal-release-/).length;
+  expect(within(screen.getByTestId('cal-chip-all')).getByText(String(listed))).toBeTruthy();
+}, 20_000);
+
 it('filters by type and by monitoring', async () => {
   await renderCalendar();
   await ready();

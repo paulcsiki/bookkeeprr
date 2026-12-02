@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import { Geist, Geist_Mono, Space_Grotesk } from 'next/font/google';
 import './globals.css';
 import { getAppVersion } from '../lib/version';
+import { OG_IMAGE, SITE_DESC, SITE_KEYWORDS, SITE_NAME, SITE_TITLE, SITE_URL } from '../lib/seo';
 import { VersionProvider } from './components/VersionProvider';
 import './home/home.css';
 
@@ -28,38 +29,41 @@ const spaceGrotesk = Space_Grotesk({
 // and the apple-mobile-web-app-title hint. Asset specs:
 //  - og-preview.png   1200x630 RGBA (the link card hero)
 //  - icon-512.png      512x512 RGBA (favicon, touch icon, mask icon)
-const SITE_URL = 'https://bookkeeprr.app';
-const SITE_TITLE = 'bookkeeprr - Manga, comics and books, watched for you.';
-const SITE_DESC =
-  'Self-hosted manager for manga, comics, light novels, ebooks and audiobooks. Bring your own qBittorrent or rTorrent. Web and mobile.';
-
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: SITE_TITLE,
   description: SITE_DESC,
-  applicationName: 'bookkeeprr',
+  applicationName: SITE_NAME,
+  keywords: SITE_KEYWORDS,
+  category: 'technology',
+  alternates: {
+    canonical: '/',
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      'max-image-preview': 'large',
+      'max-snippet': -1,
+      'max-video-preview': -1,
+    },
+  },
   openGraph: {
     type: 'website',
-    url: SITE_URL,
-    siteName: 'bookkeeprr',
+    url: '/',
+    siteName: SITE_NAME,
     title: SITE_TITLE,
     description: SITE_DESC,
     locale: 'en_US',
-    images: [
-      {
-        url: '/img/og-preview.png',
-        type: 'image/png',
-        width: 1200,
-        height: 630,
-        alt: SITE_TITLE,
-      },
-    ],
+    images: [OG_IMAGE],
   },
   twitter: {
     card: 'summary_large_image',
     title: SITE_TITLE,
     description: SITE_DESC,
-    images: ['/img/og-preview.png'],
+    images: [OG_IMAGE.url],
   },
   icons: {
     icon: [{ url: '/img/icon-512.png', sizes: '512x512', type: 'image/png' }],
@@ -67,7 +71,7 @@ export const metadata: Metadata = {
     other: [{ rel: 'mask-icon', url: '/img/icon-512.png', color: '#a98cf0' }],
   },
   appleWebApp: {
-    title: 'bookkeeprr',
+    title: SITE_NAME,
     statusBarStyle: 'black-translucent',
   },
 };

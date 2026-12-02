@@ -364,7 +364,9 @@ export function ContinueWidget({
           ...(row ? { flexDirection: 'row' as const } : null),
         }}
       >
-        <View style={{ flex: row ? 1 : undefined, minWidth: 0 }}>
+        {/* overflow hidden: the backdrop below is scaled 1.25x and would otherwise bleed
+            into the sibling rail on tablet (a frosted band over the first cover). */}
+        <View style={{ flex: row ? 1 : undefined, minWidth: 0, overflow: 'hidden' }}>
           {/* Blurred cover backdrop under a card-coloured fade (mock hero). */}
           {heroCover ? (
             <Image

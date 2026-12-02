@@ -12,7 +12,8 @@ export async function Footer(): Promise<React.JSX.Element> {
             <Logo size={24} />
           </Link>
           <p style={{ color: 'var(--muted)', fontSize: 13, lineHeight: 1.55, maxWidth: 320 }}>
-            Self-hosted monitoring &amp; library management for the things Sonarr forgot.
+            Self-hosted manager for manga, comics, light novels, ebooks and audiobooks. It does not
+            provide content.
           </p>
         </div>
         <div className="col">
@@ -25,21 +26,19 @@ export async function Footer(): Promise<React.JSX.Element> {
         <div className="col">
           <h4>Resources</h4>
           <a href="https://github.com/paulcsiki/bookkeeprr">GitHub</a>
-          <a href="https://github.com/paulcsiki/bookkeeprr/blob/main/docs/README.md">
-            Documentation
-          </a>
+          <a href="https://github.com/paulcsiki/bookkeeprr/tree/main/docs">Documentation</a>
           <a href="/docs/api/" target="_blank" rel="noopener">
             API reference
           </a>
           <a href="https://github.com/paulcsiki/bookkeeprr/releases">Releases</a>
-          <Link href="/privacy">Privacy</Link>
+          <Link href="/privacy/">Privacy</Link>
         </div>
         <div className="col">
           <h4>Community</h4>
           <a href="https://github.com/paulcsiki/bookkeeprr/issues">Issues</a>
           <a href="https://github.com/paulcsiki/bookkeeprr/discussions">Discussions</a>
-          <a href="/discord">Discord</a>
-          <a href="https://github.com/paulcsiki/bookkeeprr/blob/main/CONTRIBUTING.md">Contribute</a>
+          <a href="https://www.bookkeeprr.com/discord">Discord</a>
+          <a href="https://github.com/paulcsiki/bookkeeprr#contributing">Contribute</a>
         </div>
         <div className="legal" style={{ gridColumn: '1 / -1' }}>
           <span>MIT licensed</span>

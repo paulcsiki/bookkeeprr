@@ -123,6 +123,15 @@ describe('TabletHomeLayout', () => {
     expect(screen.getByTestId('home-docked-search-row')).toBeTruthy();
   });
 
+  it('stacks the toolbar onto two rows below 820 of content width so summary chips do not clip', async () => {
+    mockWin.width = 820; // contentWidth = 820 - 64 = 756 (portrait 10" tablet beside M3 rail)
+    mockWin.height = 1280;
+    await renderKit(layout());
+    expect(StyleSheet.flatten(screen.getByTestId('home-toolbar').props.style).flexDirection).toBe(
+      'column',
+    );
+  });
+
   it('iPad has no page-level search', async () => {
     await renderKit(layout(['personal']), 'ios');
     expect(screen.queryByTestId('docked-search')).toBeNull();

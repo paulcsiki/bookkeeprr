@@ -159,6 +159,57 @@ describe('empty', () => {
   });
 });
 
+describe('collapsed title row progress', () => {
+  const seed = (e: Record<string, unknown>) => {
+    mockItems = [];
+    useReaderDownloads.setState({
+      downloads: {
+        'page:file:2001': { pct: 0, bytes: 5 * MB, seriesId: 9, seriesName: 'Bleach', ...e },
+      } as never,
+    });
+  };
+
+  it('shows a determinate bar and percentage while downloading', async () => {
+    seed({ state: 'downloading', pct: 37 });
+    await renderDownloads();
+    expect(await screen.findByTestId('download-group-state-s-9')).toHaveTextContent(
+      'Downloading · 37%',
+    );
+    expect(screen.getByTestId('download-group-bar-s-9').props.accessibilityValue.now).toBe(37);
+    expect(screen.getByText('0/1 · 5.0 MB')).toBeTruthy();
+  });
+
+  it('is indeterminate (no bar) when the total is unknown', async () => {
+    seed({ state: 'downloading', pct: 0 });
+    await renderDownloads();
+    expect(await screen.findByTestId('download-group-state-s-9')).toHaveTextContent('Downloading');
+    expect(screen.getByTestId('download-group-state-s-9')).not.toHaveTextContent('%');
+    expect(screen.queryByTestId('download-group-bar-s-9')).toBeNull();
+  });
+
+  it('shows paused with its last percentage', async () => {
+    seed({ state: 'paused', pct: 40, userPaused: true });
+    await renderDownloads();
+    expect(await screen.findByTestId('download-group-state-s-9')).toHaveTextContent('Paused · 40%');
+  });
+
+  it('shows failed', async () => {
+    seed({ state: 'error', pct: 10 });
+    await renderDownloads();
+    expect(await screen.findByTestId('download-group-state-s-9')).toHaveTextContent(
+      "Couldn't finish · 10%",
+    );
+  });
+
+  it('shows no progress line once done', async () => {
+    mockItems = [dune()];
+    useReaderDownloads.setState({ downloads: {} });
+    await renderDownloads();
+    await screen.findByTestId(/^download-group-toggle-/);
+    expect(screen.queryByTestId(/^download-group-progress-/)).toBeNull();
+  });
+});
+
 describe('populated', () => {
   beforeEach(() => {
     mockItems = [vinland(), dune()];

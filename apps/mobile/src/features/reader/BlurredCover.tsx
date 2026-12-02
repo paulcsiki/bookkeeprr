@@ -1,4 +1,4 @@
-import { Image, StyleSheet, View } from 'react-native';
+import { Image, StyleSheet, View, useWindowDimensions } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { useAuth } from '@/auth/AuthContext';
 import { resolveAssetUri, serverAssetHeaders } from '@/api/asset';
@@ -45,6 +45,7 @@ export function BlurredCover({
 }) {
   const t = useTokens();
   const { palette } = useReaderTheme();
+  const { width: winW, height: winH } = useWindowDimensions();
   const source = useCoverSource(coverUrl);
   const pageRgb = toRgbString(palette.page);
   const type = mobileTypeOf(contentType);
@@ -54,7 +55,11 @@ export function BlurredCover({
     0.45,
   );
   return (
-    <View testID="reader-blurred-cover" pointerEvents="none" style={StyleSheet.absoluteFill}>
+    <View
+      testID="reader-blurred-cover"
+      pointerEvents="none"
+      style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}
+    >
       {source ? (
         <Image
           source={source}
@@ -65,7 +70,12 @@ export function BlurredCover({
       ) : (
         <View style={{ width: '100%', height, backgroundColor: glow, opacity }} />
       )}
-      <Svg style={StyleSheet.absoluteFill} width="100%" height="100%">
+      <Svg
+        key={`${Math.round(winW)}x${Math.round(winH)}`}
+        style={StyleSheet.absoluteFill}
+        width="100%"
+        height="100%"
+      >
         <Defs>
           <LinearGradient id="readerfade" x1="0" y1="0" x2="0" y2="1">
             <Stop offset="0" stopColor={pageRgb} stopOpacity={0.3} />

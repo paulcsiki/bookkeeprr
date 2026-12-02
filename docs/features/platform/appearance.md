@@ -17,7 +17,7 @@ Each browser picks a mode (Light, Dark, Match system) and one of eight accent th
 
 ## Data
 
-Browser localStorage only (`bookkeeprr-theme`, `bookkeeprr-mode`); nothing is stored per account on the server. The mobile app has its own Light, Dark or System pick and accent, stored on the device. On iOS the pick is also handed to the system, so native chrome (the iPhone tab bar's glass, alerts, the keyboard) follows it and not only the phone's setting; the navigation theme (`navigation/navTheme.ts`) is built from the same scheme. The launch screen follows the phone's light or dark setting, since the pick is not known that early.
+Browser localStorage only (`bookkeeprr-theme`, `bookkeeprr-mode`); nothing is stored per account on the server. The mobile app has its own Light, Dark or System pick and accent, stored on the device. On iOS and Android the pick is also handed to the system (`Appearance.setColorScheme`), so native chrome (the iPhone tab bar's glass, the Android system navigation bar, alerts, pickers and the keyboard) follows it and not only the phone's setting; the navigation theme (`navigation/navTheme.ts`) is built from the same scheme. The launch screen follows the phone's light or dark setting on iOS, since the pick is not known that early.
 
 ## Content-type differences
 
